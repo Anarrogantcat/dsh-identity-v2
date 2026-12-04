@@ -1,0 +1,22 @@
+阶段 15：意图识别 + mind 接线
+
+「画你」现在真的走生图链路，不再被当成普通聊天。
+
+core/intent.js 新增 isDrawRequest()：
+- 认五类请求：画你/画我/画个xx/来张xx/开画
+- 排除疑问句（你能不能画啊/画得出来吗）
+- 排除评价句（画得真好/这画不错/画得太棒了）
+- 排除句中带「画」的普通话（她在画架前面）
+  这两类占误判的绝大多数，都进了自检
+
+core/mind.js 接 runDraw()：
+- 位置在意图判定之后、组装上下文之前
+- capability/draw.js 用动态 import —— core 静态依赖它会让
+  「只用聊天」的部署也被迫拖着 ComfyUI 那一摊
+- 失败按 stage 给一句人话（DRAW_FAIL_LINE 对照表，覆盖全部 7 个 stage）
+
+抓到自己一个错：
+runDraw 里写的是 makeReply({ image: ... })，但 Reply 的字段叫 media。
+传错名字 makeReply 不报错，只会静默丢掉这张图 —— 正是我一直说要防的那类。
+
+16 套连跑全绿。
