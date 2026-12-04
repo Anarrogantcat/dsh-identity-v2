@@ -1,4 +1,4 @@
-# 交接文档（2026-12-04 23:35）
+# 交接文档（2026-12-05 00:50 更新）
 
 会话太长开始卡，交接给下一段会话。看完这份就能接着干，不用翻旧记录。
 
@@ -6,27 +6,29 @@
 
 ## 一、现在在哪
 
-**当前阶段：方案 v9 已完成，代码一行没写。**
+**当前阶段：阶段 0~7 全部完成，八套测试 + 方案自检全绿，连跑两轮不串状态。**
 
 ```
 D:\AI\DeepSeek Harness Workspace\dsh-qqbot-refine\    ← 生产，跑着的，不许动
-D:\AI\DeepSeek Harness Workspace\dsh-identity-v2\     ← 重构工作区，在这写
+D:\AI\DeepSeek Harness Workspace\dsh-identity-v2\     ← 重构工作区，代码在这
 C:\Users\Ranmi\.dsh\storages\dsh-identity\            ← 运行数据
 ```
 
 ### 工作区实际状态
 
 ```
-core/desktop-audit.js         2.9KB  唯一一个已迁移的文件
-docs/refactor-plan-v9.md      78KB   1982 行，方案本体
-docs/check-plan.cjs           8.2KB  自检脚本，11 项全绿
-.gitignore                           已配好
-capability/ channels/ llm/ sources/ test/   全是空目录
+core/          13 个模块，2941 行（含 weights/persona/mind 等）
+core/infra/     6 个基础设施，1073 行
+channels/       3 个，410 行（base / fake / qq）
+llm/            2 个，348 行（effort / index）
+test/harness.js           1141 行，八套验收
+docs/refactor-plan-v9.md  2407 行，方案本体
+docs/check-plan.cjs       16 项自检
 ```
 
-git：`master`，12 个提交，最新 `648b348`，工作区干净。
+git：`master`，最新 `73ede42`，工作区干净。
 
-**下一步就是阶段 0：建 15 个文件。** 清单在方案 §3.8.1。
+**下一件事不是继续写阶段，是接真实部署**（见第五节）。
 
 ---
 
@@ -34,12 +36,21 @@ git：`master`，12 个提交，最新 `648b348`，工作区干净。
 
 ```bash
 cd "D:\AI\DeepSeek Harness Workspace\dsh-identity-v2"
-node docs/check-plan.cjs      # 11 项，必须全绿才算方案没坏
+node docs/check-plan.cjs          # 16 项，必须全绿才算方案没坏
+node test/harness.js --smoke      # 基础设施
+node test/harness.js --stage1     # 情绪
+node test/harness.js --stage2     # 记忆
+node test/harness.js --stage3     # 性格
+node test/harness.js --stage4     # 承诺
+node test/harness.js --stage5     # 体验/意图/回复
+node test/harness.js --stage6     # QQ 通道
+node test/harness.js --stage7     # 模型层
 ```
 
-**改方案之后必须跑这个。** 它抓过三次真问题，不是摆设。
+**改任何东西之后跑这套。** 它们抓过十几次真问题，不是摆设。
+八套必须能**连跑**——taskguard 与写队列是进程级单例，早年出现过「单独跑通、连跑挂」。
 
-### 方案骨架（1982 行，11 章）
+### 方案骨架（2407 行，11 章）
 
 | 章 | 内容 | 关键点 |
 |---|---|---|
@@ -101,39 +112,39 @@ draw.baseModel = Krea2RedMix3.0-ComfyUI-nvfp4.safetensors
 
 ## 五、下一段会话从哪开始
 
-**做阶段 0，15 个文件，按这个顺序：**
+**阶段 0~7 已经全做完，没有「下一个阶段」了。剩下的是接部署。**
+
+### 已经能跑通的
 
 ```
-1  package.json
-2  core/infra/store.js        读写 + version + 损坏兜底
-3  core/infra/writequeue.js   串行 + 原子写
-4  core/infra/config.js       配置 + 热加载
-5  core/infra/redact.js       三类脱敏
-6  core/infra/audit.js        落盘（依赖 redact）
-7  core/infra/scheduler.js    集中表 + catchUp + 可拨表
-8  core/event.js              Event/Reply 模型 + 校验
-9  core/registry.js           三个注册表
-10 core/persona.js            人设底座（搬旧 identity.js 的 KERNEL）
-11 core/mind.js               handle(event) 骨架
-12 channels/base.js           接口约定
-13 channels/fake.js           假通道
-14 test/harness.js            feed/feedMany/tick/advance
-15 README.md
+mind.handle(event) → reply 全程通了
+情绪七维 + 衰减 + 关键词打分
+记忆 scope 分域（group:/dm:/web:）+ 衰减淘汰
+性格三级状态机（先判后夹）
+承诺三要素硬约束（谁/什么/什么时候都必填）
+体验窗口 / 意图判定 / 出口三维处理
+QQ 通道协议层（parseRaw / inbound / outbound）
+模型层（effort 四档 + 超时不冒充沉默）
 ```
 
-**阶段 0 达标标准（§7.2）：**
+### 还没做的（按优先级）
 
 ```
-六个基础设施全在
-mind.handle(event) 能返回 reply
-事件从 inbound 到 reply 走完全程
-业务模块都是 stub（允许）
-core/ 里零 channels import
-写一个文件能读回来
-审计能落盘且脱敏生效
-persona 能拼出底座，且预算 400 时底线仍完整
-scheduler 能拨表触发一个 tick
+1  llm.transport 真实实现         现在只有接口，没有真发请求的东西
+2  core/mind.js 的真 tick 注册     各模块 registerTicks 写了，没在启动时全接上
+3  从 dsh-qqbot-refine 迁真业务    画图/绑定/语音还在旧库，且不该待在 channel 里
+4  配置迁移                        旧 settings.json → 新的，先备份
+5  sources/ 目录                   方案里有，仍然是空的
 ```
+
+### 接手前必须先确认的
+
+```
+node docs/check-plan.cjs         16 项必须全绿
+node test/harness.js --smoke     至少 smoke 要绿
+```
+
+八套一起跑一遍再动手，别在红的基础上叠新代码。
 
 ---
 
@@ -146,6 +157,36 @@ scheduler 能拨表触发一个 tick
 - **不要动生产仓库。** 它是退路。
 - **每人每句都有说话人**，别把不同人话合并。
 - 主人烦反复确认、烦复读、烦助理腔。
+
+### 这八阶段攒下的五条实战教训（都是真踩的）
+
+1. **静默丢字段比报错难查十倍。** `mentionsMe` 在 feed → toEvent → makeEvent 三层里
+   各丢一次，表现是「明明 @ 了却不回」；`path` 被当成内容写过一次，记忆一次没存进去。
+   宁可显式拒绝未知字段，也别默默吞掉。
+
+2. **写队列的约定必须写死。** producer 返回值到底是「内容」还是「已写完」——
+   猜了两次都猜错，同一个 bug 换了两副面孔。
+
+3. **超时和空回复是两回事。** 混成一种，上层就会把故障当成她冷淡。
+
+4. **枚举以宿主为准，不以方案为准。** 方案写的 `medium` 宿主根本不认，
+   传进去被静默忽略，表现成「设了没用」。
+
+5. **测试会随着阶段推进变得错误。** 「任何消息都该有回复」在意图层上线后就错了。
+   加硬信号辅助（mustReply），并把进度常量（IMPLEMENTED）跟实现同步——
+   否则红的是断言，不是代码。
+
+### 一组必须一起跑的命令
+
+```bash
+for s in --smoke --stage1 --stage2 --stage3 --stage4 --stage5 --stage6 --stage7; do
+  node test/harness.js $s
+done
+node docs/check-plan.cjs
+```
+
+taskguard 与写队列是**进程级单例**，早出现过「单独跑通、连跑挂」。
+每套测试开头必须 resetGuard + resetQueue。连跑两轮都绿才算真绿。
 
 ---
 
