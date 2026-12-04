@@ -4112,6 +4112,102 @@ export async function stage28Test() {
   return all
 }
 
+/**
+ * 阶段 29：指令层。
+ *
+ * 最关键的一条不是「命令能用」，而是**指令排在白名单之前**：
+ * 一个人还没被白名单接纳时，#绑定 是他唯一的出路。
+ * 如果指令放在白名单后面，他就永远绑不上 —— 这一阶段专门守这条。
+ */
+export async function stage29Test() {
+  console.log('\n[阶段 29 验收] 指令层')
+  const h = await createHarness()
+  let all = true
+  const mind = await import('../core/mind.js')
+  const commands = await import('../core/commands.js')
+  const gate = await import('../core/gate.js')
+
+  const closed = (extra = {}) => {
+    const c = structuredClone(h.cfg)
+    c.scope = { enforce: true, groups: [], dmUsers: [], firstDmClaimsOwnership: false, ...(extra.scope ?? {}) }
+    c.roles = { owners: ['boss'], ...(extra.roles ?? {}) }
+    return c
+  }
+
+  /* ---- 1 模块自检 ---- */
+  {
+    const r = await commands.selfTest()
+    all = line(r.ok, `指令模块自检 ${r.cases.length} 条`) && all
+  }
+
+  /* ---- 2 #帮助 走完整链路 ---- */
+  {
+    const r = await mind.handle({ scope: 'dm:u1', channel: 'fake', text: '#帮助', who: 'u1' }, { cfg: closed({ scope: { dmUsers: ['u1'] } }) })
+    all = line(r.data?.text && /#绑定/.test(r.data.text), '帮助能回出来', r.data?.text?.slice(0, 30)) && all
+  }
+
+  /* ---- 3 #状态 ---- */
+  {
+    const r = await mind.handle({ scope: 'dm:u1', channel: 'fake', text: '#状态', who: 'u1' }, { cfg: closed({ scope: { dmUsers: ['u1'] } }) })
+    all = line(r.data?.text && /群白名单/.test(r.data.text), '状态能回出来', r.data?.text?.slice(0, 40)) && all
+  }
+
+  /* ---- 4 关键：#绑定 对没白名单的人也要能用 ---- */
+  {
+    gate._clearCodes()
+    const issued = gate.issueCode({ purpose: 'dm' })
+    const cfg = closed() // newbie 不在任何名单里
+    const r = await mind.handle(
+      { scope: 'dm:newbie', channel: 'fake', text: `#绑定 ${issued.data.code}`, who: 'newbie' },
+      { cfg, save: async () => ({ ok: true }) },
+    )
+    all = line(r.data?.text && /绑定成功/.test(r.data.text), '未白名单的人也能执行绑定', r.data?.text) && all
+    all = line(cfg.scope.dmUsers.includes('newbie'), '绑完真的进了名单', JSON.stringify(cfg.scope.dmUsers)) && all
+  }
+
+  /* ---- 5 绑定之后能正常聊天（不是绑了个假的） ---- */
+  {
+    gate._clearCodes()
+    const issued = gate.issueCode({ purpose: 'dm' })
+    const cfg = closed()
+    await mind.handle({ scope: 'dm:new', channel: 'fake', text: `#绑定 ${issued.data.code}`, who: 'new' }, { cfg, save: async () => ({ ok: true }) })
+    const r = await mind.handle({ scope: 'dm:new', channel: 'fake', text: '在吗', who: 'new' }, { cfg })
+    all = line(r.data != null && !/绑定/.test(r.data.text ?? ''), '绑定后这条能正常对话', r.data?.text?.slice(0, 30)) && all
+  }
+
+  /* ---- 6 陌生人看不了白名单 ---- */
+  {
+    const r = await mind.handle({ scope: 'dm:x', channel: 'fake', text: '#白名单', who: 'x' }, { cfg: closed({ scope: { dmUsers: ['x'] } }) })
+    all = line(/只有主人/.test(r.data?.text ?? ''), '陌生人看不到白名单内容', r.data?.text) && all
+  }
+
+  /* ---- 7 未知命令回帮助，而不是变成闲聊 ---- */
+  {
+    const r = await mind.handle({ scope: 'dm:u1', channel: 'fake', text: '#拉黑他', who: 'u1' }, { cfg: closed({ scope: { dmUsers: ['u1'] } }) })
+    all = line(r.data?.text && /不认识的命令/.test(r.data.text), '未知命令回帮助', r.data?.text?.slice(0, 30)) && all
+  }
+
+  /* ---- 8 普通消息不被动指令层接管 ---- */
+  {
+    const r = await mind.handle({ scope: 'dm:u1', channel: 'fake', text: '今天好累', who: 'u1' }, { cfg: closed({ scope: { dmUsers: ['u1'] } }) })
+    all = line(r.data?.text && !/不认识的命令|#绑定/.test(r.data.text), '普通消息没被指令层吃掉', r.data?.text?.slice(0, 30)) && all
+  }
+
+  /* ---- 9 指令不写记忆（确定的命令不该污染经历） ---- */
+  {
+    gate._clearCodes()
+    const cfg = closed({ scope: { dmUsers: ['u1'] } })
+    await mind.handle({ scope: 'dm:u1', channel: 'fake', text: '#帮助', who: 'u1' }, { cfg })
+    const experience = await import('../core/experience.js')
+    const win = await experience.window('dm:u1', { now: Date.now(), limit: 20 })
+    const turns = win.data?.turns ?? []
+    all = line(!turns.some((t) => /#帮助|#绑定/.test(t.text)), '指令不进经历窗口', JSON.stringify(turns.map((t) => t.text)).slice(0, 60)) && all
+  }
+
+  gate._clearCodes()
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4177,6 +4273,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage27'
                                       : process.argv.includes('--stage28')
                                         ? 'stage28'
+                                      : process.argv.includes('--stage29')
+                                        ? 'stage29'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4207,6 +4305,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage26') ok = (await stage26Test()) && ok
   if (mode === 'stage27') ok = (await stage27Test()) && ok
   if (mode === 'stage28') ok = (await stage28Test()) && ok
+  if (mode === 'stage29') ok = (await stage29Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

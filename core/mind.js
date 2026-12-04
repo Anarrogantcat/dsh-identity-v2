@@ -23,6 +23,7 @@ import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
 import * as voice from './voice.js'
+import * as commands from './commands.js'
 import { isDrawRequest } from './intent.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
@@ -288,6 +289,22 @@ export async function handle(raw, opts = {}) {
 
   const cfg = opts.cfg ?? (await loadConfig())
   const at = Number(opts.now) || ev.at || Date.now()
+
+  // 1.4) 指令层必须**排在白名单之前**。
+  //      理由很实在：一个人还没绑定时，白名单会把他拦掉；
+  //      而 #绑定 正是他摆脱被拦的唯一途径。把指令放后面 = 永远绑不上。
+  //      指令是确定的，不走模型、不写记忆、不改情绪。
+  try {
+    const cmd = await commands.dispatch({ ev, cfg, save: saveConfig, now: at })
+    if (cmd.handled) {
+      void audit('reply.out', { scope: ev.scope, cmd: String(cmd.code ?? 'ok'), eventClass: 'decision' })
+      const made = makeReply({ text: cmd.say })
+      return { ok: true, data: made.ok ? made.data : null }
+    }
+  } catch (err) {
+    // 指令层坏了自己不能把整条链路带崩，但要说一声，别静默
+    void audit('reply.blocked', { reason: `指令层异常：${err?.message ?? err}`, eventClass: 'decision' })
+  }
 
   // 1.5) 白名单。放在这儿是因为它是**谁能让她说话**的规则，
   //      必须早于一切副作用（情绪写入、记忆写入、模型调用、画图排队）。
