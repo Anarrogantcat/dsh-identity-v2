@@ -1,0 +1,20 @@
+{
+  "name": "dsh-identity",
+  "version": "2.0.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "大肥鱼：有灵魂的 AI 鲸鱼娘。core/ 不认识任何通道，channels/ 只做翻译。",
+  "main": "core/mind.js",
+  "scripts": {
+    "check:plan": "node docs/check-plan.cjs",
+    "test": "node --test test/",
+    "smoke": "node test/harness.js --smoke"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "displayName": "大肥鱼",
+    "minHostVersion": "0.4.0"
+  }
+}
