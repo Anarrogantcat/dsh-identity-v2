@@ -3509,6 +3509,220 @@ export async function stage25Test() {
   return all
 }
 
+/* ---------------- 阶段 26：设置页表单 ---------------- */
+export async function stage26Test() {
+  console.log('\n[阶段 26 验收：设置页表单]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const S = await import('../core/settings.js')
+    const P = await import('../index.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 清单自检 ---- */
+    const u = S.selfTest()
+    all = line(u.ok, `清单 ${u.cases.length} 条自检（${u.count} 个字段）`) && all
+
+    /* ---- 2 每个字段都能给界面用 ---- */
+    {
+      const list = S.describe({})
+      all = line(list.length === u.count, 'describe 覆盖全部字段', `${list.length}/${u.count}`) && all
+
+      // 渲染一个输入框至少需要 label / hint / type / value
+      const incomplete = list.filter((x) => !x.label || !x.hint || !x.type || x.value === undefined && !x.secret)
+      all = line(incomplete.length === 0, '每项都够渲染（label/hint/type/value）', incomplete.map((x) => x.id).join(',')) && all
+
+      // 默认值必须在界面上能选到（否则一打开就是非法状态）
+      const badEnum = list.filter((x) => x.type === 'enum' && !(x.options || []).includes(x.defaultValue))
+      all = line(badEnum.length === 0, '枚举的默认值在候选里', badEnum.map((x) => `${x.id}=${x.defaultValue}`).join(',')) && all
+    }
+
+    /* ---- 3 密钥不许进浏览器 ---- */
+    {
+      const cfg = { transport: { qq: { accessToken: 'real-secret-token-xyz' } } }
+      const list = S.describe(cfg)
+      const tok = list.find((x) => x.id === 'transport.qq.accessToken')
+      all = line(tok && tok.secret === true, '密钥字段标了 secret') && all
+      all = line(!String(tok.value).includes('real-secret-token'), '密钥的值被遮住', tok.value) && all
+      // 但「有没有设置过」要能看出来
+      all = line(String(tok.value).length > 0, '能看出已经设过了（不然不知道填没填）', tok.value) && all
+    }
+
+    /* ---- 4 服务端二次校验：这才是真正的门 ---- */
+    {
+      const v1 = S.validate({ 'draw.loras.maxTotal': 999 })
+      all = line(v1.ok === false, '越界值被拒') && all
+      all = line(/不能大于/.test(v1.errors[0].error), '拒绝原因说清哪项、超了多少', v1.errors[0].error) && all
+
+      const v2 = S.validate({ 'llm.reasoningEffort': 'medium' })
+      all = line(v2.ok === false, '宿主没有的 effort 档被拒（medium）') && all
+
+      const v3 = S.validate({ 'draw.enabled': 'yes' })
+      all = line(v3.ok === false, "布尔不认 'yes'（只认真布尔和 true/false）") && all
+
+      const v4 = S.validate({ 'made.up': 1 })
+      all = line(v4.ok === false && /不认识/.test(v4.errors[0].error), '不认识的字段被拒') && all
+    }
+
+    /* ---- 5 整批拒，不做部分保存 ---- */
+    {
+      const v = S.validate({ 'draw.loras.max': 6, 'persona.maxChars': -1 })
+      all = line(v.ok === false, '一项不合法整批拒') && all
+      all = line(v.clean === undefined, '被拒时不返回半截 clean（防止有人拿它去存）') && all
+    }
+
+    /* ---- 6 auto ↔ 空串 往返 ---- */
+    {
+      const v = S.validate({ 'llm.reasoningEffort': 'auto' })
+      all = line(v.ok === true, '界面选「按场景自动」能过校验') && all
+      const p = S.toPatch(v.clean)
+      all = line(p.llm.reasoningEffort === '', "auto 存盘时变成空串（effort.js 认空串=按场景）", JSON.stringify(p.llm)) && all
+
+      // 存回去再读出来还得是 auto，不然界面会显示空选项
+      const back = S.describe({ llm: { reasoningEffort: '' } }).find((x) => x.id === 'llm.reasoningEffort')
+      all = line(back.value === 'auto', '空串读回来显示成 auto', back.value) && all
+    }
+
+    /* ---- 7 路由：GET / PUT ---- */
+    const mkCtx = () => {
+      const routes = new Map()
+      const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+      return {
+        routes,
+        ctx: {
+          logger: { error() {}, log() {} },
+          inject(_s, cb) { cb({ webServer: ws, get: (n) => (n === 'webServer' ? ws : undefined) }) },
+          effect() {},
+        },
+      }
+    }
+    const mkReq = (method, body) => ({
+      method,
+      on(e, f) {
+        if (e === 'data' && body) f(Buffer.from(body))
+        if (e === 'end') f()
+      },
+    })
+    const mkRes = () => ({ code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } })
+
+    {
+      const { routes, ctx } = mkCtx()
+      await P.apply(ctx, {})
+      all = line(routes.has(P.SETTINGS_PATH), '设置路由挂上了', [...routes.keys()].join(',')) && all
+
+      // GET
+      let res = mkRes()
+      await routes.get(P.SETTINGS_PATH)(mkReq('GET'), res)
+      let j = JSON.parse(res.body)
+      all = line(j.ok === true && Array.isArray(j.data.groups), 'GET 返回分组', String(j.ok)) && all
+      const total = j.data.groups.reduce((n, g) => n + g.items.length, 0)
+      all = line(total === u.count, 'GET 返回的项数与清单一致', `${total}/${u.count}`) && all
+
+      // PUT 合法
+      res = mkRes()
+      await routes.get(P.SETTINGS_PATH)(mkReq('PUT', JSON.stringify({ patch: { 'draw.loras.max': 6 } })), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === true, 'PUT 合法改动成功', j.error) && all
+      all = line(j.data?.changed?.['draw.loras.max'] === 6, '回执里说清改了什么', JSON.stringify(j.data?.changed)) && all
+      // 回执带最新全量，界面不用再请求一次
+      all = line(Array.isArray(j.data?.groups), 'PUT 顺带回最新全量（省一次往返）') && all
+
+      // 读回来确认真的存了
+      res = mkRes()
+      await routes.get(P.SETTINGS_PATH)(mkReq('GET'), res)
+      j = JSON.parse(res.body)
+      const now = j.data.groups.find((g) => g.id === 'draw').items.find((i) => i.id === 'draw.loras.max')
+      all = line(now.value === 6, '改动真的落盘了（读回来是 6）', String(now.value)) && all
+    }
+
+    /* ---- 8 路由：越界 / 未登记 / 坏 JSON / 方法 ---- */
+    {
+      const { routes, ctx } = mkCtx()
+      await P.apply(ctx, {})
+      const h2 = routes.get(P.SETTINGS_PATH)
+
+      let res = mkRes()
+      await h2(mkReq('PUT', JSON.stringify({ patch: { 'draw.loras.max': 999 } })), res)
+      let j = JSON.parse(res.body)
+      all = line(j.ok === false && j.code === 'invalid', '越界值被服务端拒', j.code) && all
+      all = line(Array.isArray(j.errors) && j.errors.length > 0, '逐项错误一起带出来（界面能标红）', JSON.stringify(j.errors?.[0])) && all
+
+      res = mkRes()
+      await h2(mkReq('PUT', JSON.stringify({ patch: { 'no.such': 1 } })), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === false, '未登记字段被拒') && all
+
+      res = mkRes()
+      await h2(mkReq('PUT', '{不是json'), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === false && j.code === 'bad_request', '坏 JSON 回 bad_request', j.code) && all
+
+      res = mkRes()
+      await h2(mkReq('PUT', JSON.stringify({})), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === false && j.code === 'bad_request', '缺少 patch 被拒', j.code) && all
+
+      res = mkRes()
+      await h2(mkReq('DELETE'), res)
+      all = line(res.code === 405, '只收 GET/PUT（DELETE 回 405）', String(res.code)) && all
+    }
+
+    /* ---- 9 保存进审计（改了配置要能查出谁改的） ---- */
+    {
+      const A = await import('../core/infra/audit.js')
+      await A.drainAudit()
+      // 用全文而不是 tail：tail 有窗口，前面的事件会被挤出去，
+      // 于是「没写进去」和「读的时候已滚出窗口」看起来一模一样。
+      const raw = await A.rawAudit()
+      all = line(raw.includes('settings.save'), '保存成功进了审计', `raw=${raw.length}B`) && all
+      all = line(raw.includes('settings.reject'), '被拒的改动也进了审计') && all
+      for (const ev of ['settings.save', 'settings.reject']) {
+        all = line(A.classOf(ev) !== null, `${ev} 已登记（不然静默不落盘）`, String(A.classOf(ev))) && all
+      }
+    }
+
+    /* ---- 10 客户端：表单必须真的渲染控件 ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+      all = line(/identity-settings/.test(code), '客户端走设置路由') && all
+      all = line(src.includes(P.SETTINGS_PATH), '客户端与服务端路径一致', P.SETTINGS_PATH) && all
+      // 四种控件都要有，否则某些字段没法改
+      all = line(/type: 'checkbox'/.test(code), '有开关控件') && all
+      all = line(/type: 'number'/.test(code), '有数字控件') && all
+      all = line(/'select'/.test(code), '有下拉（枚举）') && all
+      all = line(/'textarea'/.test(code), '有多行文本框') && all
+      all = line(/type: it\.secret \? 'password'/.test(code), '密钥用密码框') && all
+      // 不许把「表单接上后」这种占位话留在正式版里
+      all = line(!/表单接上后/.test(code), '占位说明已删（不再是「以后会接」）') && all
+    }
+
+    /* ---- 11 每个字段都带说明，界面上不许有哑输入框 ---- */
+    {
+      const list = S.describe({})
+      const noHint = list.filter((x) => !x.hint || x.hint.length < 4)
+      all = line(noHint.length === 0, '每个输入框都有说明', noHint.map((x) => x.id).join(',')) && all
+      // 说明里不许出现「TODO/待定/以后」这类
+      const lazy = list.filter((x) => /TODO|待定|以后|暂未/.test(x.hint))
+      all = line(lazy.length === 0, '说明里没有「待定/以后」', lazy.map((x) => x.id).join(',')) && all
+    }
+
+    /* ---- 12 死配置清掉了 ---- */
+    {
+      const C = await import('../core/infra/config.js')
+      const dead = ['chatEffort', 'taskEffort', 'visionEffort', 'moodEffort', 'translateEffort']
+        .filter((k) => k in (C.DEFAULTS.llm ?? {}))
+      all = line(dead.length === 0, '没人读的五个 effort 配置项已清掉', dead.join(',')) && all
+      all = line('reasoningEffort' in (C.DEFAULTS.llm ?? {}), '改成一个真正被读的 reasoningEffort') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -3567,6 +3781,8 @@ if (isMain) {
                                   ? 'stage24'
                                   : process.argv.includes('--stage25')
                                     ? 'stage25'
+                                    : process.argv.includes('--stage26')
+                                      ? 'stage26'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -3594,6 +3810,7 @@ if (isMain) {
   if (mode === 'stage23') ok = (await stage23Test()) && ok
   if (mode === 'stage24') ok = (await stage24Test()) && ok
   if (mode === 'stage25') ok = (await stage25Test()) && ok
+  if (mode === 'stage26') ok = (await stage26Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
