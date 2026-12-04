@@ -14,7 +14,57 @@
  * 一条底线：**不许悄悄丢任务**。
  * 拒绝了要说清是哪个原因（忙/超频/队列满），让上层能给人一句话。
  */
+import { readFileSync } from 'node:fs'
 import { check as busyCheck } from '../sources/busyguard.js'
+import { dataPath } from '../core/infra/store.js'
+import { putJson } from '../core/infra/writequeue.js'
+
+/* ---------------- 频次落盘 ---------------- */
+
+/** 频次文件（放在数据目录里，跟别的东西一起） */
+export const QUOTA_FILE = 'draw-quota.json'
+
+/** 只留这么久以内的记录。比这个老的只可能是脏数据 */
+export const QUOTA_KEEP_MS = 86_400_000
+
+/**
+ * 读频次文件。
+ *
+ * 同步读，因为 createQueue 是同步的。这个文件很小（几百个时间戳），
+ * 一次读盘可以接受；为了它把整个队列改成异步工厂不值得。
+ *
+ * 读失败一律当成空 —— 额度读不出来顶多是额度放宽，不该让出图直接失败。
+ */
+export function loadQuota(file) {
+  const out = new Map()
+  if (!file) return out
+  let raw
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return out
+  }
+  const keep = Date.now() - QUOTA_KEEP_MS
+  const hits = raw?.hits
+  if (!hits || typeof hits !== 'object') return out
+  for (const [k, arr] of Object.entries(hits)) {
+    if (!Array.isArray(arr)) continue
+    const fresh = arr.filter((t) => typeof t === 'number' && Number.isFinite(t) && t > keep)
+    if (fresh.length) out.set(k, fresh)
+  }
+  return out
+}
+
+/** 把 Map 变成能落盘的普通对象，顺手丢掉过期项 */
+export function quotaToObject(map, at = Date.now()) {
+  const keep = at - QUOTA_KEEP_MS
+  const hits = {}
+  for (const [k, arr] of map) {
+    const fresh = (arr ?? []).filter((t) => typeof t === 'number' && t > keep)
+    if (fresh.length) hits[k] = fresh
+  }
+  return { version: 1, at, hits }
+}
 
 /** 默认参数 */
 export const QUEUE_DEFAULTS = Object.freeze({
@@ -60,9 +110,32 @@ export function createQueue(opts = {}) {
   let running = 0
   /** 等待中的 { id, userKey, groupKey, run, resolve, reject, enqueuedAt } */
   const pending = []
-  /** 频次记录：key → [时间戳...] */
-  const hits = new Map()
+  /**
+   * 频次记录：key → [时间戳...]
+   *
+   * **落盘的。** 以前这里是裸的 `new Map()`，重启就清零 ——
+   * 「每人每天 20 张」这种限制形同虚设，重启一次额度就满血。
+   * 现在构造时从 draw-quota.json 读回来，每次记账后写回。
+   *
+   * opts.quotaFile 可以改路径（测试用），传 false 就完全不落盘。
+   */
+  const quotaFile = opts.quotaFile === false ? null : (opts.quotaFile ?? dataPath(QUOTA_FILE))
+  const hits = loadQuota(quotaFile)
   let seq = 0
+  let persistTimer = null
+
+  /** 写回频次。同一拍的多次记账合并成一次写 */
+  function persistHits() {
+    if (!quotaFile) return
+    if (persistTimer) return
+    persistTimer = setTimeout(() => {
+      persistTimer = null
+      // 写失败不抛：额度存不进去是体验问题，不该把出图带崩
+      void putJson(quotaFile, quotaToObject(hits, now()))
+    }, 50)
+    // 别为了一个定时器吊住进程退出
+    persistTimer.unref?.()
+  }
 
   const dayKey = (t) => new Date(t).toISOString().slice(0, 10)
   const hourKey = (t) => new Date(t).toISOString().slice(0, 13)
@@ -117,6 +190,8 @@ export function createQueue(opts = {}) {
   function consume(userKey, groupKey, scene) {
     if (userKey) record(hits, `u:${scene === 'dm' ? 'dm' : 'all'}:${userKey}`, 500)
     if (groupKey && scene !== 'dm') record(hits, `g:${groupKey}:${hourKey(now())}`, 500)
+    // 记完就落盘，否则重启又白记
+    persistHits()
   }
 
   /**
@@ -298,9 +373,20 @@ export function createQueue(opts = {}) {
     running = 0
     pending.length = 0
     hits.clear()
+    // 清空也要落盘：只清内存不写文件，重启之后旧额度又回来了
+    persistHits()
   }
 
-  return { submit, status, reset }
+  /**
+   * 立刻把频次写下去（不等那个 50ms 合并窗口）。
+   * 测试用：断言「重启后额度还在」必须能等到写完成。
+   */
+  function flushQuota() {
+    if (!quotaFile) return Promise.resolve({ ok: true, skipped: true })
+    return putJson(quotaFile, quotaToObject(hits, now()))
+  }
+
+  return { submit, status, reset, flushQuota, quotaFile }
 }
 
 /* ---------------- 自检 ---------------- */
@@ -592,6 +678,71 @@ export function selfTest() {
       pass: dmFull.ok === false && /私聊/.test(dmFull.error),
       got: dmFull.error,
     })
+
+    /* ---- 13 频次落盘：重启之后额度还在 ---- */
+    {
+      const { mkdtemp, rm } = await import('node:fs/promises')
+      const { tmpdir } = await import('node:os')
+      const { join } = await import('node:path')
+      const dir = await mkdtemp(join(tmpdir(), 'dsh-quota-'))
+      const file = join(dir, 'draw-quota.json')
+      try {
+        // 额度 1，用掉一次就到底
+        const qa = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1 } } }, quotaFile: file })
+        const first = await qa.submit({ userKey: 'u1', run: async () => ({ ok: true }) })
+        await qa.flushQuota()
+        cases.push({ name: '第一次能画', pass: first.ok === true, got: JSON.stringify(first) })
+
+        // 模拟重启：同一个文件造一个新队列，没画过却应该已经到底
+        const qb = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1 } } }, quotaFile: file })
+        const denied = await qb.submit({ userKey: 'u1', run: async () => ({ ok: true }) })
+        cases.push({
+          name: '重启后额度仍在（不再清零）',
+          pass: denied.ok === false && denied.code === 'per-user',
+          got: JSON.stringify(denied).slice(0, 80),
+        })
+
+        // 换个人不受影响
+        const other = await qb.submit({ userKey: 'u2', run: async () => ({ ok: true }) })
+        cases.push({ name: '额度是按人算的', pass: other.ok === true, got: JSON.stringify(other).slice(0, 60) })
+
+        // reset 要连文件一起清，不然重启又回来了
+        qb.reset()
+        await qb.flushQuota()
+        const qc = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1 } } }, quotaFile: file })
+        const afterReset = await qc.submit({ userKey: 'u1', run: async () => ({ ok: true }) })
+        cases.push({ name: 'reset 之后额度真的清了', pass: afterReset.ok === true, got: JSON.stringify(afterReset).slice(0, 60) })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+
+    /* ---- 14 文件坏了不许崩，也不能把额度放大成无限 ---- */
+    {
+      const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+      const { tmpdir } = await import('node:os')
+      const { join } = await import('node:path')
+      const dir = await mkdtemp(join(tmpdir(), 'dsh-quota-bad-'))
+      const file = join(dir, 'draw-quota.json')
+      try {
+        await writeFile(file, 'this is not json', 'utf8')
+        let ran = false
+        const q = createQueue({ cfg: { draw: { queue: { perUserPerDay: 5 } } }, quotaFile: file })
+        const r = await q.submit({ userKey: 'u', run: async () => { ran = true; return { ok: true } } })
+        cases.push({ name: '频次文件坏了照样能画（不崩）', pass: r.ok === true && ran, got: JSON.stringify(r).slice(0, 60) })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+
+    /* ---- 15 quotaFile:false 就是纯内存 ---- */
+    {
+      const q1 = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1 } } }, quotaFile: false })
+      await q1.submit({ userKey: 'x', run: async () => ({ ok: true }) })
+      const q2 = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1 } } }, quotaFile: false })
+      const r = await q2.submit({ userKey: 'x', run: async () => ({ ok: true }) })
+      cases.push({ name: 'quotaFile:false 时两个队列互不影响', pass: r.ok === true, got: JSON.stringify(r).slice(0, 60) })
+    }
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
