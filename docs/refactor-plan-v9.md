@@ -139,13 +139,33 @@
 
 ## 2.1 数据规模
 
+> **口径更正（2026-12-04 实测重算）**：上一版写「22,464 行 / 118 个 js 文件」，这两个数**对不上任何一种统计口径**，是错的。重算如下。
+
 ```
-代码     22,464 行 / 118 个 js 文件
-gate.js   1,704 行    依赖 70 个模块   挂 8 个定时器
-index.js  1,287 行                    挂 10 个定时器
-测试      221 项
+lib/ 非递归                118 个 js   20,833 行   ← 含 lib/gate.js（2 行转发壳）
+  + index.js                           1,287 行
+  + client.js                            113 行
+  ─────────────────────────────────────────────
+  = 核心 120 个文件                   22,186 行   ← §2.5 盘点用的就是这 120 个
+
+另有不在 120 口径内、但必须算进来的：
+  lib/channel-qq/gate.js              1,704 行   ← 最大的单文件，挂在 lib 子目录
+  _diag/panel-0.js                    2,117 行
+  _diag/panel-check.js                2,801 行
+  _tmp_singpack/.../singing/index.js    311 行
+  ─────────────────────────────────────────────
+递归全量                    124 个 js   29,119 行
+
+index.js                              1,287 行   挂 10 个 setInterval
+lib/channel-qq/gate.js                1,704 行   挂  8 个 setInterval
+测试                                  221 项
 定时器合计 18 个，全部 setInterval，没有一处 stop / clear
 ```
+
+**两个必须记住的口径陷阱：**
+
+1. **§2.5 的「120 个模块」不含 `lib/channel-qq/gate.js`。** 它是 lib 的**子目录**文件，非递归统计抓不到它，而它恰好是 1,704 行、要拆掉的那个。盘点表在 §2.5.7 单独点了它，但「120 个全部点名」这个结论的口径本身是漏的——**动阶段 6 时必须把它单独当一等对象处理，不能以为它在 120 里**。
+2. **`lib/gate.js`（2 行）和 `lib/channel-qq/gate.js`（1,704 行）是两个文件。** 前者只是 `export * from` 转发壳，弃掉它不影响后者；上一版 §2.5.7 把后者写成「1810 行」也是错的，实测 1,704 行。
 
 ## 2.2 运行状态
 
@@ -161,6 +181,8 @@ index.js  1,287 行                    挂 10 个定时器
 | 精力 | energy 0.0002，streak 51 | 归零仍回话 |
 | 人格 | 162 条：durable 4 / tentative 149 / retired 9 | **长不起来** |
 | 承诺 | 85 条：dropped 75 / done 4 / open 6 | **基本失效** |
+
+> **2026-12-04 复核**：承诺 85 条的分布（4 done / 75 dropped / 6 open）已对着 `promises.json` 重数一遍，**对得上**。记忆文件数复核：`memory/` 下 60 个文件 = 3 个真实库（`g_*.json` 2 个 + `u_*.json` 1 个）+ 24 个 `web_*.json` + 27 个 `*.full.jsonl` + 6 个 `.bak-*`，与 §6.2 的迁移规则一致。主群记忆实测 118 条、次群 13 条——**§2.2 表里的「1400 条」是精简前的历史值，不是现在**，分析现状时不要拿它当基准。
 
 ## 2.3 结构性缺陷
 
@@ -342,6 +364,22 @@ index.js  1,287 行                    挂 10 个定时器
 | `llmtext.js` | 改 → `llm/index.js`（补 reasoning_content） |
 | `llmroute.js` | 留（选模型） |
 | `client.js` | 留（浏览器半边） |
+
+> **§2.5.8 三处必须纠正的误读（2026-12-04 实读源码后）**
+>
+> **1. 旧 `scheduler.js` 不是调度器，是任务闸门。** 上一版写「留，直接搬进 `core/infra/scheduler.js`」——**这是错的方向**。实读它导出的只有：
+>
+> ```
+> SCHED_DEFAULTS / taskState / resetTask / runTask
+> ```
+>
+> 它没有任何 timer，没有 tick 表，没有 catchUp，也没有 `start/stop`。它干的是**幂等 + 租约 + 退避熔断 + 预算闸 + 单并发**这一套「跑任务之前先过闸」的事，而且要求调用方自己传 `key/runKey`，全库只有 `qq-commands.js` 一个调用方。
+>
+> **结论**：`core/infra/scheduler.js`（§3.6.8 那个带 tick 表 + 拨表 + catchUp 的）是**新写的**，不是搬它。旧 `scheduler.js` 那套闸门逻辑应该改名为 **`core/infra/taskguard.js`** 单独保留——它的价值（幂等、租约回收、连续失败当天禁用）是新 scheduler 没有的，丢了就是功能回退。**两个文件，两件事，不能合并，也不能谁替代谁。**
+>
+> **2. `store.js` 不是「加 version + 热加载」那么轻。** 旧 `store.js` 是 `dirs / readJson / writeJson / audit` 的底座，被 scheduler 直接 import。搬的时候要先锁它的导出面，否则 `taskguard` 搬过去会断链。
+>
+> **3. 热加载不属于 store，属于 config。** 上一版把两者写在一行（「`store.js` / `config.js` 改，加 version + 热加载」），动手时会搞混职责。**version 归 store，mtime 热加载归 config。**
 
 ### 2.5.9 明确弃掉的（就这两个）
 
@@ -654,20 +692,63 @@ busy            上一条还没处理完
 
 ### 3.6.7 阶段 0 需要先写的基础设施
 
+**六个业务存储类设施：**
+
 ```
 store.js       读写 + version + 损坏兜底
-config.js      配置 + 热加载
+config.js      配置 + mtime 热加载
 writequeue.js  串行 + 原子写
 audit.js       落盘 + 保留
 redact.js      三类脱敏
 scheduler.js   定时任务集中表 + catchUp + 可拨表   ← 见 3.6.8
 ```
 
-**这六个不写完，上面的模块写了也是悬空的。**
+**外加一个调度伴随件：**
+
+```
+taskguard.js   幂等 + 租约 + 退避熔断 + 预算闸     ← 见 3.6.9
+```
+
+**这七个不写完，上面的模块写了也是悬空的。**
+
+> **为什么是七个不是六个**：前六个管「数据怎么存」，`taskguard` 管「任务能不能跑」。`audit.purge` 这个 tick 阶段 0 就要注册，而所有 tick 的执行都必须先过 taskguard 的幂等闸——不然进程重启一次，补跑逻辑会把「今天已经清理过」的审计清理再跑一遍。**少了它，scheduler 就是没有刹车的车。**
+
+### 3.6.9 任务闸门 `core/infra/taskguard.js`
+
+**这一节是新增的。上一版把旧 `lib/scheduler.js` 误判成「调度器，直接搬」，读源码后纠正。**
+
+旧 `lib/scheduler.js`（178 行）导出的只有 `SCHED_DEFAULTS / taskState / resetTask / runTask`，**没有任何 timer**。它实际做的事是「在跑一个任务之前先过八道闸」：
+
+| 闸 | 做什么 | 为什么不能丢 |
+|---|---|---|
+| 来源闸 | `origin=bot` 默认禁止跑模型任务 | 防自己触发自己 |
+| 幂等闸 | 同 key + runKey 同一天只成功一次 | 防重启后重复跑 |
+| 租约 | `running` 超 `leaseMs` 自动回收 | 防卡死 |
+| 退避熔断 | 失败重试有上限，连续失败当天禁用 | 防死循环 |
+| 预算闸 | 调用方注入 `budgetCheck` | 防超支 |
+| 并发闸 | 全局单并发，排队 | 防打爆 |
+| 时间闸 | 单次执行 `Promise.race` 超时强杀 | 防挂住 |
+| 结构返回 | 任何一步不过都返回结构化 `skipped` + 原因 | 可诊断 |
+
+**新 `scheduler.js` 和它的关系：**
+
+```
+scheduler 到点了 → 调 taskguard.runTask({key, runKey, ...}) → 过闸 → 真执行
+```
+
+**两者职责不重叠**：scheduler 决定「什么时候跑」，taskguard 决定「这次能不能跑」。合在一起会把「时间」和「策略」耦死，测试也没法单独拨表。
+
+**验收**
+
+```
+同一 tick 连着触发两次 → 第二次返回 skipped（幂等生效）
+伪造一个 3 秒才返回的任务，leaseMs 设 100ms → 第二次进来拿到「租约未过期」而不是并发跑
+连续失败 3 次 → 当天第 4 次直接 skipped（熔断）
+```
 
 ### 3.6.8 调度与时间 `core/infra/scheduler.js`
 
-**这是原方案完全漏掉的第六个基础设施。** 没有它，下面这些全是空话：
+**这是原方案完全漏掉的调度设施。** 没有它，下面这些全是空话：（调度伴随的任务闸门 taskguard 见 3.6.9）
 
 | 方案里的原话 | 谁去触发 | 原方案 |
 |---|---|---|
@@ -677,7 +758,21 @@ scheduler.js   定时任务集中表 + catchUp + 可拨表   ← 见 3.6.8
 | 「7 天清理审计」 | 启动时 | 半空 |
 | 心情随时间变（凌晨该困） | 没人 | 空 |
 
-**旧项目其实是有的**——`index.js` 10 个 + `gate.js` 8 个，共 **18 个 `setInterval`**。重构把它们全砍了，却没在建的地方补上。这是实打实的功能回退。
+**旧项目其实有 18 个定时器，但没有一个是「调度器」**
+
+`index.js` 10 个 + `gate.js` 8 个，共 **18 个裸 `setInterval`**，全部散在各处，没有一个能停。重构把它们全砍了，却没在建的地方补上。这是实打实的功能回退。
+
+> **旧库的 `lib/scheduler.js` 不是这个 scheduler。** 容易混，先在这一点上分开：
+>
+> | | 旧 `lib/scheduler.js`（178 行） | 新 `core/infra/scheduler.js` |
+> |---|---|---|
+> | 是什么 | 任务**闸门**（幂等/租约/退避熔断/预算闸/单并发） | 任务**调度器**（tick 表/catchUp/拨表/start-stop） |
+> | 有 timer 吗 | **没有**，一个都没有 | 有，且集中管理 |
+> | 谁触发它 | 调用方自己调 `runTask()` | 自己按 `everyMs` 到点跑 |
+> | 导出 | `SCHED_DEFAULTS` `taskState` `resetTask` `runTask` | `registerTick` `startScheduler` `stopScheduler` |
+> | 处置 | 改名为 `core/infra/taskguard.js` 保留 | **全部新写** |
+>
+> **所以「旧项目其实是有的」这句话只对了一半**：18 个 timer 是真的有，但「调度器」这个设施从来没有过——旧代码是 18 个各自为政的 `setInterval` 直接调 `runTask`，闸门有、调度没有。补 scheduler 不是「搬回来」，是**从零建**，工期要按新写算（见 §7.6）。
 
 ```js
 // core/infra/scheduler.js
@@ -837,11 +932,12 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 │  │
 │  └─ infra/
 │     ├─ store.js        读写 + version + 损坏兜底
-│     ├─ config.js       配置 + 热加载
+│     ├─ config.js       配置 + mtime 热加载
 │     ├─ writequeue.js   按路径串行 + 原子写
 │     ├─ audit.js        审计落盘 + 保留
 │     ├─ redact.js       三类脱敏
-│     └─ scheduler.js    定时任务集中表 + catchUp + 可拨表
+│     ├─ scheduler.js    定时任务集中表 + catchUp + 可拨表   ← 新写
+│     └─ taskguard.js    幂等 + 租约 + 退避熔断 + 预算闸     ← 从旧 scheduler.js 搬改名
 │
 ├─ channels/
 │  ├─ base.js            通道接口约定（无实现，仅文档 + 校验）
@@ -868,7 +964,7 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 
 | 阶段 | 新建 | 数量 |
 |---|---|---|
-| 0 | `package.json` + `core/mind.js` `event.js` `registry.js` `persona.js` + `core/infra/` 六个 + `channels/base.js` `fake.js` + `test/harness.js` | 15 |
+| 0 | `package.json` + `README.md` + `core/mind.js` `event.js` `registry.js` `persona.js` + `core/infra/` 七个 + `channels/base.js` `fake.js` + `test/harness.js` | 16 |
 | 1 | `core/mood.js` `weights.js` | 2 |
 | 2 | `core/memory.js` | 1 |
 | 3 | `core/traits.js` | 1 |
@@ -877,7 +973,32 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 | 6 | `channels/qq.js` + `sources/` 具体源 + `capability/` 具体能力 | 按需 |
 | 7 | `llm/index.js` `llm/effort.js` | 2 |
 
-**阶段 0 是 15 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
+**阶段 0 是 16 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
+
+**逐项拆开算一遍，别只信那个 16：**
+
+```
+package.json                1
+README.md                   1
+core/mind.js event.js
+     registry.js persona.js 4
+core/infra/ 七个             7
+     (store config writequeue audit redact scheduler taskguard)
+channels/base.js fake.js    2
+test/harness.js             1
+───────────────────────────────
+                           16 ✓
+```
+
+> **两次更正，记在这里防止再犯：**
+>
+> **第一次（数量）**：上一版这行表格里**漏了 `README.md`**，把 `package.json` + 4 个 core + 6 个 infra + 2 个 channels + harness 加起来只有 **14**，却写着 15。数字当时是拍上去的，没真数。
+>
+> **第二次（第 16 个）**：读源码后发现旧 `scheduler.js` 其实是任务闸门不是调度器（见 §2.5.8 的三处纠正），它那套幂等/租约/退避熔断必须保留，改名 `taskguard.js` 后仍要落在阶段 0 —— 因为 `audit.purge` 这个 tick 阶段 0 就要跑，而**所有 tick 的执行都得过 taskguard 的幂等闸**，否则进程重启会补跑一堆重复任务。所以基础设施从「六项」变「七项」，阶段 0 从 15 变 **16**。
+>
+> **「六个基础设施」的说法在 §3.6.7、§3.8、§7.1、§7.2、§八 都已同步改成七个。** 但 §3.6 那一节标题语境里，六个仍然指「store/config/writequeue/audit/redact/scheduler」这六个**业务存储类**设施，taskguard 属于调度伴随件，单独在 3.6.9 说明——两处口径都写清，不留混用。
+
+> **自检脚本 A 项为什么没抓到**：它只比对「表格里的数字」和「正文里的数字」是否相等，**从不数表格里到底列了几个文件**。这次已经给它补上逐项计数（见 §10.3 的 A 项说明）。
 
 ---
 
@@ -902,7 +1023,18 @@ L2 生长（经历给的，会变）
 
 **硬伤一：`composeIdentity` 声明的 `traitsMax` 参数根本没实现**
 
-`index.js:265` 和 `index.js:346` 都传了 `traitsMax`，`composeIdentity` 的函数体里只用了 `scope / baseText / parts / maxChars` 四个，`traitsMax` **一次都没读**，`lib/identity.js` 连 import 都没有（全文件 import 行数为 0）。
+`index.js:265` 传了 `traitsMax`：
+
+```js
+return composeIdentity({ scope, peer, baseText, parts, maxChars: budget,
+                         traitsMax: Number(cfg.identity?.traitsMax ?? 5) }).text
+```
+
+而 `index.js:346` **没传**——那一处只有 `scope / peer / parts / maxChars` 四个参数。
+
+> **更正**：上一版写「`index.js:265` 和 `index.js:346` 都传了 `traitsMax`」，**这是错的**，实测只有 265 行这一处传。但结论不变，而且更糟：真正的调用点（346）连参数都没给。
+
+`composeIdentity` 的函数体只读 `scope / maxChars / baseText / parts` 四个，`traitsMax` **一次都没读**；`lib/identity.js` 整个文件 **import 行数为 0**，它根本没有能力去取 traits。
 
 注释还写着「traits 由 composeIdentity 内部注入（只取 durable）」——**这句是假的**。
 
@@ -910,15 +1042,20 @@ L2 生长（经历给的，会变）
 
 **硬伤二：硬底线会被预算截断**
 
-核心段配额是 `maxChars - 260`，从前往后切，**底线在最后**。实测：
+核心段配额是 `maxChars - 260`，从前往后切，**底线在最后**。实测（2026-12-04 真跑 `composeIdentity`）：
 
 ```
-maxChars 1400                      → 1091 字内核完整进，底线在
-maxChars  900                      → 内核切在「群里每…」，底线、你信这些 全部丢失
-maxChars  640                      → 切在「好恶具体…」，只剩外形和习惯
+maxChars 1400   → used 1270  底线在 ✓   你信这些在 ✓
+maxChars  900   → used  819  底线丢 ✗   你信这些丢 ✗（切在「群里每…」）
+maxChars  640   → used  559  底线丢 ✗   （只剩外形和习惯）
+maxChars  400   → used  400  连 scene 段都被截断
 ```
 
-**预算一紧，最先掉的正好是最不该掉的东西。**
+> **实测方法**：在旧仓库跑 `composeIdentity({scope:'group', maxChars:n})`，对输出串做 `includes('不装人')` 与 `includes('你信这些')`。上面是真实返回值，不是推测。
+>
+> **注意 1400 的真实语义**：底线没丢，但**是因为 `used` 只有 1270 —— 内核全量塞进还没到预算**，不是因为优先级正确。现在的代码没有任何「底线优先」逻辑，它就是「按顺序从头填，填不下就断」。所以 1400 达标是运气，不是设计。
+
+**预算一紧，最先掉的正好是最不该掉的东西。**（实测坐实：900 就掉，不是理论风险）
 
 ### 4.0.2 新做法
 
@@ -1328,6 +1465,25 @@ bondBoost = relation 档位系数                // owner 1.0 / familiar 0.8 / s
 
 `none` 不在允许列表，会导致 `UNSUPPORTED_REASONING_EFFORT`。必须改。
 
+> **2026-12-04 从宿主包里查到真枚举**（`app.asar` 里的 `REASONING_EFFORTS`）：
+>
+> ```js
+> REASONING_EFFORTS = [
+>   { id: OFF_REASONING_EFFORT,  name: "Off",  description: "Use for simple tasks that do not need reasoning." },
+>   { id: LOW_REASONING_EFFORT,  name: "Low",  description: "Prefer for routine or latency-sensitive tasks." },
+>   { id: HIGH_REASONING_EFFORT, name: "High", description: "The default balance for most tasks." },
+>   { id: MAX_REASONING_EFFORT,  name: "Max",  description: "Reserve for the hardest quality-first tasks." }
+> ];
+> ```
+>
+> **只有四档：off / low / high / max。没有 medium，没有 minimal。**
+>
+> 这直接推翻方案里两处：
+> 1. **旧插件自己的校验列表是错的**。`lib/llmtext.js:15` 写的是 `['none','low','medium','high','minimal']`——四个错两个：`none` 和 `medium`、`minimal` 宿主都不认，反倒把合法的 `max` 漏了。`setDefaultReasoningEffort()` 会把宿主不认的值放行下去，然后才在 `UNSUPPORTED_REASONING_EFFORT` 分支里删字段兜底。**这不是「传错了改一下」，是校验表本身错**。
+> 2. **§4.8.5 的分档表用了 `medium`**（见下方更正）。
+>
+> **另外注意**：`settings.json` 里**根本没有 `integration.reasoningEffort` 这个键**（实测全文搜索 `reasoningEffort` / `effort` 零命中）。也就是说现在跑的是 `llmtext.js:16` 的代码默认值 `'low'`，不是配置里的值。**§四的「M3 默认 high」现状是「连配置项都没写，吃的是代码里写死的 low」**，改的时候要连配置一起落盘，不能只改代码默认值。
+
 **`reasoning_content` 没回传**
 
 带 `tools` 的请求，官方文档要求后续每轮回传上一轮的思考内容，否则 400。
@@ -1357,6 +1513,8 @@ bondBoost = relation 档位系数                // owner 1.0 / familiar 0.8 / s
 
 「保持 high」不等于所有任务都 high。
 
+> **取值更正**：上一版这张表用了 `medium`，**宿主没有 medium 这一档**（实测枚举只有 off/low/high/max，见 4.8.2）。下表已改：原本想「折中」的地方一律落到 `low` 或 `high`，不允许写不存在的值。
+
 | 用途 | 强度 | 理由 |
 |---|---|---|
 | 聊天回复 | **high** | 不降智，这是明确要求 |
@@ -1365,9 +1523,12 @@ bondBoost = relation 档位系数                // owner 1.0 / familiar 0.8 / s
 | 日记 / 反思 | high | 需要想透 |
 | 翻译 | low | 纯转换 |
 | 看图 | high | 要看细，**已实测 2170 tok 成功** |
-| 打招呼类短对话 | 可低 | 省时间 |
+| 打招呼类短对话 | low | 省时间（**不是 medium**，没这档） |
+| 极端难题（可选） | max | 非必要不用，慢且贵 |
 
 **配置位置**：`integration.reasoningEffort`（全局默认 high，可调）；分档表在 `core/weights.js`。
+
+**落盘要求**：改的时候必须**同时**写进 `settings.json` 的 `integration.reasoningEffort` 和代码默认值。实测现在 `settings.json` 里没这个键，跑的是 `llmtext.js` 里写死的 `'low'`——只改一处等于没改（这正是「写了函数不接调用点」那个病的变种）。
 
 ### 4.8.6 工具循环的正确姿势
 
@@ -1725,7 +1886,7 @@ handle 一条测试事件 → 有回复，且回复里不出现旧大肥鱼的�
 
 | 阶段 | 内容 | 对应基线 |
 |---|---|---|
-| 0 | 基础设施六项 + 骨架 + harness + 事件模型 + 人设底座 | 打地基，无直接对应 |
+| 0 | 基础设施七项 + 骨架 + harness + 事件模型 + 人设底座 | 打地基，无直接对应 |
 | 1 | 情绪重写 + 精力约束（合并、接通 decay、精力低不装死） | S4 R3 |
 | 2 | 记忆重写（归属、衰减、分域）+ 迁移 | S2 |
 | 3 | 人格重写（校验、权重、回看、升降级）+ 清洗 | S1 S3 |
@@ -1763,7 +1924,7 @@ D1~D6（过程纪律）不归属任何阶段——**它们约束每一个阶段�
 **改成：**
 
 ```
-基础设施六项全在（store/config/writequeue/audit/redact/scheduler）
+基础设施七项全在（store/config/writequeue/audit/redact/scheduler/taskguard）
 mind.handle(event) 能返回 reply        ← 骨架通
 事件从 inbound 到 reply 走完全程       ← 链路通
 四个业务模块都还是 stub（情绪/记忆/人格/承诺）  ← 允许
@@ -1772,6 +1933,7 @@ core/ 里零 channels import             ← 硬约束
 审计能落盘且脱敏生效（redact 通）
 persona 能拼出底座，且底线永不被截断    ← 人设通
 scheduler 能拨表触发一个 tick           ← 时间通
+taskguard 幂等能拦重复执行              ← 闸门通
 ```
 
 **stub 的合法形态：**
@@ -1845,7 +2007,7 @@ test/harness.js
 
 | 阶段 | 内容 | 估时 |
 |---|---|---|
-| 0 | 骨架 + harness + 人设 + scheduler | 1.5 天 |
+| 0 | 骨架 + harness + 人设 + scheduler + taskguard | 2 天 |
 | 1 | 情绪 | 1 天 |
 | 2 | 记忆 + 迁移 | 2 天 |
 | 3 | 人格 | 2 天 |
@@ -1856,9 +2018,16 @@ test/harness.js
 | 8 | UI | 按 roadmap v2（约 13 天） |
 | 生图 | P0~P3 | 1 天 |
 
-**核心重构（阶段 0~7）＝ 13.5 天，加生图 1 天＝ 14.5 天，UI 另算。**
+**核心重构（阶段 0~7）＝ 14 天，加生图 1 天＝ 15 天，UI 另算。**
 
-> **为什么比上一版多了 2.5 天**：上一版 0 阶段写的 1 天，但那时 0 阶段只有 13 个文件、五个基础设施，也没有 2.5 的 120 模块盘点。现在 0 阶段是 15 个文件、六个基础设施（多了 scheduler）、还要建 persona 底座，1 天做不完；6 阶段多了「对着盘点表逐个核 120 个模块」这步，2 天也不够。
+> **为什么又加了 0.5 天**：上一版 0 阶段写 1.5 天，是「六项基础设施 + 15 个文件」。这轮读源码后确认旧 `scheduler.js` 不是调度器，新 scheduler 要**从零写**（tick 表 + catchUp + 拨表 + start/stop + 不泄漏 timer），外加 `taskguard` 要搬改，两个加一起 1.5 天不够，提到 **2 天**。
+>
+> **累计调整轨迹**（留痕，防止下次又拍脑袋）：
+> ```
+> 最初 12 天    ← 加总本来就对不上
+> 13.5 天       ← 补 scheduler + 120 模块盘点
+> 14 天         ← 本轮回：scheduler 确认要新写 + taskguard 单列
+> ```
 >
 > **宁可估多不估少。** 估少了就会压缩验证时间，然后就是 D6（报喜不报忧）那条的老路。
 
@@ -1868,7 +2037,7 @@ test/harness.js
 
 | 阶段 | 标准 |
 |---|---|
-| 0 | 基础设施六项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效；persona 底线预算 400 仍完整；scheduler 拨表能让情绪回落 |
+| 0 | 基础设施七项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效；persona 底线预算 400 仍完整；scheduler 拨表能触发一次 tick（响应体）；taskguard 幂等能拦重复 |
 | 1 | 负面事件 → anger 升 → 拨表 13 小时 → 回落；精力 0 也不装死（仍回话，只是变短） |
 | 2 | `group:A` 记的事，在 `group:B` 取不出（scope 不等即不取）；一周不超 1200；`scope` 缺失的事件进不了核心 |
 | 3 | durable 8~15 条，内容是人话，≥1 条降级；连续两次 disagree 才降，单次不算 |
@@ -1877,6 +2046,10 @@ test/harness.js
 | 6 | 群里能回，25 秒内有可见结果（画图类先回「我去画」）；假通道不改核心就能注册；18 个旧 timer 全部由 scheduler 接管 |
 | 7 | 工具循环 3 轮不 400；日志 effort/purpose/cache 正确；内建搜索有 server_tool_use 块 |
 | 生图 | 说啥画啥，跳过有说明 |
+
+> **阶段 0 这行的「情绪回落」已删掉，理由是一处内部矛盾**：§7.2 明写阶段 0「四个业务模块都还是 stub（情绪/记忆/人格/承诺）」，`decay()` 是空实现。空实现不可能让情绪回落——**上一版这行是不可验的假验收**，写上去只会在做的时候被迫造假或者干脆跳过。改成验「scheduler 拨表能触发 tick」：这才是阶段 0 真正交付的东西（时间这一层通了），情绪回落归阶段 1。
+>
+> **这也是「验收要从交付物反推，不要从愿望反推」的例子。** 同理，原来的「scheduler 拨表能让情绪回落」和「taskguard 幂等」两条混在一起分不清在验谁，现在拆开写。想验「情绪回落」还得等阶段 1 的 `mood.decay` 落地。
 
 **每个阶段验收后必须做一次基线回填（0.9 表）。不回填视为未完成。**
 
@@ -1965,18 +2138,34 @@ node docs/check-plan.cjs
 **11 项全绿才算改完。** 这个脚本不检查文字漂亮不漂亮，只查这些会真出事的地方：
 
 ```
-A 阶段 0 文件数表格与正文一致
-B 六个基础设施都在，没有残留「五项」
-C 八处关键概念有定义（scope/valence/加权分/太像/关系/概率插/超时/scheduler）
-D 五个 tick 都有人触发
-E 审计事件表与正文对得上
-F 验收里的数字正文有出处
-G 已知算错的地方标了更正
-H 依赖方向可执行检查
-I 冷启动章节完整
-J 旧库 120 个模块全部点名
-K 工期表加总与正文一致
+A  阶段 0 文件数表格与正文一致，且表格逐项数出来也一致
+A2 基础设施六/七项口径是否统一
+B  七个基础设施都在，没有残留「五项」「六项」
+C  八处关键概念有定义（scope/valence/加权分/太像/关系/概率插/超时/scheduler）
+D  五个 tick 都有人触发
+E  审计事件表与正文对得上
+F  验收里的数字正文有出处
+G  已知算错的地方标了更正
+H  依赖方向可执行检查
+I  冷启动章节完整
+J  旧库 120 个模块全部点名
+K  工期表加总与正文一致
+L  effort 取值与宿主真实枚举一致（off/low/high/max）
+M  阶段 0 验收没越界验 stub 阶段做不到的事
+N  旧库口径数字（118/120/1704）写清来源
 ```
 
-**这个脚本本身也要能失败。** 它抓到过三次真问题（tick 没人接、`precheck` 被我误判成弃、工期加总对不上），不是摆设。
+> **A 和 A2 是本轮补的，因为原来的 A 项是个假检查。** 它只比对「正文说 15」和「表格说 15」两个数字，**从不看表格里到底列了几个文件**——所以「表格写 15、实际只列了 14 项」这个真实存在的漏洞，它绿灯放行了。补上逐项计数后，它第一次跑就把自己抓出来了。
+>
+> **L / M / N 也是本轮补的三类，各对应一个已犯过的错：**
+>
+> | 新项 | 抓哪类错 | 什么时候真犯过 |
+> |---|---|---|
+> | L | effort 用了宿主不存在的值 | 分档表写过 `medium`，宿主只有四档 |
+> | M | 验收要求 stub 做不到的事 | 阶段 0 验「情绪回落」，但情绪是 stub |
+> | N | 旧库数字拍了没量 | 22,464 行 / 118 个文件，对不上任何口径 |
+>
+> **这三类共同点：都是「看起来在检查，其实查的不是真东西」。** 加检查项不是为了好看，是为了让下一次同类错误过不了关。
+
+**这个脚本本身也要能失败。** 它抓到过六次真问题（tick 没人接、`precheck` 被误判成弃、工期加总对不上、阶段 0 漏数、effort 用了不存在的档、阶段 0 验收越界），不是摆设。
 
