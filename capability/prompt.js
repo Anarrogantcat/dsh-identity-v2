@@ -8,13 +8,102 @@
  * 一条重要原则：**不许悄悄丢东西**。
  * 裁掉了多少、为什么裁，都要能说出来。旧库裁提示词时静默截断，
  * 结果用户说「画你穿红色裙子唱歌」最后裙子没了，谁也查不出来。
+ *
+ * ══════════════════════════════════════════════════════════════
+ * 硬约束（方案 H1 / H2，改动前先读）：
+ *
+ *   H1 生图全链不依赖 LLM。
+ *      有余额和没余额必须走同一条路。任何在这里调模型的想法都必须放弃 ——
+ *      否则同一条命令在有/没余额时出两种结果，且无法复现。
+ *
+ *   H2 不把中文翻译成英文。
+ *      Krea2 的文本端是 Qwen3-VL，原生中文。「回头笑」它读得懂；
+ *      翻成 looking back with a smile 反而多一道失真。
+ *      旧库 translate.js 的三道兜底最后都退回中文，那道工序白做。
+ *
+ * 英文只在三处出现，都不是翻译：
+ *   ① 角色触发词   LoRA 训练用的 token，必须是英文原样
+ *   ② 景别词       英文在训练数据里出现频率比中文高一个量级
+ *   ③ 负面提示词   社区英文词表训练出来的
+ * ══════════════════════════════════════════════════════════════
  */
 
 /** ComfyUI / SD 系提示词的上限（token 换算按 4 字符≈1 token 粗估） */
 export const DEFAULT_MAX_TOKENS = 225
 
+/**
+ * 景别词表 —— 唯一的规则表。
+ *
+ * 只有这四类。不做动作词表、不做场景词表：
+ * Qwen 懂中文，手写词表会漏会误伤（旧库 18 条正则就是这么烂掉的）。
+ */
+export const FRAMING = Object.freeze([
+  { keys: ['全身', '立绘', '全身像', 'full body'], en: 'full body shot' },
+  { keys: ['半身', '上半身', '胸像', 'half body'], en: 'half body shot' },
+  { keys: ['特写', '大头', '脸部特写', 'close-up', 'closeup'], en: 'close-up' },
+  { keys: ['头像', 'portrait'], en: 'portrait' },
+])
+
+/**
+ * 从文本里认景别。认不出返回空串 —— 认不出就不补，不许乱加。
+ * @param {string} text
+ * @returns {string}
+ */
+export function detectFraming(text) {
+  const t = String(text ?? '').toLowerCase()
+  if (!t) return ''
+  for (const f of FRAMING) {
+    if (f.keys.some((k) => t.includes(k.toLowerCase()))) return f.en
+  }
+  return ''
+}
+
+/**
+ * 剥掉开头的祈使句（「画一张」「帮我画个」「来张」）。
+ *
+ * 只动开头，不改句子中间的任何一个字。
+ * 旧库的 sanitizeDrawPrompt 也做这件事，但有 6 条正则叠加，
+ * 其中一条会误伤句中的「画」字。这里只留必要的最短匹配。
+ *
+ * @param {string} text
+ * @returns {{text:string, stripped:string[]}}
+ */
+export function stripCommand(text) {
+  let s = String(text ?? '').trim()
+  const stripped = []
+  if (!s) return { text: '', stripped }
+
+  // 前缀礼貌语 + 可选量词（「来一张」「给我一张」）
+  // 注意：「来张头像」里的「来」和「张」要一起吃掉，否则会剩「张头像」。
+  const polite = s.match(/^(帮我|给我|请|麻烦|能不能|可以|来)\s*(一\s*[张个幅]|一张|一个|张|幅)?\s*/)
+  if (polite) {
+    stripped.push(polite[0].trim())
+    s = s.slice(polite[0].length)
+  }
+
+  // 「画一张 / 画个 / 生成一张 / 出图」
+  const cmd = s.match(/^(画|绘制|生成|出图|整|做|来)\s*(一\s*[张个幅]|一张|一个|张|幅)?\s*/)
+  if (cmd) {
+    stripped.push(cmd[0].trim())
+    s = s.slice(cmd[0].length)
+  }
+
+  // 残留的量词
+  const q = s.match(/^(一\s*[张个幅]|一张|一个|张|个|幅)\s*/)
+  if (q) {
+    stripped.push(q[0].trim())
+    s = s.slice(q[0].length)
+  }
+
+  // 开头的「的/个」
+  s = s.replace(/^(的|个)\s*/, '').trim()
+
+  return { text: s, stripped }
+}
+
 /** 权重写法 */
 const WEIGHT_RE = /^(.*?):\s*([\d.]+)$/
+
 
 /**
  * 把提示词切成段。
@@ -284,6 +373,78 @@ export function selfTest() {
   // token 估算合理
   const c5 = compose({ text: '画你' })
   cases.push({ name: 'token 估算不为 0', pass: c5.data.tokens > 0, got: String(c5.data.tokens) })
+
+  /* ---------- 中文直通（方案 H1 / H2） ---------- */
+
+  // H2：中文原句一个字都不能少
+  {
+    const raw = '鲸鱼娘在雪地里回头笑'
+    const r = compose({ text: raw })
+    cases.push({
+      name: '中文原句完整保留（一字不改）',
+      pass: r.data.prompt.includes(raw),
+      got: r.data.prompt,
+    })
+  }
+
+  // 指令词剥离：只剥开头
+  cases.push({
+    name: '「画一张xxx」剥成「xxx」',
+    pass: stripCommand('画一张鲸鱼娘在雪地里').text === '鲸鱼娘在雪地里',
+    got: stripCommand('画一张鲸鱼娘在雪地里').text,
+  })
+  cases.push({
+    name: '「帮我画个」也剥',
+    pass: stripCommand('帮我画个猫').text === '猫',
+    got: stripCommand('帮我画个猫').text,
+  })
+  cases.push({
+    name: '剥掉的词能列出来',
+    pass: stripCommand('帮我画个猫').stripped.length > 0,
+    got: stripCommand('帮我画个猫').stripped.join(' / '),
+  })
+  // 关键：不能误伤句中的「画」
+  cases.push({
+    name: '不动句子中间的「画」',
+    pass: stripCommand('她在画架前面').text === '她在画架前面',
+    got: stripCommand('她在画架前面').text,
+  })
+
+  // 景别识别
+  cases.push({ name: '全身 → full body shot', pass: detectFraming('画个全身') === 'full body shot' })
+  cases.push({ name: '半身 → half body shot', pass: detectFraming('来个半身') === 'half body shot' })
+  cases.push({ name: '特写 → close-up', pass: detectFraming('脸部特写') === 'close-up' })
+  cases.push({ name: '头像 → portrait', pass: detectFraming('画个头像') === 'portrait' })
+  // 关键：认不出就不补，不许乱加
+  cases.push({
+    name: '认不出景别时不加任何英文',
+    pass: detectFraming('画只猫') === '',
+    got: detectFraming('画只猫'),
+  })
+
+  // H1：不依赖 LLM —— 传一个会爆炸的假 LLM，验证从不被碰
+  {
+    const bomb = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('prompt.js 不许碰 LLM')
+        },
+      },
+    )
+    let touched = false
+    try {
+      // compose 根本不该有 llm 参数；传进去也不该被读
+      compose({ text: '画你唱歌', llm: bomb })
+    } catch (e) {
+      touched = /不许碰 LLM/.test(String(e?.message))
+    }
+    cases.push({
+      name: 'compose 不接触 LLM（H1）',
+      pass: touched === false,
+      got: touched ? '被摸到了' : '没碰',
+    })
+  }
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
