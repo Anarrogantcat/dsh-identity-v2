@@ -27,6 +27,27 @@ import { dataPath } from './core/infra/store.js'
 import { putJson } from './core/infra/writequeue.js'
 
 /**
+ * 描述一个 webServer 实例，给诊断用。
+ * 只读、不抛：诊断自己不能把插件带崩。
+ */
+function describeWs(ws) {
+  if (!ws) return { has: false }
+  const out = { has: true, keys: null, origin: null, originError: null }
+  try {
+    out.keys = Object.keys(ws).slice(0, 40)
+  } catch {
+    out.keys = '拿不到'
+  }
+  try {
+    out.origin = typeof ws.getOrigin === 'function' ? ws.getOrigin() : '没有 getOrigin'
+  } catch (err) {
+    // 这条最有说明力：「还没 listen 绑端口」= 挂到了别的实例
+    out.originError = String(err?.message ?? err)
+  }
+  return out
+}
+
+/**
  * 把挂路由这件事的真实结果写到文件里。
  *
  * 为什么非要落盘：已经连着两次「审计说 routes 启动了、curl 却 404」，
@@ -168,30 +189,53 @@ export async function mountRoutes(ctx, opts = {}) {
   /** 每一路的真实结果，出问题靠它定位 */
   const attempts = []
 
+  /** 最后拿到的服务实例（诊断用） */
+  let lastWs = null
+
   // 出口统一在这里收尾：每个 return 都把现场写进 routes-diag.json。
   // 放在 flush 之前，因为挂载抛错的 catch 也要用它 —— 放后面会踩 TDZ。
   const finish = async (r) => {
-    await writeRoutesDiag({ result: r, paths: pending.map((p) => p.path), attempts })
+    await writeRoutesDiag({
+      result: r,
+      paths: pending.map((p) => p.path),
+      attempts,
+      // 把服务实例本身也记下来：如果 getOrigin() 报「还没 listen」，
+      // 说明我们挂到了一个不服务当前端口的实例上 —— 这正是 404 的一种解释。
+      ws: describeWs(lastWs),
+    })
     return r
   }
 
-  /** 真注册。成功返回 true，拿不到服务返回 false */
-  const flush = (ws) => {
+  /**
+   * 真注册。**成功返回一个 cleanup 函数，失败返回 null。**
+   *
+   * 关键一条（官方 references/host-plugin.md）：
+   *   Register every resource inside apply with ctx.effect or ctx.on
+   *   and return its cleanup.
+   *
+   * 之前这里返回的是 true/false，register 的 disposer 只是被塞进数组，
+   * 从来没交给 Cordis —— 于是注册动作没有被插件上下文接管，
+   * 表现出来就是 register 不报错、审计说挂好了、接口却 404。
+   * ig5 能用的原因也正是它的 inject 回调 return 了 cleanup。
+   */
+  const mountAll = (ws) => {
     if (!ws || typeof ws.register !== 'function') {
       attempts.push({ at: 'flush', ok: false, reason: 'ws 不可用', hasWs: Boolean(ws) })
-      return false
+      return null
     }
-    // 空队列也算失败：以前这里会直接 return true，
+    // 空队列也算失败：以前这里会直接成功，
     // 于是「零个路由」被报成「挂载成功」—— 报告和现实不一致的根源之一。
     if (pending.length === 0) {
       attempts.push({ at: 'flush', ok: false, reason: 'pending 是空的，没东西可挂' })
-      return false
+      return null
     }
+    lastWs = ws
+    const mine = []
     let ok = 0
     for (const { path, handler } of pending) {
       try {
         const d = ws.register({ kind: 'prefix', path, handler })
-        if (typeof d === 'function') disposers.push(d)
+        if (typeof d === 'function') mine.push(d)
         attempts.push({ at: 'register', path, ok: true, disposer: typeof d })
         ok += 1
       } catch (err) {
@@ -199,8 +243,28 @@ export async function mountRoutes(ctx, opts = {}) {
         logger.error?.('[identity] 路由注册失败', path, err)
       }
     }
-    // 一路失败就不算成功
-    return ok === pending.length
+    if (ok !== pending.length) {
+      // 一路失败就整体回滚，别留半套路由
+      for (const d of mine) {
+        try {
+          d()
+        } catch {
+          /* 已经没了 */
+        }
+      }
+      return null
+    }
+    disposers.push(...mine)
+    // 这个 cleanup 必须交回给 Cordis（effect 的返回值 / inject 回调的返回值）
+    return () => {
+      for (const d of mine) {
+        try {
+          d()
+        } catch {
+          /* 已经没了 */
+        }
+      }
+    }
   }
 
   try {
@@ -360,11 +424,18 @@ export async function mountRoutes(ctx, opts = {}) {
             ws = sub?.webServer
           } catch (err) {
             done({ ok: false, error: `回调里取 webServer 抛错：${err?.message ?? err}` })
-            return
+            return undefined
           }
           if (!ws && typeof sub?.get === 'function') ws = sub.get('webServer')
-          if (flush(ws)) done({ ok: true })
-          else done({ ok: false, error: '回调里拿不到可用的 webServer' })
+          const cleanup = mountAll(ws)
+          if (cleanup) {
+            done({ ok: true })
+            // **必须返回 cleanup**：Cordis 靠 inject 回调的返回值接管这一路资源。
+            // 不返回 = 注册没人认领，register 不报错但路由不生效（真踩过）。
+            return cleanup
+          }
+          done({ ok: false, error: '回调里拿不到可用的 webServer' })
+          return undefined
         })
       } catch (err) {
         clearTimeout(timer)
@@ -374,9 +445,20 @@ export async function mountRoutes(ctx, opts = {}) {
 
     if (out.ok) return finish({ ok: true, via: 'inject', paths, dispose })
 
-    // inject 没成，再退 ctx.get 试一次（有的宿主只走这条路）
-    if (flush(softGet(ctx, 'webServer'))) {
-      return finish({ ok: true, via: 'get-after-inject', paths, dispose })
+    // inject 没成，再退 ctx.get 试一次（有的宿主只走这条路）。
+    // 同样要把 cleanup 交给 ctx.effect。
+    const ws = softGet(ctx, 'webServer')
+    if (ws) {
+      let cleanup = null
+      try {
+        ctx.effect?.(() => {
+          cleanup = mountAll(ws)
+          return cleanup ?? undefined
+        })
+      } catch (err) {
+        attempts.push({ at: 'effect', ok: false, error: String(err?.message ?? err) })
+      }
+      if (cleanup) return finish({ ok: true, via: 'get+effect', paths, dispose })
     }
 
     return finish({
@@ -441,7 +523,7 @@ export async function apply(ctx, config = {}) {
   // 结果永远是「宿主没有 llm 服务」。所以先看 ctx 上有没有，
   // 没有就把接管动作整个放进回调里。
   try {
-    const { setHostLlm } = await import('./llm/index.js')
+    const { setHostLlm, clearHostLlm } = await import('./llm/index.js')
     const attach = (svc) => {
       if (!svc) return false
       const t = setHostLlm(svc)
@@ -455,6 +537,7 @@ export async function apply(ctx, config = {}) {
       let scheduled = false
       if (typeof ctx?.inject === 'function') {
         try {
+          // 和路由一样：回调要**返回 cleanup**，否则接管不被 Cordis 认领。
           ctx.inject(['llm'], (sub) => {
             let svc
             try {
@@ -462,7 +545,11 @@ export async function apply(ctx, config = {}) {
             } catch {
               svc = undefined
             }
-            if (!attach(svc)) problems.push('宿主没有 llm 服务（模型通道没接上）')
+            if (!attach(svc)) {
+              problems.push('宿主没有 llm 服务（模型通道没接上）')
+              return undefined
+            }
+            return () => clearHostLlm()
           })
           scheduled = true
         } catch (err) {
