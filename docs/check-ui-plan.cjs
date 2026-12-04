@@ -10,7 +10,7 @@
  *   E 自相矛盾
  *   F 旧版 UI 的坑是否都有对策
  */
-const { readFileSync, existsSync } = require('node:fs')
+const { readFileSync, existsSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
 
 const ROOT = join(__dirname, '..')
@@ -233,6 +233,104 @@ console.log('\n[F] 旧版 UI 的坑是否都有对策')
   const missing = pits.filter((p) => !p.re.test(txt)).map((p) => p.name)
   if (missing.length) bad('这些旧版坑没写进方案：' + missing.join(', '))
   else ok(`${pits.length} 个旧版坑全部写进方案`)
+}
+
+/* ---------------- J 信息架构真实性（本次新增，最关键） ---------------- */
+
+console.log('\n[J] 信息架构：每个页签必须真有数据源')
+
+{
+  // 方案 2.3 节列了「页签 → 唯一数据来源」，逐条验证该来源在 v2 里真实存在
+  const table = txt.match(/###\s*2\.3[^\n]*\n([\s\S]*?)(?=###|$)/)
+  if (!table) bad('找不到 §2.3「每个页签的数据来源」表')
+  else {
+    const rows = table[1].match(/^\|\s*([^|]+?)\s*\|\s*`([^`]+)`[^|]*\|/gm) ?? []
+    if (!rows.length) bad('§2.3 表里没解析出「页签 | `来源`」行')
+    else {
+      const checks = []
+      for (const r of rows) {
+        const m = r.match(/^\|\s*([^|]+?)\s*\|\s*`([^`]+)`/)
+        if (!m) continue
+        checks.push({ page: m[1].trim(), src: m[2].trim() })
+      }
+      const bad2 = []
+      for (const c of checks) {
+        // src 形如 mood.snapshot() / traits.all() / reply.*
+        const mm = c.src.match(/^([a-z][\w-]*)\.([\w*]+)/)
+        if (!mm) { bad2.push(`${c.page}（来源写法看不懂：${c.src}）`); continue }
+        const [, mod, fn] = mm
+        const file = join(ROOT, 'core', `${mod}.js`)
+        const fileAlt = join(ROOT, 'capability', `${mod}.js`)
+        const p = existsSync(file) ? file : existsSync(fileAlt) ? fileAlt : null
+        if (!p) { bad2.push(`${c.page}（模块 ${mod}.js 不存在）`); continue }
+        const src = readFileSync(p, 'utf8')
+        if (fn === '*') {
+          // 通配：模块至少要有导出才算有数据源
+          if (!/export (async )?function |export const /.test(src)) {
+            bad2.push(`${c.page}（${mod}.js 没有任何导出）`)
+          }
+        } else if (!new RegExp(`export (async )?function ${fn}\\b|export const ${fn}\\b`).test(src)) {
+          // 具体函数：必须真的 export
+          bad2.push(`${c.page}（${mod}.js 里没有导出 ${fn}）`)
+        }
+      }
+      if (bad2.length) bad('这些页签的数据源是假的：\n        ' + bad2.join('\n        '))
+      else ok(`${checks.length} 个页签的数据源全部真实存在且已导出`)
+    }
+  }
+}
+
+console.log('\n[K] 不许建没有数据源的页')
+
+{
+  // §2.4 明确不建的页，导航树里不许出现
+  const nav = txt.match(/###\s*2\.2[^\n]*\n([\s\S]*?)(?=###|$)/)
+  const drop = txt.match(/###\s*2\.4[^\n]*\n([\s\S]*?)(?=###|$)/)
+  if (!nav) bad('找不到 §2.2 导航树')
+  else if (!drop) bad('找不到 §2.4「明确不建的页」')
+  else {
+    // 从 2.4 抽出所有「✗ 名字」
+    const dropped = [...drop[1].matchAll(/✗\s*(\S+)/g)].map((m) => m[1])
+    // 导航树里如果出现这些词，就是自相矛盾
+    const offenders = dropped.filter((d) => {
+      // 「范围」「频率」可能是别的词的一部分，要求出现为独立词
+      return new RegExp(`[├└]\\s*${d}\\s`).test(nav[1])
+    })
+    if (offenders.length) bad('这些页标了「不建」却出现在导航里：' + offenders.join(', '))
+    else ok(`${dropped.length} 个不建的页确实没出现在导航`)
+  }
+}
+
+console.log('\n[L] 有实现却无入口的模块必须被覆盖')
+
+{
+  // v2 有真实实现、但 ui-spec 没给页面的模块，方案必须收录它们
+  const must = ['experience', 'intent', 'reply', 'persona', 'registry', 'loras']
+  const nav = (txt.match(/###\s*2\.2[^\n]*\n([\s\S]*?)(?=###|$)/) ?? ['', ''])[1]
+  const src = txt.match(/###\s*2\.1[^\n]*\n([\s\S]*?)(?=###|$)/)
+  const covered = must.filter((m) => nav.includes(m) || (src && src[1].includes(`\`${m}\``)))
+  const missing = must.filter((m) => !covered.includes(m))
+  if (missing.length) bad('这些有实现的模块没有页面也没有说明：' + missing.join(', '))
+  else ok(`${must.length} 个「有实现无入口」的模块全部被覆盖`)
+}
+
+console.log('\n[M] 模块清单与真实代码一致')
+
+{
+  // §2.1 那张「ui-spec 有但 v2 没有」的表，反过来验证：声称不存在的模块，代码里确实不存在
+  const ghosts = ['profile', 'knowledge', 'relation']
+  const wrong = ghosts.filter((g) => existsSync(join(ROOT, 'core', `${g}.js`)))
+  if (wrong.length) bad('这些模块声称不存在但代码里有：' + wrong.join(', '))
+  else ok(`${ghosts.length} 个「声称不存在」的模块，代码里确实没有`)
+
+  // 反过来：真实存在的核心模块，必须在方案的某处被提到，不许漏
+  const real = readdirSync(join(ROOT, 'core'))
+    .filter((f) => f.endsWith('.js'))
+    .map((f) => f.replace(/\.js$/, ''))
+    .filter((n) => !['mind', 'bootstrap', 'desktop-audit', 'event', 'weights'].includes(n))
+  const unmentioned = real.filter((n) => !txt.includes(n))
+  if (unmentioned.length) warn('这些 core 模块在 UI 方案里没被提到：' + unmentioned.join(', '))
+  else ok(`${real.length} 个 core 模块全部在方案里出现过`)
 }
 
 console.log('\n[汇总]')

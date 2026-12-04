@@ -1,0 +1,29 @@
+UI 方案：信息架构按 v2 真实模块重写
+
+上一版我照抄了 ui-spec 的七组导航，没核对模块 —— 这是错的。
+实测下来三件事：
+
+1 ui-spec 的「认知·画像 / 知识 / 关系」在 v2 里没有对应模块
+  （旧库的 profile.js / knowledge.js / relation.js 都没迁过来）
+  照抄就是建三个永远空着的页。
+
+2 反过来，六个有实现的模块没有入口：
+  experience（经验窗口）、intent（要不要开口）、reply（出口处理）、
+  persona（人设拼装）、registry（通道/数据源注册）、loras（新写的合并器）
+  intent 尤其要紧 —— 它决定她什么时候插话，
+  调不准就是「太吵」或「太死」，而旧方案里没有任何界面能看它。
+
+3 重写后的导航七组不变，页签全对齐真实模块。
+  明确不建的六个页（画像/知识/关系/预算/频率/范围）在 §2.4 列清理由。
+
+检查脚本新增三组自动校验，不靠我手写：
+  J 逐条解析 §2.3 的「页签 | 来源」表，
+    拆出 模块.函数 后去 core/ 与 capability/ 里验证该函数真的 export
+  K 从 §2.4 抽出「不建」的页，验证它们没出现在导航树里
+  L 六个「有实现无入口」的模块必须被导航或说明覆盖
+  M 声称不存在的模块（profile/knowledge/relation）反过来验证代码里确实没有
+
+跑出两个真问题并修掉：
+- TERMS 照抄了 ui-spec 的 tentative/durable/retired/superseded/unsettled，
+  而 core/traits.js 的真实状态是 candidate/primary/dropped，五个幽灵词一个都不存在
+- 检查脚本把 reply.* 这种通配写法判成假数据源（脚本问题，改成接受通配但要验至少一个导出）
