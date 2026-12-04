@@ -306,14 +306,32 @@ export function createLink(opts = {}) {
   /**
    * 发一条 Reply。
    * 目标从 Reply 或回调给的 where 里取，取不到就报错，不猜。
+   *
+   * 图片用 OneBot v11 的**消息段数组**发，不是把 base64 塞进文本 ——
+   * 塞字符串里 QQ 只会当一串乱码文字显示。必须组成
+   *   [{ type:'text', data:{ text } }, { type:'image', data:{ file } }]
    */
   async function send(reply, where = {}) {
     const o = outbound(reply, where)
     if (!o.ok) return o
 
     const action = o.data.target.type === 'group' ? ACTIONS.sendGroup : ACTIONS.sendPrivate
+    const images = Array.isArray(o.data.images) ? o.data.images.filter(Boolean) : []
+
+    let message
+    if (images.length) {
+      // 有图：组成消息段数组。文字在前、图在后，读起来自然
+      const segs = []
+      if (o.data.text) segs.push({ type: 'text', data: { text: o.data.text } })
+      for (const f of images) segs.push({ type: 'image', data: { file: f } })
+      message = segs
+    } else {
+      // 没图：保持旧行为，纯字符串
+      message = o.data.text
+    }
+
     const params = {
-      message: o.data.text,
+      message,
       auto_escape: false,
     }
     if (o.data.target.type === 'group') params.group_id = Number(o.data.target.id)
@@ -321,7 +339,10 @@ export function createLink(opts = {}) {
 
     try {
       const res = await call(action, params)
-      return { ok: true, data: { messageId: res?.message_id ?? null, raw: res } }
+      return {
+        ok: true,
+        data: { messageId: res?.message_id ?? null, images: images.length, raw: res },
+      }
     } catch (err) {
       return { ok: false, code: 'error', error: String(err?.message ?? err) }
     }
@@ -366,6 +387,76 @@ export function selfTest() {
     cases[2].pass = (await l.send({ text: '  ' }, { groupId: '1' })).ok === false
     l.stop()
     a.stop()
-    return { ok: cases.every((c) => c.pass), cases }
+
+    /* ---- 发图：必须组成消息段数组，不能把 base64 塞进文本 ---- */
+    {
+      // 假 ws：必须能 addEventListener 并触发 open，否则 state 停在 connecting，
+      // call() 会把请求塞进 backlog 而不发出去（第一次写自检时就是这么假的）
+      const sent = []
+      const handlers = {}
+      const fakeWs = {
+        readyState: 1,
+        send(s) {
+          sent.push(JSON.parse(s))
+        },
+        addEventListener(ev, fn) {
+          ;(handlers[ev] ??= []).push(fn)
+        },
+        removeEventListener() {},
+        close() {},
+      }
+      const link = createLink({
+        url: 'ws://127.0.0.1:1',
+        selfId: '1',
+        wsImpl: function FakeWs() {
+          return fakeWs
+        },
+      })
+      void link.start()
+      await new Promise((res) => setTimeout(res, 20))
+      // 手动触发 open，把状态推成 open
+      for (const fn of handlers.open ?? []) fn({})
+
+      await new Promise((res) => setTimeout(res, 20))
+
+      void link.send(
+        { text: '画好了。', media: [{ kind: 'image', bytes: Buffer.from('PNG') }] },
+        { groupId: '123' },
+      )
+      await new Promise((res) => setTimeout(res, 80))
+
+      const frame = sent.find((x) => x?.action === 'send_group_msg')
+      const msg = frame?.params?.message
+      cases.push({
+        name: '带图的消息用消息段数组发',
+        pass: Array.isArray(msg),
+        got: Array.isArray(msg) ? '数组' : typeof msg,
+      })
+      cases.push({
+        name: '文字段在前、图片段在后',
+        pass: Array.isArray(msg) && msg[0]?.type === 'text' && msg[1]?.type === 'image',
+        got: Array.isArray(msg) ? msg.map((x) => x.type).join(',') : '',
+      })
+      cases.push({
+        name: '图片走 image 段的 file 字段（不是塞进 text）',
+        pass: Array.isArray(msg) && String(msg[1]?.data?.file ?? '').startsWith('base64://'),
+        got: Array.isArray(msg) ? String(msg[1]?.data?.file ?? '').slice(0, 16) : '',
+      })
+
+      // 纯文字仍用字符串（旧行为不能坏）
+      sent.length = 0
+      void link.send({ text: '在呢' }, { groupId: '123' })
+      await new Promise((res) => setTimeout(res, 80))
+      const f2 = sent.find((x) => x?.action === 'send_group_msg')
+      cases.push({
+        name: '纯文字仍用字符串发（旧行为没坏）',
+        pass: typeof f2?.params?.message === 'string',
+        got: typeof f2?.params?.message,
+      })
+
+      link.stop()
+    }
+
+    return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })
 }

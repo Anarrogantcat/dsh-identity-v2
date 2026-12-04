@@ -1,0 +1,365 @@
+{
+  "default": "anime",
+  "styles": {
+    "anime": {
+      "label": "赛璐璐动漫",
+      "desc": "干净线稿 + 柔和赛璐璐阴影，角色设定最稳",
+      "positive": "anime style, cel shading, clean lineart, soft colors, masterpiece, best quality",
+      "negative": "photorealistic, 3d render, harsh shadow",
+      "steps": 22,
+      "cfg": 7,
+      "sampler": "dpmpp_2m",
+      "scheduler": "karras",
+      "ownBase": false
+    },
+    "watercolor": {
+      "label": "水彩",
+      "desc": "纸纹 + 晕染，适合安静一点的情绪",
+      "positive": "watercolor painting, soft washes, paper texture, pastel palette, delicate brushstrokes",
+      "negative": "photorealistic, 3d render, hard edges, heavy black outline",
+      "steps": 26,
+      "cfg": 6.5,
+      "ownBase": false
+    },
+    "pixel": {
+      "label": "像素",
+      "desc": "16-bit 像素图，方形出图更对味",
+      "positive": "pixel art, 16-bit, limited palette, crisp pixels, dithering",
+      "negative": "blurry, smooth gradient, 3d render, anti-aliasing",
+      "steps": 20,
+      "cfg": 7,
+      "width": 512,
+      "height": 512,
+      "ownBase": false
+    },
+    "flat": {
+      "label": "扁平插画",
+      "desc": "大色块 + 极简阴影，海报/贴纸感",
+      "positive": "flat illustration, bold shapes, minimal shading, poster style, vector look",
+      "negative": "photorealistic, detailed shading, 3d render",
+      "steps": 20,
+      "cfg": 6.5,
+      "ownBase": false
+    },
+    "sketch": {
+      "label": "铅笔线稿",
+      "desc": "单色铅笔，先看构图再加细节",
+      "positive": "pencil sketch, monochrome, rough lines, hatching, sketchbook",
+      "negative": "colorful, photorealistic, 3d render, digital painting",
+      "steps": 18,
+      "cfg": 6,
+      "ownBase": false
+    },
+    "realistic": {
+      "label": "写实",
+      "desc": "Z-Image turbo 写实：21 秒，日常人像够用",
+      "positive": "photorealistic, realistic photo, natural skin texture, soft lighting, 35mm, high detail",
+      "negative": "low quality, bad anatomy, extra digits, missing digits, extra limbs, watermark, text, anime, cartoon, illustration",
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "res_multistep",
+      "scheduler": "simple",
+      "width": 832,
+      "height": 1024,
+      "workflow": "zimage_txt2img.json",
+      "ownBase": false
+    },
+    "realistic_nsfw": {
+      "label": "写实（内容开关版）",
+      "desc": "同写实底模；默认关，要开 draw.nsfw",
+      "positive": "(nsfw:1.2), explicit, photorealistic, realistic photo, natural skin texture, soft lighting",
+      "negative": "low quality, bad anatomy, extra digits, watermark, text, anime, cartoon, child, minor, loli, teen",
+      "nsfw": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 832,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "hidden": true,
+      "ownBase": false
+    },
+    "realistic_krea2": {
+      "label": "写实 Krea2",
+      "desc": "Krea2 写实底模，脸和皮肤最稳；慢一点但最像真人",
+      "positive": "photorealistic, cinematic photo, natural skin texture, soft light, 35mm, shallow depth of field",
+      "negative": "low quality, blurry, deformed hands, extra digits, watermark, text, cartoon, illustration",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "RealisticSnapshotKrea2V2.safetensors",
+          "strength": 1
+        }
+      ],
+      "ownBase": false,
+      "positiveScene": "photorealistic, landscape photography, wide shot, natural light, sharp focus"
+    },
+    "dafeiyu": {
+      "label": "大肥鱼本体",
+      "desc": "角色 LoRA（18 张设定图训的），画她自己最像",
+      "positive": "dafeiyu, 1girl, chibi, round face, very long wavy hair, dark blue to light blue gradient hair, blue eyes, single ahoge, white fluffy trim, blue whale tail, dark blue boots, cel shading",
+      "negative": "low quality, bad anatomy, extra limbs, extra digits, watermark, text",
+      "steps": 22,
+      "cfg": 7,
+      "sampler": "dpmpp_2m",
+      "scheduler": "karras",
+      "width": 512,
+      "height": 768,
+      "workflow": "sd15_txt2img.json",
+      "ckpt": "anything-v5-PrtRE.safetensors",
+      "lora": [
+        {
+          "name": "Dafeiyu_v1.safetensors",
+          "strength": 0.85
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_cinematic": {
+      "label": "电影感",
+      "desc": "电影级打光 + 胶片颗粒，夜景和特写好看",
+      "positive": "cinematic photo, dramatic lighting, film grain, anamorphic lens, shallow depth of field, photorealistic",
+      "negative": "low quality, blurry, deformed hands, extra digits, watermark, text, cartoon",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "zy_Cinematic_Shot_K2.safetensors",
+          "strength": 0.9
+        },
+        {
+          "name": "RealisticSnapshotKrea2.safetensors",
+          "strength": 0.5
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_anim2real": {
+      "label": "动漫转真人",
+      "desc": "动漫构图转真人质感，适合把二次元图变真人",
+      "positive": "anime to real, photorealistic person, natural skin",
+      "negative": "low quality, blurry, deformed hands, extra digits, watermark, text, cartoon",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "krea2 edit Anime to Real_000001500.safetensors",
+          "strength": 1
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_guofeng": {
+      "label": "古风",
+      "desc": "古风工笔 + 柔光，汉服、庭院、长笛那类",
+      "positive": "ancient chinese style, hanfu, ink wash atmosphere, photorealistic",
+      "negative": "low quality, blurry, deformed hands, extra digits, watermark, text, cartoon",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "yijinggufeng.safetensors",
+          "strength": 0.9
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_techwear": {
+      "label": "机能风",
+      "desc": "机能风：暗色、金属件、雨夜街头",
+      "positive": "techwear outfit, urban street, photorealistic, cool tones",
+      "negative": "low quality, blurry, deformed hands, extra digits, watermark, text, cartoon",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "urbantechwear.safetensors",
+          "strength": 0.9
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_mystic": {
+      "label": "暗黑神秘",
+      "desc": "暗黑神秘：低光、烟雾、冷蓝高光",
+      "positive": "dark mystic atmosphere, moody lighting, photorealistic",
+      "negative": "low quality, blurry, deformed hands, extra digits, watermark, text, cartoon",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "MysticXXX_KREA2_v4.safetensors",
+          "strength": 0.8
+        }
+      ],
+      "ownBase": false
+    },
+    "k2_anime": {
+      "label": "K2 动漫（干净线稿）",
+      "desc": "K2 动漫·干净线稿：线条利落，适合立绘",
+      "positive": "anime style, cel shading, clean lineart, 1girl, masterpiece, best quality",
+      "negative": "low quality, blurry, watermark, text, photorealistic",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [],
+      "ownBase": false
+    },
+    "k2_anime_v1": {
+      "label": "K2 动漫（柔和）",
+      "desc": "K2 动漫·柔和：上色更软，日常构图舒服",
+      "positive": "anime style, cel shading, clean lineart, 1girl, masterpiece, best quality",
+      "negative": "low quality, blurry, watermark, text, photorealistic",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "V1.safetensors",
+          "strength": 0.9
+        }
+      ],
+      "ownBase": false
+    },
+    "k2_anime_innie": {
+      "label": "K2 动漫（插画感）",
+      "desc": "K2 动漫·插画感：偏厚涂，适合当海报",
+      "positive": "anime style, cel shading, clean lineart, 1girl, masterpiece, best quality",
+      "negative": "low quality, blurry, watermark, text, photorealistic",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "innievag.safetensors",
+          "strength": 0.9
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_velvet_myth": {
+      "label": "天鹅绒神话",
+      "desc": "天鹅绒质感的神话奇幻，庄重一点的味道",
+      "positive": "velvet myth fantasy art, ornate fantasy costume, rich velvet texture, mythical atmosphere, dramatic rim light, intricate details, painterly, masterpiece",
+      "negative": "low quality, blurry, flat lighting, watermark, text, photo",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "MossMythD4rkL1nes.safetensors",
+          "strength": 0.9
+        }
+      ],
+      "ownBase": false
+    },
+    "krea2_hyperreal": {
+      "label": "超写实 v6",
+      "desc": "皮肤毛孔级细节，光影最重；脸部特写最猛",
+      "positive": "hyperrealistic, ultra detailed skin texture, visible pores, cinematic lighting, subsurface scattering, 8k photo, sharp focus, masterpiece",
+      "negative": "low quality, blurry, plastic skin, anime, cartoon, watermark, text, deformed hands",
+      "replaceNegative": true,
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "width": 768,
+      "height": 1024,
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_fp8_scaled.safetensors",
+      "lora": [
+        {
+          "name": "Hyperrealistic_v6_krea2.safetensors",
+          "strength": 0.9
+        }
+      ],
+      "ownBase": false
+    },
+    "k2_anime_turbo": {
+      "label": "K2 动漫（赛璐璐底模）",
+      "desc": "专用动漫底模 krea2_turbo_anime，平涂赛璐璐、干净线稿；这条会跳过写实系 LoRA",
+      "workflow": "krea2_txt2img.json",
+      "ckpt": "krea2_turbo_anime_fp8_e4m3.safetensors",
+      "lora": [],
+      "positive": "anime style, cel shading, flat color, clean lineart, 1girl, masterpiece, best quality",
+      "negative": "photorealistic, 3d render, realistic skin, harsh shadow, low quality, blurry, watermark, text",
+      "steps": 8,
+      "cfg": 1,
+      "sampler": "euler_ancestral",
+      "scheduler": "beta",
+      "width": 768,
+      "height": 1024,
+      "nsfw": false,
+      "ownBase": true
+    }
+  }
+}
