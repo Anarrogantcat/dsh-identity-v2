@@ -2472,6 +2472,97 @@ export async function stage19Test() {
   return all
 }
 
+/**
+ * 阶段 20 验收：危险操作两级确认。
+ *
+ * 重点不是「能点」，而是**不可逆的不能一步就删**，
+ * 且确认词不许预填 —— 预填等于把两步变一步，手滑照样删。
+ */
+export async function stage20Test() {
+  console.log('\n[阶段 20 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const danger = await import('../ui/danger.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 组件自检 ---- */
+    const u = danger.selfTest()
+    all = line(u.ok, `危险操作 ${u.count} 条自检`) && all
+
+    /* ---- 2 未登记的动作一律拒 ---- */
+    {
+      // 这条是防「临时拼一个没登记的危险动作出来」
+      all = line(danger.confirm({ action: 'made.up', typed: '确认' }).code === 'not_registered', '未登记动作被拒') && all
+      all = line(danger.confirm({ action: '' }).ok === false, '空动作被拒') && all
+    }
+
+    /* ---- 3 不可逆：不打字不放行 ---- */
+    {
+      const no = danger.confirm({ action: 'memory.clear' })
+      all = line(no.ok === false, '不可逆不打字不放行') && all
+      all = line(no.code === 'need_typed', '拒绝码是 need_typed', no.code) && all
+
+      const wrong = danger.confirm({ action: 'memory.clear', typed: '确定' })
+      all = line(wrong.ok === false && wrong.code === 'wrong_word', '打错字不放行', wrong.code) && all
+
+      // 空格不算：这条最容易被绕过
+      all = line(danger.confirm({ action: 'memory.clear', typed: '   ' }).ok === false, '只打空格不算') && all
+
+      all = line(danger.confirm({ action: 'memory.clear', typed: '确认' }).ok === true, '打对了放行') && all
+    }
+
+    /* ---- 4 可逆：单击即生效 ---- */
+    {
+      const r = danger.confirm({ action: 'autonomy.pause' })
+      all = line(r.ok === true && r.level === 'reversible', '可逆不用打字') && all
+      all = line(
+        danger.confirm({ action: 'autonomy.pause', clicked: false }).code === 'need_click',
+        '可逆也要点一下',
+      ) && all
+    }
+
+    /* ---- 5 每个动作都被分级，不能有漏 ---- */
+    {
+      const list = danger.listActions()
+      const unleveled = list.filter((x) => !x.level).map((x) => x.action)
+      all = line(unleveled.length === 0, '每个动作都分级了', unleveled.join(',')) && all
+      // 不可逆项必须带确认词
+      const bad2 = list.filter((x) => x.level === 'irreversible' && !x.confirmWord).map((x) => x.action)
+      all = line(bad2.length === 0, '不可逆项都带确认词', bad2.join(',')) && all
+    }
+
+    /* ---- 6 客户端：输入框不许预填 ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      // 预填是「value 直接写死确认词」
+      const prefilled = /value:\s*['"]确认['"]/.test(src)
+      all = line(!prefilled, '确认输入框不预填（预填等于没有第二步）') && all
+      all = line(/CONFIRM_WORD/.test(src), '客户端用统一的确认词常量') && all
+      all = line(/DangerRow/.test(src), '设置页有危险操作组件') && all
+    }
+
+    /* ---- 7 客户端危险动作清单与 ui/danger.js 必须一致 ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      const declared = Object.keys(danger.ACTIONS)
+      const missing = declared.filter((a) => !src.includes(`'${a}'`))
+      all = line(missing.length === 0, '客户端清单与登记表一致', missing.join(',')) && all
+    }
+
+    /* ---- 8 危险动作必须有说明 ---- */
+    {
+      const noHint = danger.listActions().filter((x) => !x.hint || x.hint.length < 4)
+      all = line(noHint.length === 0, '每个危险动作都有说明（不能只说名字）', noHint.map((x) => x.action).join(',')) && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2518,7 +2609,9 @@ if (isMain) {
                       ? 'stage18'
                       : process.argv.includes('--stage19')
                         ? 'stage19'
-                        : 'unit'
+                        : process.argv.includes('--stage20')
+                          ? 'stage20'
+                          : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2539,6 +2632,7 @@ if (isMain) {
   if (mode === 'stage17') ok = (await stage17Test()) && ok
   if (mode === 'stage18') ok = (await stage18Test()) && ok
   if (mode === 'stage19') ok = (await stage19Test()) && ok
+  if (mode === 'stage20') ok = (await stage20Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
