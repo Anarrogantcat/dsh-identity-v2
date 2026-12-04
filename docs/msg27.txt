@@ -1,0 +1,32 @@
+补漏：v2 缺 bundle 装载声明，装了也不会有左侧入口
+
+查出来的一件事
+  三个已装插件（旧 dsh-identity、dsh-infinite-gen-4/5）的 package.json
+  都有 dsh.bundle.patch 指向 cordis.patch.yml，包根也有这个文件。
+  v2 一个都没有。
+
+  后果不是「少个图标」，是整条链断在第一步：
+    没有 cordis.patch.yml → 宿主不会把 main 插进 loader
+    → index.js 的 apply() 永不执行 → webServer 三条路由不挂 → 面板空
+    → dsh.client 声明的浏览器半边也不会被加载 → 左侧没有入口
+
+  表现是「装好了，但两边什么都没多」，而且不报错。
+  和之前那个 window.__DSH_IDENTITY__ 是同一类病：以为自己写了，其实没接上。
+
+补的
+  cordis.patch.yml（新）    insert dsh-identity，注释写清三段装载关系
+  package.json             dsh.bundle.patch = ./cordis.patch.yml
+                           files 补 index.js 和 cordis.patch.yml
+                           （原来 files 里连 index.js 都没有，打包会漏入口）
+
+新增断言（stage24，13 条）
+  声明了 bundle.patch / 文件真的存在 / 是 insert 列表
+  insert 的 id 和 name 与包声明逐字一致（不一致等于插了另一个 id）
+  files 里包含这两个文件
+  三段装载声明齐全：bundle.patch + dsh.client + 三个 slot 注册
+  三个挂点共用 PANEL_ID
+
+现在 v2 是一个完整的、有左侧入口的 DSH 插件。
+还没装 —— 装之前要先卸旧版，两者 id 都是 dsh-identity，会撞。
+
+二十六套连跑全绿，三个方案检查全绿。

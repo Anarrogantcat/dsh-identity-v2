@@ -3041,6 +3041,51 @@ export async function stage24Test() {
       all = line(/index\.js$/.test(pkg.exports?.['.'] ?? ''), 'exports["."] 也是入口', pkg.exports?.['.']) && all
     }
 
+    /* ---- 2b 装载声明：没有 bundle.patch 就是装了个寂寞 ---- */
+    {
+      // 这条是 2026-12-05 查出来的漏项：
+      // 三个已装插件（旧 dsh-identity、infinite-gen-4/5）都有 bundle.patch，
+      // v2 没有。没它宿主不会把 main 插进 loader，apply() 不跑、client 也不加载 ——
+      // 表现是「装好了但左边没有入口、面板也是空的」，而且不报错。
+      const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+      all = line(pkg.dsh?.bundle?.patch === './cordis.patch.yml', '声明了 bundle.patch', String(pkg.dsh?.bundle?.patch)) && all
+
+      const patchPath = new URL('../cordis.patch.yml', import.meta.url)
+      const txt = await readFile(patchPath, 'utf8').catch(() => '')
+      all = line(Boolean(txt), 'cordis.patch.yml 真的存在（不是只写了名字）') && all
+
+      // 有效行（去掉注释）必须是一条 insert，且 id/name 与包的 id 一致。
+      // 名字对不上，宿主插的是另一个 id，等于没插。
+      const effective = txt.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'))
+      all = line(effective.some((l) => /^- insert:/.test(l.trim())), 'patch 是 insert 列表', effective[0]?.trim()) && all
+      all = line(effective.some((l) => new RegExp(`id:\\s*${pkg.dsh.id}\\b`).test(l)), 'insert 的 id 与包声明一致', pkg.dsh.id) && all
+      all = line(effective.some((l) => new RegExp(`name:\\s*${pkg.name}\\b`).test(l)), 'insert 的 name 与包名一致', pkg.name) && all
+
+      // 打包时不能漏掉这两个文件，否则 npm 装出来还是缺
+      all = line((pkg.files ?? []).includes('cordis.patch.yml'), 'files 里包含 cordis.patch.yml') && all
+      all = line((pkg.files ?? []).includes('index.js'), 'files 里包含 index.js') && all
+    }
+
+    /* ---- 2c 三段装载声明必须齐全（缺一段就少一块界面） ---- */
+    {
+      const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+
+      all = line(Boolean(pkg.dsh?.bundle?.patch), '① 宿主半边：bundle.patch') && all
+      all = line(pkg.dsh?.client?.platform === 'web', '② 浏览器半边：dsh.client.platform = web', String(pkg.dsh?.client?.platform)) && all
+      all = line(pkg.dsh?.client?.immediately === true, '② 立刻加载（不等用户点开）') && all
+      const injectList = pkg.dsh?.client?.inject ?? []
+      all = line(injectList.some((x) => /client-runtime/.test(x)), '② inject 要了 client-runtime') && all
+      all = line(injectList.some((x) => /ui-slots/.test(x)), '② inject 要了 ui-slots（挂点靠它）') && all
+
+      all = line(/sidebar\.panellist/.test(src), '③ 注册左侧入口 sidebar.panellist') && all
+      all = line(/slots\.inject\('main'/.test(src), '③ 注册主面板 main') && all
+      all = line(/settings\.section/.test(src), '③ 注册设置页 settings.section') && all
+      // 三个挂点必须共用一个 id，否则点图标切不过去
+      all = line(/id:\s*PANEL_ID/.test(src), '③ 侧栏用统一 id') && all
+      all = line(/key:\s*PANEL_ID/.test(src), '③ 主面板 key 与侧栏 id 同源') && all
+    }
+
     /* ---- 3 造一个假宿主，跑 apply ---- */
     const mkCtx = (opts = {}) => {
       const routes = new Map()
