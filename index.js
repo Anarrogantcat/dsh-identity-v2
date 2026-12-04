@@ -97,6 +97,36 @@ export function sendJson(res, code, obj) {
  *
  * @param {object} ctx 宿主 ctx
  * @param {{getSummary?:Function, getDanger?:Function, logger?:object}} opts
+/**
+ * 软取宿主服务。
+ *
+ * **不要写 ctx.webServer。** Cordis 里对没 inject 过的上下文做属性访问
+ * 不会给你 undefined，它**直接抛** `cannot get property "webServer" without inject`。
+ * 而且抛在 `??` 的左边，右边的 `ctx.get()` 永远走不到。
+ * 真踩过：面板 404，审计里写着这一句。
+ *
+ * 安全的只有两条路：
+ *   · 在 ctx.inject(deps, cb) 的回调里用 sub.xxx（那时依赖已满足）
+ *   · 用 ctx.get(name)，拿不到返回 undefined，不抛
+ */
+function softGet(ctx, name) {
+  try {
+    if (typeof ctx?.get === 'function') {
+      const v = ctx.get(name)
+      if (v !== undefined) return v
+    }
+  } catch {
+    /* get 本身也可能抛，吞掉当没有 */
+  }
+  return undefined
+}
+
+/**
+ * 插件内部：把 webServer 的三条路由挂上去。
+ *
+ * @param {object} ctx 宿主给的插件上下文
+ * @param {{logger?:object, getSummary?:Function, getDanger?:Function,
+ *          getSettings?:Function, putSettings?:Function}} opts
  *   两个 getter 都可以换掉，测试就不用起真模块
  * @returns {{ok:boolean, code?:string, error?:string, dispose?:Function}}
  */
@@ -260,9 +290,8 @@ export function mountRoutes(ctx, opts = {}) {
     disposers.length = 0
   }
 
-  // 1 首选：apply 拿到的 ctx 上直接有（声明了 inject=['webServer'] 时宿主保证给到）
-  const direct = ctx?.webServer ?? (typeof ctx?.get === 'function' ? ctx.get('webServer') : undefined)
-  if (flush(direct)) {
+  // 1 首选：ctx.get 软取（不抛）。绝不写 ctx.webServer。
+  if (flush(softGet(ctx, 'webServer'))) {
     return { ok: true, paths, dispose }
   }
 
@@ -367,8 +396,8 @@ export async function apply(ctx, config = {}) {
       return true
     }
 
-    const direct = ctx?.llm ?? (typeof ctx?.get === 'function' ? ctx.get('llm') : undefined)
-    if (!attach(direct)) {
+    // 先 ctx.get 软取；拿不到再走 inject。绝不写 ctx.llm（会抛）。
+    if (!attach(softGet(ctx, 'llm'))) {
       let scheduled = false
       if (typeof ctx?.inject === 'function') {
         try {
