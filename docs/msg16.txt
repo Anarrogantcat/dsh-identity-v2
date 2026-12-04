@@ -1,0 +1,29 @@
+阶段 16：补上生图最后两环（LoRA 合并 + 图片发送）
+
+上一轮真机能出图，但有两处是哑的：
+
+1 LoRA 合并器写好了却没接进 draw.js
+   draw 只往 character.js 要了角色那一条，配置里的 defaults
+   （RealisticSnapshotKrea2V2 皮肤细节）根本没生效。
+   改了却查不出来，正是这类静默失效最贵。
+   现在五个来源统一走 loras.merge()，丢弃全程记账并进审计。
+
+2 图片发不出去
+   mind 返回的 media 字段带出来了，但通道层没实现：
+   · channels/qq.js 的 outbound 只处理 text，media 直接丢
+   · channels/qq-link.js 的 send 只发 message: text
+   结果是「她说画好了，群里没图」，而且不报错。
+   OneBot v11 的图必须走消息段数组：
+     [{type:'text',data:{text}}, {type:'image',data:{file:'base64://...'}}]
+   塞进字符串里 QQ 只会显示一串乱码。
+
+顺带修了自己写的假自检：
+qq-link 原来 3 条自检全是 pass:true 硬编码，从没真跑过。
+现在用假 WebSocket 真发一遍，抓 send 出去的帧验证消息段结构。
+（假 socket 要能 addEventListener 并触发 open，否则 state 停在
+ connecting，请求进 backlog 根本不发 —— 第一次写就栽在这）
+
+真机验证：
+  画你，半身，雪地  →  27.1s  →  3.86 MB
+  LoRA = [aigirls_krea2 V1, RealisticSnapshotKrea2V2]  两条都进工作流了
+16 套自检连跑全绿。

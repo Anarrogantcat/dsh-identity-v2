@@ -19,6 +19,35 @@ import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue } from './queue.js'
 import { createBuilder, randomSeed } from './workflow.js'
+import { merge as mergeLoras } from './loras.js'
+import { audit } from '../core/infra/audit.js'
+
+/**
+ * 读本机 LoRA 的架构标注（来自 assets/comfyui/lora-notes.json）。
+ *
+ * 读不到就返回空 Map —— 合并器会把所有条目标成 arch-unknown 但**不丢**，
+ * 这样「清单文件坏了」不至于让生图整个停摆，但审计里能看见。
+ */
+let archCache = null
+async function loadLoraArch() {
+  if (archCache) return archCache
+  const map = new Map()
+  try {
+    const { readFile } = await import('node:fs/promises')
+    const { resolve } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const pkgRoot = resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
+    const raw = JSON.parse(await readFile(resolve(pkgRoot, 'assets/comfyui/lora-notes.json'), 'utf8'))
+    const list = Array.isArray(raw) ? raw : (raw.loras ?? Object.values(raw))
+    for (const x of list) {
+      if (x?.name && x?.arch) map.set(String(x.name), String(x.arch))
+    }
+  } catch {
+    // 读不到就当全未知，不阻断
+  }
+  archCache = map
+  return map
+}
 
 /** 画布预设：按构图猜，猜不出用默认 */
 export const CANVAS = Object.freeze({
@@ -69,11 +98,20 @@ export async function loadWorkflow(input, cfg) {
   let tpl = d.workflow
 
   if (!tpl && d.workflowFile) {
+    // 相对路径按包根解析，不按进程 cwd。
+    // 按 cwd 解析的话，从别的目录启动进程就找不到模板 ——
+    // 那种错报出来是「读不了工作流文件」，看着像配置写错，其实是启动目录不同。
+    const { readFile } = await import('node:fs/promises')
+    const { isAbsolute, resolve } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const pkgRoot = resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
+    const file = isAbsolute(String(d.workflowFile))
+      ? String(d.workflowFile)
+      : resolve(pkgRoot, String(d.workflowFile))
     try {
-      const { readFile } = await import('node:fs/promises')
-      tpl = JSON.parse(await readFile(String(d.workflowFile), 'utf8'))
+      tpl = JSON.parse(await readFile(file, 'utf8'))
     } catch (err) {
-      return { ok: false, error: `读不了工作流文件：${err?.message ?? err}` }
+      return { ok: false, error: `读不了工作流文件（${file}）：${err?.message ?? err}` }
     }
   }
 
@@ -150,6 +188,36 @@ export async function draw(input = {}) {
     opts: input.opts,
   })
 
+  // 2.2 LoRA 合并：所有来源收进一个账本，一次算清。
+  //
+  // 这一步之前漏了 —— 只传了 char.data.loras，配置里的 defaults
+  //（皮肤细节 RealisticSnapshotKrea2V2）根本没生效，实际只挂了角色那一条。
+  // 表现就是「说了默认挂皮肤细节，图出来没那个感觉」，而且查不出来。
+  const merged = mergeLoras(
+    {
+      // 角色最高优先级：画她时必须锁形
+      character: char.data.loras ?? [],
+      // 用户显式点名（暂时没有入口，留位置）
+      explicit: input.opts?.loras ?? [],
+      // 画风自带
+      style: input.opts?.styleLoras ?? [],
+      // 面板默认（含皮肤细节那条）
+      panel: d.loras?.defaults ?? [],
+      // 身体词自动补（暂未实现，留位置）
+      body: [],
+    },
+    { arch: input.arch ?? d.arch, cfg, archMap: await loadLoraArch() },
+  )
+  const loraList = merged.data.keep
+  if (merged.data.drop.length) {
+    // 丢了就必须说，不许静默
+    void audit('draw.loraDrop', {
+      drop: merged.data.drop.slice(0, 8),
+      total: merged.data.drop.length,
+      eventClass: 'decision',
+    })
+  }
+
   const built = compose({
     text: char.data.prompt,
     quality: d.quality ?? [],
@@ -201,7 +269,7 @@ export async function draw(input = {}) {
     workflow = resolved.builder({
       prompt: built.data.prompt,
       negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
-      loras: char.data.loras,
+      loras: loraList,
       canvas,
       arch: input.arch ?? d.arch ?? 'krea2',
       seed,
@@ -294,7 +362,7 @@ export async function draw(input = {}) {
       prompt: built.data.prompt,
       negative: built.data.negative,
       canvas,
-      loras: char.data.loras,
+      loras: loraList,
       locked: char.data.lock,
       seed,
       scene,

@@ -110,30 +110,60 @@ export const DEFAULTS = Object.freeze({
     enabled: true,
     // 私聊里画不画。私聊是一对一，刷屏风险低，单独开关
     dmEnabled: true,
-    // ComfyUI 地址，例：http://127.0.0.1:8188
-    serviceUrl: '',
+    // ComfyUI 地址
+    serviceUrl: 'http://127.0.0.1:8188',
     /**
-     * 工作流模板（API 格式，就是提交给 /prompt 的那种，不是界面导出的完整图）。
-     * 直接写对象，或用 workflowFile 指一个 JSON 文件；两者都空 → 生图时明确报没配。
+     * 工作流模板（API 格式）。
+     * 填相对路径时相对本包根目录解析，所以模板跟着代码走，不依赖旧库在场。
      */
     workflow: null,
-    workflowFile: '',
+    workflowFile: 'assets/comfyui/krea2_hires.json',
     // 架构：决定用哪个角色 LoRA 字段
     arch: 'krea2', // sd15 | krea2 | zimage
-    // 角色 LoRA。按架构分开配，避免三个架构互相覆盖
-    characterLora: '', // sd15
-    characterLoraKrea2: '', // krea2
-    characterLoraZimage: '', // zimage
-    characterTrigger: '', // 触发词，必须跟 LoRA 配套
-    characterStrength: 0.85,
+    // 底模
+    baseModel: 'Krea2RedMix3.0-ComfyUI-nvfp4.safetensors',
+    animeBaseModel: 'krea2_turbo_anime_fp8_e4m3.safetensors',
+    // 角色 LoRA（aigirls 是合集，靠触发词选人，三个变体随机）
+    characterLora: '', // sd15 用
+    characterLoraKrea2: 'aigirls_krea2 V1.safetensors',
+    characterLoraZimage: '',
+    characterTrigger: 'deepseek',
+    characterStrength: 1.0,
     // 提示词
     maxTokens: 225,
-    quality: [],
+    quality: ['masterpiece', 'best quality'],
     styleWords: [],
-    negative: [],
+    negative: [
+      'worst quality',
+      'low quality',
+      'bad anatomy',
+      'extra limbs',
+      'missing limbs',
+      'bad hands',
+      'text',
+      'watermark',
+      'signature',
+    ],
     filenamePrefix: 'her',
-    // 单张最多等多久（毫秒）。ComfyUI 高分辨率精修很慢，默认给 8 分钟
+    // 单张最多等多久（毫秒）。双段精修很慢，默认 8 分钟
     timeoutMs: 480000,
+    // LoRA 账本
+    loras: {
+      // 条数上限。旧库 16 条等于没限制，8 是实测能互相不打架的量级
+      max: 8,
+      // 强度总和上限（不是 GB）。超 3 时 LoRA 互相压制，画面开始糊
+      maxTotal: 3,
+      // 滑块类：不占配额。必须显式声明，不靠 |strength| 猜
+      sliders: ['zoom_krea2_loraholic.safetensors', 'krea2_detail_slider.safetensors'],
+      // 同族只留代表（完整文件名精确匹配，不做前缀）
+      families: {
+        RealisticSnapshot: ['RealisticSnapshotKrea2V2.safetensors'],
+      },
+      // 默认挂的
+      defaults: [{ name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.4 }],
+      // 只在 NSFW 开关打开时追加
+      nsfw: [],
+    },
     // 排队
     queue: {
       concurrency: 1,

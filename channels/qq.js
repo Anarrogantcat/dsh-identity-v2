@@ -106,17 +106,44 @@ export function toChannelEvent(raw = {}) {
 }
 
 /**
- * Reply → 发送动作。只决定「发到哪」，不管怎么发。
+ * Reply → 发送动作。只决定「发到哪」和「带什么」，不管怎么发。
+ *
+ * 图片必须能发出去：生图链路成功了但这里把 media 丢掉，
+ * 表现就是「她说画好了，群里没图」—— 而且不报错，最难查。
+ *
  * @param {object} reply
  * @param {{groupId?:string, userId?:string}} where
  */
 export function outbound(reply = {}, where = {}) {
   const text = String(reply.text ?? '')
-  if (!text.trim()) return { ok: false, code: 'empty', error: '空回复不发' }
+  const media = Array.isArray(reply.media) ? reply.media : []
+
+  // 有图没字也算有效回复；有字没图是最常见的情况
+  if (!text.trim() && media.length === 0) {
+    return { ok: false, code: 'empty', error: '空回复不发' }
+  }
 
   const isGroup = where.groupId != null
-  const target = isGroup ? { type: 'group', id: String(where.groupId) } : { type: 'private', id: String(where.userId ?? '') }
+  const target = isGroup
+    ? { type: 'group', id: String(where.groupId) }
+    : { type: 'private', id: String(where.userId ?? '') }
   if (!target.id) return { ok: false, code: 'not_allowed', error: '没有发送目标' }
+
+  // OneBot v11 的图片段格式：
+  //   [{ type:'image', data:{ file:'base64://...' } }]  或  data:{ path } / data:{ url }
+  // 统一转成 file 字段，交给连接层组装
+  const images = media
+    .filter((m) => m && (m.kind === 'image' || m.type === 'image'))
+    .map((m) => {
+      // 有 bytes 就转 base64（本地文件发不出去，QQ 那边要的是数据或可访问地址）
+      if (m.bytes) {
+        const b = Buffer.isBuffer(m.bytes) ? m.bytes : Buffer.from(m.bytes)
+        return `base64://${b.toString('base64')}`
+      }
+      // 没有字节时退到路径/URL：让连接层自己想办法（本机部署常见）
+      return String(m.path ?? m.url ?? '')
+    })
+    .filter(Boolean)
 
   return {
     ok: true,
@@ -124,7 +151,9 @@ export function outbound(reply = {}, where = {}) {
       target,
       text,
       // 分段是上游的事；这里只按 parts 原样发
-      parts: Array.isArray(reply.parts) && reply.parts.length ? reply.parts : [text],
+      parts: Array.isArray(reply.parts) && reply.parts.length ? reply.parts : (text ? [text] : []),
+      // 图单独给一份，连接层按顺序「先图后字」或「先字后图」都行
+      images,
       replyTo: reply.replyTo ?? null,
     },
   }
@@ -151,6 +180,43 @@ export const adapter = Object.freeze({
 /** 自检 */
 export function selfTest() {
   const cases = []
+
+  /* ---- 发图（生图链路成功的最后一环） ---- */
+  {
+    const r = outbound(
+      { text: '画好了。', media: [{ kind: 'image', bytes: Buffer.from('PNG') }] },
+      { groupId: '123' },
+    )
+    cases.push({
+      name: '带图的回复能出站',
+      pass: r.ok && r.data.images.length === 1,
+      got: r.ok ? String(r.data.images.length) : r.error,
+    })
+    cases.push({
+      name: '图片转成 base64（QQ 要数据不要本地路径）',
+      pass: r.ok && r.data.images[0].startsWith('base64://'),
+      got: r.ok ? r.data.images[0].slice(0, 20) : '',
+    })
+
+    // 只有图没有字，也得发得出去
+    const imgOnly = outbound({ text: '', media: [{ kind: 'image', bytes: Buffer.from('X') }] }, { groupId: '1' })
+    cases.push({
+      name: '只有图没字也能发',
+      pass: imgOnly.ok === true,
+      got: imgOnly.ok ? 'ok' : imgOnly.error,
+    })
+
+    // 真·空回复才拒
+    const empty = outbound({ text: '   ', media: [] }, { groupId: '1' })
+    cases.push({ name: '真·空回复仍然拒发', pass: empty.ok === false })
+
+    // 旧行为不能坏：纯文字照常发
+    const textOnly = outbound({ text: '在呢' }, { groupId: '1' })
+    cases.push({
+      name: '纯文字照常发（旧行为没坏）',
+      pass: textOnly.ok && textOnly.data.text === '在呢' && textOnly.data.images.length === 0,
+    })
+  }
 
   // 群消息
   const g = parseRaw({
