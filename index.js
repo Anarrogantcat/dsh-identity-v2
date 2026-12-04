@@ -396,75 +396,82 @@ export async function mountRoutes(ctx, opts = {}) {
     disposers.length = 0
   }
 
-  // 1 先走 inject —— 这是宿主文档里的**硬依赖**写法：
-  //      inject: ['webServer']  → 回调里 sub.webServer
+  // 注册路径：**同步 inject，回调里注册并返回 cleanup**。
   //
-  //   为什么不是先 ctx.get：真机上出过「注册报告成功、curl 却 404」。
-  //   ctx.get 在服务还没经 inject 解析时可能给出一个能 register 但
-  //   并不服务于当前 GUI 端口的实例 —— 注册不报错，路由却没人应答。
-  //   文档给了两条路，让路由生效的是 inject 那条，所以它排第一。
+  // 这一版是照着官方模板和 ig5 的真实写法对齐的，两点都别再改回去：
+  //   1 不要 await / 包 Promise。
+  //      ctx.inject 的回调可能被推迟到 apply 返回之后才跑；
+  //      那样注册就落在插件的作用域之外，没人接管，随即被回收 ——
+  //      register() 不报错、diag 记录成功、接口 404，全对得上。
+  //   2 回调必须 return cleanup（官方 host-plugin.md 第 65 行：
+  //      Register every resource inside apply with ctx.effect or ctx.on
+  //      and return its cleanup.）
   //
-  //   回调可能是后面某一拍才跑的，所以**等**：等到有结果或超时。
-  //   宁可启动慢 0.8 秒，也不许把没挂上的路由说成挂上了。
+  // 所以这里同步发起，同步返回结果；deferred 的情况由回调自己落 diag。
+  let syncOk = false
+  let syncErr = ''
+
+  const registerVia = (sub) => {
+    let ws
+    try {
+      ws = sub?.webServer
+    } catch (err) {
+      syncErr = `取 webServer 抛错：${err?.message ?? err}`
+      attempts.push({ at: 'inject', ok: false, error: syncErr })
+      return undefined
+    }
+    if (!ws && typeof sub?.get === 'function') ws = sub.get('webServer')
+    const cleanup = mountAll(ws)
+    if (cleanup) {
+      syncOk = true
+      void writeRoutesDiag({ result: { ok: true, via: 'inject' }, paths: pending.map((p) => p.path), attempts, ws: describeWs(lastWs) })
+      return cleanup
+    }
+    syncErr = '回调里拿不到可用的 webServer'
+    attempts.push({ at: 'inject', ok: false, error: syncErr })
+    void writeRoutesDiag({ result: { ok: false, error: syncErr }, paths: pending.map((p) => p.path), attempts, ws: describeWs(lastWs) })
+    return undefined
+  }
+
   if (typeof ctx?.inject === 'function') {
-    const out = await new Promise((resolve) => {
-      let settled = false
-      const done = (v) => {
-        if (settled) return
-        settled = true
-        resolve(v)
-      }
-      const timer = setTimeout(() => done({ ok: false, error: 'inject 回调 800ms 内没跑（宿主没给服务）' }), 800)
-      try {
-        ctx.inject(['webServer'], (sub) => {
-          clearTimeout(timer)
-          let ws
-          try {
-            // 回调里可以直点，这才是 inject 的意义
-            ws = sub?.webServer
-          } catch (err) {
-            done({ ok: false, error: `回调里取 webServer 抛错：${err?.message ?? err}` })
-            return undefined
-          }
-          if (!ws && typeof sub?.get === 'function') ws = sub.get('webServer')
-          const cleanup = mountAll(ws)
-          if (cleanup) {
-            done({ ok: true })
-            // **必须返回 cleanup**：Cordis 靠 inject 回调的返回值接管这一路资源。
-            // 不返回 = 注册没人认领，register 不报错但路由不生效（真踩过）。
-            return cleanup
-          }
-          done({ ok: false, error: '回调里拿不到可用的 webServer' })
-          return undefined
-        })
-      } catch (err) {
-        clearTimeout(timer)
-        done({ ok: false, error: `ctx.inject 报错：${err?.message ?? err}` })
-      }
-    })
+    try {
+      ctx.inject(['webServer'], registerVia)
+    } catch (err) {
+      syncErr = `ctx.inject 报错：${err?.message ?? err}`
+      attempts.push({ at: 'inject', ok: false, error: syncErr })
+    }
 
-    if (out.ok) return finish({ ok: true, via: 'inject', paths, dispose })
+    if (syncOk) return finish({ ok: true, via: 'inject', paths, dispose })
 
-    // inject 没成，再退 ctx.get 试一次（有的宿主只走这条路）。
-    // 同样要把 cleanup 交给 ctx.effect。
-    const ws = softGet(ctx, 'webServer')
-    if (ws) {
-      let cleanup = null
+    // 回调是异步的 / 明确失败：先立刻用 ctx.get + ctx.effect 试一次。
+    // 这条现在是安全的 —— 注册和 cleanup 都交给了 ctx.effect，属于本插件作用域。
+    const wsNow = softGet(ctx, 'webServer')
+    let viaEffect = null
+    if (wsNow) {
       try {
         ctx.effect?.(() => {
-          cleanup = mountAll(ws)
-          return cleanup ?? undefined
+          viaEffect = mountAll(wsNow)
+          return viaEffect ?? undefined
         })
       } catch (err) {
         attempts.push({ at: 'effect', ok: false, error: String(err?.message ?? err) })
       }
-      if (cleanup) return finish({ ok: true, via: 'get+effect', paths, dispose })
+      if (viaEffect) return finish({ ok: true, via: 'get+effect', paths, dispose })
+    }
+
+    // 都还没成：不冒充已挂上。如果回调还没跑，由它自己落 diag。
+    if (!syncErr) {
+      return finish({
+        ok: false,
+        code: 'deferred',
+        error: 'webServer 注入回调尚未返回结果（见 routes-diag.json）',
+      })
     }
 
     return finish({
       ok: false,
       code: 'not_configured',
-      error: `宿主没有可用的 webServer（面板数据接口挂不上）：${out.error}`,
+      error: `宿主没有可用的 webServer（面板数据接口挂不上）：${syncErr}`,
     })
   }
 
