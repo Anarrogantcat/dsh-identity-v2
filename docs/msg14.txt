@@ -1,0 +1,19 @@
+阶段 14：LoRA 统一合并器
+
+旧库有三条独立注入路径（nsfw / hires / 单段），各自调 mergeLoras，
+参数相同但输入不同 —— 「同一句话，换个模板就换一套 LoRA」。
+超总强度时它还等比压缩所有非滑块项：面板设的 0.8 被压成 0.4，
+用户看到「LoRA 好像没生效」却查不到原因。
+
+capability/loras.js 的做法：
+- 一个入口，一个账本。五个来源（character/explicit/style/panel/body）
+  按优先级排，全程记录 keep 与 drop
+- 超限时丢弃，不压缩（H3）。compressed 字段恒为 false
+- 滑块由配置显式声明，不靠 |strength|>1.5 猜。
+  旧库那条规则把 Detailer-KREA2(1.75) 当滑块放过了配额，
+  于是真实总强度超了但账面看不出来
+- 同族去重用完整文件名精确匹配，不做前缀。
+  旧库两处正则口径不一致（一处转义点一处没转），
+  RealisticSnapshotKrea2 与 V2 判断结果相反
+
+26 条自检 + 13 条阶段验收，全量 15 套连跑全绿。

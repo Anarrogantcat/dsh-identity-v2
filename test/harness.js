@@ -1956,6 +1956,126 @@ export async function stage13Test() {
   return all
 }
 
+/**
+ * 阶段 14 验收：LoRA 统一合并器。
+ *
+ * 重点是 H3：超限时丢弃，不压缩。
+ * 旧库超总强度时等比压缩所有非滑块项，面板设的 0.8 被压成 0.4，
+ * 用户看到「LoRA 好像没生效」却查不到原因。
+ */
+export async function stage14Test() {
+  console.log('\n[阶段 14 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const loras = await import('../capability/loras.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 组件自检 ---- */
+    const u = loras.selfTest()
+    all = line(u.ok, `LoRA 合并器 ${u.count} 条自检`) && all
+
+    /* ---- 2 H3：超限丢弃，不压缩 ---- */
+    {
+      const many = Array.from({ length: 10 }, (_, i) => ({ name: `l${i}.safetensors`, strength: 0.5 }))
+      const r = loras.merge({ panel: many }, { cfg: { max: 4, maxTotal: 99 } })
+      all = line(r.data.keep.length === 4, '超条数时截到上限', String(r.data.keep.length))
+      all = line(r.data.compressed === false, 'compressed 恒为 false（H3）') && all
+      // 关键：留下的那条强度没被改
+      all = line(
+        r.data.keep.every((x) => x.strength === 0.5),
+        '留下的强度没有被改动（H3 核心）',
+        r.data.keep.map((x) => x.strength).join(','),
+      )
+      all = line(r.data.drop.every((d) => d.why && d.why.length > 4), '被丢的每条都有具体原因') && all
+    }
+
+    /* ---- 3 滑块由配置声明，不靠 |strength| 猜 ---- */
+    {
+      // Detailer 1.75：旧库 `|s|>1.5` 会把它当滑块放过配额
+      const r = loras.merge(
+        {
+          body: [
+            { name: 'Detailer-KREA2.safetensors', strength: 1.75 },
+            { name: 'other.safetensors', strength: 1.0 },
+          ],
+        },
+        { cfg: { max: 99, maxTotal: 2, sliders: [] } },
+      )
+      all = line(
+        r.data.drop.some((d) => /Detailer/.test(d.name)),
+        'Detailer 强度 1.75 不被当滑块逃配额',
+        JSON.stringify(r.data.drop.map((d) => d.name)),
+      )
+
+      // 显式声明后不占配额
+      const r2 = loras.merge(
+        {
+          body: [
+            { name: 'zoom.safetensors', strength: 8 },
+            { name: 'detail.safetensors', strength: 1 },
+          ],
+        },
+        { cfg: { max: 99, maxTotal: 2, sliders: ['zoom.safetensors'] } },
+      )
+      all = line(r2.data.keep.length === 2, '显式声明的滑块不占配额', String(r2.data.keep.length))
+    }
+
+    /* ---- 4 同族去重：精确匹配，不做前缀 ---- */
+    {
+      const r = loras.merge(
+        {
+          panel: [
+            { name: 'RealisticSnapshotKrea2.safetensors', strength: 0.4 },
+            { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.4 },
+          ],
+        },
+        { cfg: { families: { RealisticSnapshot: ['RealisticSnapshotKrea2V2.safetensors'] } } },
+      )
+      all = line(r.data.keep.length === 1, '同族只留代表', String(r.data.keep.length))
+      all = line(r.data.keep[0]?.name === 'RealisticSnapshotKrea2V2.safetensors', '留的是 V2', r.data.keep[0]?.name)
+    }
+
+    /* ---- 5 架构未知不静默放行 ---- */
+    {
+      const r = loras.merge({ panel: [{ name: 'ghost.safetensors' }] }, { arch: 'krea2', archMap: new Map() })
+      all = line(r.data.keep.length === 1, '架构未知时仍可用') && all
+      all = line(
+        r.data.archUnknown.includes('ghost.safetensors'),
+        '但会单独标出来（不静默）',
+        JSON.stringify(r.data.archUnknown),
+      )
+    }
+
+    /* ---- 6 源码里不许有井号命令（X2 未被复活） ---- */
+    {
+      const src = await readFile(new URL('../capability/loras.js', import.meta.url), 'utf8')
+      all = line(!/#(去噪|张数|风格|lora)\b/.test(src), '源码里没有井号命令语法（X2）') && all
+    }
+
+    /* ---- 7 不许绑通道（H5） ---- */
+    {
+      const src = await readFile(new URL('../capability/loras.js', import.meta.url), 'utf8')
+      all = line(!/^import .*from '\.\.\/channels\//m.test(src), 'loras.js 不依赖通道（H5）') && all
+    }
+
+    /* ---- 8 真机 LoRA 名字能对上 ---- */
+    {
+      // 方案里点名的两个 LoRA，本地真实存在（G 类检查的运行时版）
+      const { existsSync } = await import('node:fs')
+      const DIR = 'D:\\AI\\ComfyUI\\ComfyUI\\ComfyUI\\models\\loras'
+      for (const n of ['RealisticSnapshotKrea2V2.safetensors', 'aigirls_krea2 V1.safetensors']) {
+        all = line(existsSync(`${DIR}\\${n}`), `本机存在 ${n}`) && all
+      }
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1992,7 +2112,9 @@ if (isMain) {
             ? 'stage12'
             : process.argv.includes('--stage13')
               ? 'stage13'
-              : 'unit'
+              : process.argv.includes('--stage14')
+                ? 'stage14'
+                : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2008,6 +2130,7 @@ if (isMain) {
   if (mode === 'stage11') ok = (await stage11Test()) && ok
   if (mode === 'stage12') ok = (await stage12Test()) && ok
   if (mode === 'stage13') ok = (await stage13Test()) && ok
+  if (mode === 'stage14') ok = (await stage14Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
