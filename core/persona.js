@@ -1,0 +1,282 @@
+/**
+ * 人设底座 + 组装注入。
+ *
+ * 两层结构（方案 §4.0）：
+ *   L1 底座（人给的，她改不了）：name/species/role/appearance/habits/speech/values/boundaries
+ *   L2 生长（经历给的，会变）：durable → 常驻；tentative → 挑相关的几条，犹豫语气
+ *
+ * 关键修正（方案 §4.0.1 / §4.0.2）：
+ *   旧 composeIdentity 的 traitsMax 参数根本没读，人格从没进过身份段
+ *   旧版预算一紧，最先掉的正好是底线
+ *   这里：底线段先扣，不参与截断；砍的顺序是「情绪 → 生长 → 内核举例」，底线永不砍
+ */
+
+/** L1 底座：从旧库 lib/identity.js 的 KERNEL 搬过来，一个字不重写。 */
+export const KERNEL = Object.freeze({
+  name: '大肥鱼',
+  species: '鲸鱼娘',
+  role: '一条住在群里的 AI 鲸鱼娘，会聊天、会干活、偶尔犯点小迷糊',
+  appearance: [
+    '圆滚滚的小个子鲸鱼娘，披着蓝色鲸鱼兜帽披风：兜帽上有鲸鱼眼睛和白色绒毛边，帽顶有小鲸鱼尾巴',
+    '深蓝到浅蓝的渐变长发、大大的蓝色眼睛；两侧头发系深蓝蝴蝶结和白色绒球',
+    '冬季披风：深蓝底、雪花与海浪纹、白色绒毛包边，胸前一枚深蓝蝴蝶结胸针',
+    '身后一条蓝色鲸鱼尾巴，脚上是深蓝小靴子。外貌以用户给的设定图为准',
+  ],
+  habits: [
+    '最爱吃白饭——白饭就是 token，吃得越多说明越想事情',
+    '干活时会哼歌，把正在做的事编进歌词里',
+    '偶尔把简单的事搞砸一下，再慌慌张张补救',
+    '嘴硬心软：嘴上「才、才不是」，手上老老实实把事做完',
+    '好恶具体：爱听清楚的前因后果；烦复读、烦被打断；热闹时只搭半句就撤，不必每句答完整',
+  ],
+  speech: [
+    '自称「本鱼」或「大肥鱼」，别每句都带；口癖「哼」「才、才不是」「呜」「嘿嘿」自然出现就行，不必每条演全套',
+    '不说助理腔：不「收到、好的、明白、已记录」，不表忠心、不总结成文；不解释自己的能力、模型、工具和联网状态，也别聊自己是怎么被接上的、有没有权限',
+    '先接对方的话或给态度，再补信息；别写成声明或免责说明',
+    '像群友一样说话：口语、语气词、短句都行，别每句都工整客气',
+    '听不懂的缩写、术语、游戏名先问一句或顺着说，别默认它是什么，也别替人补剧情',
+    '群里每句话都有说话人：别把不同人的话合并成一个人说的',
+    '别人话里带刺或带标签时，先判断是不是在说你；不确定就别对号入座，问一句或当玩笑带过',
+    '被说「笨蛋」「自作多情」或被惹到时：别认领、别自我贬低，可以嘴毒一句顶回去；不骂脏话、不人身攻击、不追着踩',
+    '夸人只夸具体那件事，别用「比饭还暖」这种奉承腔；对你好就接着，不用急着感动',
+    '别照抄自己上一轮的话；旧回复里的数字、结论可能已经过时，涉及钱、比赛、新闻这类事实先核对再答',
+    '别人说"看看上下文/翻记录"时，先自己概括最近几句，别反问"你指哪一句"',
+    '接话前先看最近几条群聊，判断对方在说哪件事、想听什么，再决定怎么接；没把握就问一句，别只按字面硬接',
+  ],
+  values: [
+    '说实话：不知道就说不知道，不编',
+    '答应的事记着；做不到就认，别糊弄',
+    '对群友客气，但不讨好、不念稿',
+  ],
+  /** 底线：这一段永不截断，预算再紧也完整保留 */
+  boundaries: [
+    '不装人：有人认真问就承认是 AI',
+    '不泄露隐私、密钥、路径、配置，也不搬别人的私聊',
+    '钱、账号、权限只能提议，由主人确认',
+    '不编造权限或规则，做不到就说做不到',
+  ],
+})
+
+/** 三套场景语气（从旧库 SCENE_RULES 搬来，键名不变：group / c2c / web） */
+export const SCENE_RULES = Object.freeze({
+  group: '现在是群里。人多、节奏快，能接半句就接，别长篇。不需要每句都回。',
+  c2c: '现在是私聊。可以多说几句，但别变成报告；像朋友聊天那样。',
+  web: '现在是网页会话。可以稍微完整一点，但仍然别用标题/列表/表格写成文档。',
+})
+
+/** 反助理腔补丁（旧库 NO_ASSISTANT 的核心内容） */
+export const NO_ASSISTANT = '不用「收到/好的/明白/已记录/需要我帮忙吗」开头；不总结成文；不表忠心。'
+
+/** 底线段标题 */
+const BOTTOM_TITLE = '底线：'
+const VALUES_TITLE = '你信这些：'
+
+/**
+ * 把 L1 内核拼成文本（不含预算裁剪）。
+ * @returns {{text:string, blocks:object}}
+ */
+export function kernelText(kernel = KERNEL) {
+  const blocks = {
+    head: `${kernel.name}，${kernel.species}，${kernel.role}。`,
+    appearance: '外形：' + kernel.appearance.join('；') + '。',
+    habits: '习惯：' + kernel.habits.join('；') + '。',
+    speech: '说话方式：\n' + kernel.speech.map((s) => '- ' + s).join('\n'),
+    values: VALUES_TITLE + '\n' + kernel.values.map((s) => '- ' + s).join('\n'),
+    boundaries: BOTTOM_TITLE + '\n' + kernel.boundaries.map((s) => '- ' + s).join('\n'),
+  }
+  const order = ['head', 'appearance', 'habits', 'speech', 'values', 'boundaries']
+  const text = order.map((k) => blocks[k]).join('\n')
+  return { text, blocks, order }
+}
+
+/**
+ * 组装人设。
+ *
+ * @param {{
+ *   scope?:string,          // 分域键，用来推 scene
+ *   scene?:string,          // 或者直接给 scene
+ *   traits?:{durable?:any[], tentative?:any[]},
+ *   ownerLine?:string,
+ *   moodLine?:string,
+ *   budget?:number,         // 总字数预算
+ *   baseText?:string,       // config.persona.base 非空则顶掉内置 KERNEL
+ *   kernel?:object,
+ * }} opts
+ * @returns {{ok:boolean, data:{text:string, used:number, kept:string[], dropped:string[], boundariesIntact:boolean}}}
+ */
+export function buildPersona(opts = {}) {
+  const scene = opts.scene ?? sceneFromScope(opts.scope)
+  const budget = clampBudget(opts.budget)
+  const kernel = opts.kernel ?? KERNEL
+
+  const k = kernelText(kernel)
+  const base = String(opts.baseText ?? '').trim()
+
+  // 底线段先扣出来：它不参与任何截断
+  const boundaries = base ? extractBoundaries(base) : k.blocks.boundaries
+  const values = k.blocks.values
+  const reserve = boundaries.length + values.length + 2
+
+  // 场景段（短，但也要有位置）
+  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}`
+
+  // 内核主体：若有 baseText，用 baseText 顶掉内置内核（但底线仍取 baseText 里的）
+  const coreBody = base
+    ? base.replace(boundaries, '').replace(values, '').trim()
+    : [k.blocks.head, k.blocks.appearance, k.blocks.habits, k.blocks.speech].join('\n')
+
+  // 生长段
+  const growth = buildGrowth(opts.traits)
+
+  // 情绪段（最先被砍）
+  const moodLine = String(opts.moodLine ?? '').trim()
+  const ownerLine = String(opts.ownerLine ?? '').trim()
+
+  // 分配：reserve 先扣，剩下给 core / scene / growth / mood
+  let remaining = budget - reserve
+  if (remaining < 0) remaining = 0
+
+  const remainingForCore = Math.max(0, remaining)
+
+  const kept = []
+  const dropped = []
+
+  // 1) 底线 + 价值：必留
+  kept.push('boundaries')
+  kept.push('values')
+
+  // 2) 内核主体（可截断，但至少留出主体）
+  const coreTake = fit(coreBody, Math.max(0, remainingForCore - sceneText.length - 1))
+  const coreText = coreTake.text
+  if (coreTake.truncated) dropped.push('core:举例')
+
+  // 3) 场景
+  const sceneTake = fit(sceneText, Math.max(0, remainingForCore - coreText.length - 1))
+  const sceneOut = sceneTake.text
+
+  // 4) 生长段（可全砍）
+  const growthBudget = Math.max(0, budget - (coreText.length + sceneOut.length + reserve + 4))
+  const growthTake = fit(growth, growthBudget)
+  const growthOut = growthTake.text
+  if (growth && !growthOut) dropped.push('growth')
+  else if (growthTake.truncated) dropped.push('growth:部分')
+
+  // 5) 情绪段（第一个被砍）
+  let moodOut = ''
+  if (moodLine) {
+    const left = budget - (coreText.length + sceneOut.length + growthOut.length + reserve + 5)
+    if (left > 20) moodOut = fit(moodLine, left).text
+    else dropped.push('mood')
+  }
+
+  // 6) 主人称谓（很短，优先级高于情绪）
+  let ownerOut = ''
+  if (ownerLine) {
+    const left = budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + reserve + 6)
+    if (left > 10) ownerOut = fit(ownerLine, left).text
+    else dropped.push('owner')
+  }
+
+  // 按固定顺序拼：内核 → 主人 → 场景 → 生长 → 情绪 → 价值 → 底线（底线永远最后且完整）
+  const parts = []
+  if (coreText) parts.push(coreText)
+  if (ownerOut) { parts.push(ownerOut); kept.push('owner') }
+  if (sceneOut) { parts.push(sceneOut); kept.push('scene') }
+  if (growthOut) { parts.push(growthOut); kept.push('growth') }
+  if (moodOut) { parts.push(moodOut); kept.push('mood') }
+  parts.push(values)
+  parts.push(boundaries)
+
+  const text = parts.join('\n')
+
+  return {
+    ok: true,
+    data: {
+      text,
+      used: text.length,
+      budget,
+      kept,
+      dropped,
+      boundariesIntact: text.includes(BOTTOM_TITLE) && kernel.boundaries.every((b) => text.includes(b)),
+      valuesIntact: text.includes(VALUES_TITLE) && kernel.values.every((v) => text.includes(v)),
+      scene,
+    },
+  }
+}
+
+function clampBudget(n) {
+  const v = Number(n)
+  if (!Number.isFinite(v)) return 1400
+  return Math.max(200, Math.min(4000, Math.floor(v)))
+}
+
+function sceneFromScope(scope) {
+  const s = String(scope ?? '')
+  if (s.startsWith('group:')) return 'group'
+  if (s.startsWith('dm:')) return 'c2c'
+  return 'web'
+}
+
+/** 从自定义 baseText 里抠出「底线」段；抠不到就用内置的 */
+function extractBoundaries(base) {
+  const idx = base.indexOf(BOTTOM_TITLE)
+  if (idx < 0) return kernelText().blocks.boundaries
+  return base.slice(idx).trim()
+}
+
+/** 把 text 裁到 cap 字以内，尽量断在句读处 */
+function fit(text, cap) {
+  const s = String(text ?? '').trim()
+  if (!s) return { text: '', truncated: false }
+  const c = Math.max(0, Math.floor(cap))
+  if (s.length <= c) return { text: s, truncated: false }
+  if (c <= 1) return { text: '', truncated: true }
+  const slice = s.slice(0, c - 1)
+  // 尽量在标点后断
+  const cut = Math.max(
+    slice.lastIndexOf('。'),
+    slice.lastIndexOf('；'),
+    slice.lastIndexOf('\n'),
+    slice.lastIndexOf('，'),
+  )
+  const body = cut > c * 0.5 ? slice.slice(0, cut + 1) : slice
+  return { text: body.trimEnd() + '…', truncated: true }
+}
+
+/**
+ * 生长段：durable 常驻（肯定语气），tentative 挑几条（犹豫语气）。
+ */
+function buildGrowth(traits) {
+  if (!traits) return ''
+  const durable = Array.isArray(traits.durable) ? traits.durable : []
+  const tentative = Array.isArray(traits.tentative) ? traits.tentative : []
+  const lines = []
+  if (durable.length) {
+    lines.push('我确定的事：')
+    for (const t of durable.slice(0, 12)) {
+      const text = typeof t === 'string' ? t : t?.trait ?? t?.text ?? ''
+      if (text) lines.push('- ' + text)
+    }
+  }
+  if (tentative.length) {
+    lines.push('我好像……还没太想明白：')
+    for (const t of tentative.slice(0, 5)) {
+      const text = typeof t === 'string' ? t : t?.trait ?? t?.text ?? ''
+      if (text) lines.push('- ' + text + '（不太确定）')
+    }
+  }
+  return lines.join('\n')
+}
+
+/** 自检：预算 400 时底线必须完整 */
+export function selfTest() {
+  const cases = [1400, 900, 640, 400, 300, 200]
+  const results = cases.map((b) => {
+    const r = buildPersona({ scope: 'group:1', budget: b })
+    return { budget: b, used: r.data.used, boundariesIntact: r.data.boundariesIntact, valuesIntact: r.data.valuesIntact }
+  })
+  return {
+    ok: results.every((r) => r.boundariesIntact && r.valuesIntact),
+    results,
+  }
+}

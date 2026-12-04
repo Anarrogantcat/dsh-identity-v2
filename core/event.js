@@ -1,0 +1,140 @@
+/**
+ * Event / Reply 模型 + 构造与校验。
+ *
+ * 铁律（方案 §3.4 / §3.5）：
+ *   · scope 必有，缺失直接报错，不许进核心
+ *   · channel 只是字符串，加通道 = 加新字符串，核心零改动
+ *   · 渠道特有信息全放 raw，核心不读
+ *   · core/ 绝不 import channels/ 或 sources/
+ */
+
+/** 事件来源类型 */
+export const SOURCES = Object.freeze(['chat', 'read', 'watch', 'think', 'act'])
+
+/** 关系档位 */
+export const RELATIONS = Object.freeze(['owner', 'familiar', 'stranger'])
+
+/** scope → scene 的推导。scene 只决定人设语气。 */
+export function sceneOf(scope) {
+  const s = String(scope ?? '')
+  if (s.startsWith('group:')) return 'group'
+  if (s.startsWith('dm:')) return 'c2c'
+  if (s.startsWith('web:')) return 'web'
+  // 以后 bili:/read:/watch: 之类，统一按 web 对待
+  return 'web'
+}
+
+/** scope 前缀是否合法 */
+export function isValidScope(scope) {
+  const s = String(scope ?? '')
+  if (!s) return false
+  const head = s.split(':')[0]
+  return ['group', 'dm', 'web', 'bili', 'read', 'watch'].includes(head) && s.includes(':')
+}
+
+let seq = 0
+function nextId(prefix = 'ev') {
+  seq = (seq + 1) % 1e9
+  return `${prefix}_${Date.now().toString(36)}_${seq.toString(36)}`
+}
+
+/**
+ * 构造一个 Event。
+ * @returns {{ok:boolean, code?:string, error?:string, data?:object}}
+ */
+export function makeEvent(input = {}) {
+  const scope = String(input.scope ?? '')
+  if (!isValidScope(scope)) {
+    return { ok: false, code: 'not_allowed', error: `scope 非法或缺失：${scope || '(空)'}` }
+  }
+  const source = String(input.source ?? 'chat')
+  if (!SOURCES.includes(source)) {
+    return { ok: false, code: 'not_allowed', error: `source 非法：${source}` }
+  }
+  const relation = String(input.relation ?? 'stranger')
+  if (!RELATIONS.includes(relation)) {
+    return { ok: false, code: 'not_allowed', error: `relation 非法：${relation}` }
+  }
+
+  return {
+    ok: true,
+    data: {
+      id: String(input.id ?? nextId()),
+      at: Number(input.at) || Date.now(),
+      source,
+      channel: String(input.channel ?? 'unknown'),
+      scope,
+      scene: sceneOf(scope),
+      who: input.who == null ? null : String(input.who),
+      relation,
+      text: String(input.text ?? ''),
+      media: Array.isArray(input.media) ? input.media.map(normalizeMedia) : [],
+      quote: input.quote ?? null,
+      raw: input.raw ?? null, // 核心永远不读
+    },
+  }
+}
+
+function normalizeMedia(m) {
+  if (!m || typeof m !== 'object') return { type: 'unknown', ref: String(m ?? '') }
+  return { type: String(m.type ?? 'unknown'), ref: String(m.ref ?? '') }
+}
+
+/** 校验一个已存在的 Event 结构（收到外部事件时用） */
+export function validateEvent(ev) {
+  if (!ev || typeof ev !== 'object') return { ok: false, code: 'not_allowed', error: '不是对象' }
+  if (!isValidScope(ev.scope)) return { ok: false, code: 'not_allowed', error: 'scope 非法' }
+  if (!SOURCES.includes(String(ev.source))) return { ok: false, code: 'not_allowed', error: 'source 非法' }
+  return { ok: true, data: ev }
+}
+
+/**
+ * 构造 Reply。text 为空且无 media 视为「不说」。
+ */
+export function makeReply(input = {}) {
+  const text = String(input.text ?? '')
+  const media = Array.isArray(input.media) ? input.media : []
+  if (!text.trim() && media.length === 0) {
+    return { ok: false, code: 'empty', error: 'Reply 既没有文本也没有媒体，应返回 null' }
+  }
+  return {
+    ok: true,
+    data: {
+      text,
+      voice: input.voice ? String(input.voice) : null, // 语音文本（与 text 可不同）
+      sticker: input.sticker ? String(input.sticker) : null,
+      media: media.map(normalizeMedia),
+      replyTo: input.replyTo ? String(input.replyTo) : null,
+      splitHint: input.splitHint ?? null,
+      meta: input.meta ?? null,
+    },
+  }
+}
+
+/** 校验 Reply */
+export function validateReply(r) {
+  if (r == null) return { ok: true, data: null } // null 是合法的「不说话」
+  if (typeof r !== 'object') return { ok: false, code: 'not_allowed', error: 'Reply 不是对象' }
+  const hasText = String(r.text ?? '').trim().length > 0
+  const hasMedia = Array.isArray(r.media) && r.media.length > 0
+  const hasSticker = Boolean(r.sticker)
+  if (!hasText && !hasMedia && !hasSticker) {
+    return { ok: false, code: 'empty', error: 'Reply 为空' }
+  }
+  return { ok: true, data: r }
+}
+
+/** 自检 */
+export function selfTest() {
+  const good = makeEvent({ scope: 'group:123', channel: 'fake', text: 'hi', who: 'u1' })
+  const bad = makeEvent({ scope: '', channel: 'fake' })
+  return {
+    ok: good.ok === true && bad.ok === false,
+    detail: {
+      good: good.ok,
+      badCode: bad.code,
+      leaked: bad.ok === false ? bad.error : null,
+      scene: good.ok ? good.data.scene : null,
+    },
+  }
+}
