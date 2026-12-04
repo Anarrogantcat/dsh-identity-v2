@@ -130,7 +130,7 @@ function softGet(ctx, name) {
  *   两个 getter 都可以换掉，测试就不用起真模块
  * @returns {{ok:boolean, code?:string, error?:string, dispose?:Function}}
  */
-export function mountRoutes(ctx, opts = {}) {
+export async function mountRoutes(ctx, opts = {}) {
   const logger = opts.logger ?? console
 
   // 先把三个路由「排进队列」，等拿到 webServer 再真的注册。
@@ -290,46 +290,58 @@ export function mountRoutes(ctx, opts = {}) {
     disposers.length = 0
   }
 
-  // 1 首选：ctx.get 软取（不抛）。绝不写 ctx.webServer。
-  if (flush(softGet(ctx, 'webServer'))) {
-    return { ok: true, paths, dispose }
-  }
-
-  // 2 退路：走 inject，回调里再注册
+  // 1 先走 inject —— 这是宿主文档里的**硬依赖**写法：
+  //      inject: ['webServer']  → 回调里 sub.webServer
+  //
+  //   为什么不是先 ctx.get：真机上出过「注册报告成功、curl 却 404」。
+  //   ctx.get 在服务还没经 inject 解析时可能给出一个能 register 但
+  //   并不服务于当前 GUI 端口的实例 —— 注册不报错，路由却没人应答。
+  //   文档给了两条路，让路由生效的是 inject 那条，所以它排第一。
+  //
+  //   回调可能是后面某一拍才跑的，所以**等**：等到有结果或超时。
+  //   宁可启动慢 0.8 秒，也不许把没挂上的路由说成挂上了。
   if (typeof ctx?.inject === 'function') {
-    // 关键：要分清「回调已经同步跑过了」和「还没跑」。
-    //   · 跑过了 -> 现在就知道结果，挂不上就如实报（不许乐观）
-    //   · 还没跑 -> 只知道已安排，不能冒充已挂好
-    let callbackRan = false
-    let flushed = false
-    let injectError = ''
-    try {
-      ctx.inject(['webServer'], (sub) => {
-        callbackRan = true
-        const ws = sub?.webServer ?? (typeof sub?.get === 'function' ? sub.get('webServer') : undefined)
-        flushed = flush(ws)
-        if (!flushed) logger.error?.('[identity] webServer 回调里拿不到服务，路由没挂上')
-      })
-    } catch (err) {
-      injectError = err?.message ?? String(err)
-      logger.error?.('[identity] ctx.inject 报错', err)
-    }
-
-    if (callbackRan) {
-      // 同步就跑过了：以实际结果为准
-      if (flushed) return { ok: true, paths, dispose }
-      return {
-        ok: false,
-        code: 'not_configured',
-        error: `宿主没有可用的 webServer（面板数据接口挂不上）${injectError ? '：' + injectError : ''}`,
+    const out = await new Promise((resolve) => {
+      let settled = false
+      const done = (v) => {
+        if (settled) return
+        settled = true
+        resolve(v)
       }
+      const timer = setTimeout(() => done({ ok: false, error: 'inject 回调 800ms 内没跑（宿主没给服务）' }), 800)
+      try {
+        ctx.inject(['webServer'], (sub) => {
+          clearTimeout(timer)
+          let ws
+          try {
+            // 回调里可以直点，这才是 inject 的意义
+            ws = sub?.webServer
+          } catch (err) {
+            done({ ok: false, error: `回调里取 webServer 抛错：${err?.message ?? err}` })
+            return
+          }
+          if (!ws && typeof sub?.get === 'function') ws = sub.get('webServer')
+          if (flush(ws)) done({ ok: true })
+          else done({ ok: false, error: '回调里拿不到可用的 webServer' })
+        })
+      } catch (err) {
+        clearTimeout(timer)
+        done({ ok: false, error: `ctx.inject 报错：${err?.message ?? err}` })
+      }
+    })
+
+    if (out.ok) return { ok: true, via: 'inject', paths, dispose }
+
+    // inject 没成，再退 ctx.get 试一次（有的宿主只走这条路）
+    if (flush(softGet(ctx, 'webServer'))) {
+      return { ok: true, via: 'get-after-inject', paths, dispose }
     }
 
-    if (injectError) {
-      return { ok: false, code: 'not_configured', error: `webServer 注入失败：${injectError}` }
+    return {
+      ok: false,
+      code: 'not_configured',
+      error: `宿主没有可用的 webServer（面板数据接口挂不上）：${out.error}`,
     }
-    // deferred：现在还不能保证挂成功，所以 ok 只说「已安排」，不冒充已挂好
-    return { ok: true, deferred: true, paths, dispose }
   }
 
   return { ok: false, code: 'not_configured', error: '宿主没有可用的 webServer（面板数据接口挂不上）' }
@@ -351,9 +363,9 @@ export async function apply(ctx, config = {}) {
   // 危险操作执行器一起接（core/danger-run.js），否则面板能确认但后端不动。
   try {
     const { run: runDanger } = await import('./core/danger-run.js')
-    const m = mountRoutes(ctx, { logger, getDanger: runDanger })
+    const m = await mountRoutes(ctx, { logger, getDanger: runDanger })
     if (m.ok) {
-      started.push('routes')
+      started.push(`routes:${m.via ?? '?'}`)
       // 卸载：宿主回收插件时要真的摘掉，不然路由还挂着但模块已经乱套。
       // 注意 effect() 只收一个回调 —— 多传第二个参数宿主直接抛
       // 「TypeError: Invalid effect」，而且是在启用那一刻抛，

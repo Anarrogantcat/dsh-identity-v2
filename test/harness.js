@@ -3137,7 +3137,7 @@ export async function stage24Test() {
       const { ctx, routes } = mkCtx()
       const r = await P.apply(ctx, {})
       all = line(r.ok === true, '假宿主下 apply 成功', JSON.stringify(r.problems)) && all
-      all = line(r.started.includes('routes'), '路由挂上了', r.started.join('|')) && all
+      all = line(r.started.some((x) => String(x).startsWith('routes')), '路由挂上了', r.started.join('|')) && all
       all = line(r.started.includes('llm'), '模型通道也接上了', r.started.join('|')) && all
       all = line(routes.has(P.DATA_PATH), '面板路由在', [...routes.keys()].join(',')) && all
       all = line(routes.has(P.DANGER_PATH), '危险操作路由在', [...routes.keys()].join(',')) && all
@@ -3184,7 +3184,7 @@ export async function stage24Test() {
         },
         effect() {},
       }
-      const m = P.mountRoutes(ctx, {
+      const m = await P.mountRoutes(ctx, {
         getSummary: async () => {
           throw new Error('数据库炸了')
         },
@@ -3210,7 +3210,7 @@ export async function stage24Test() {
     {
       const { ctx, routes } = mkCtx({ noLlm: true })
       const r = await P.apply(ctx, {})
-      all = line(r.started.includes('routes'), '没有 llm 时面板路由照常挂') && all
+      all = line(r.started.some((x) => String(x).startsWith('routes')), '没有 llm 时面板路由照常挂') && all
       all = line(r.problems.some((p) => /llm/.test(p)), '问题里点名 llm', r.problems.join('|')) && all
       all = line(routes.has(P.DATA_PATH), '面板路由确实在') && all
     }
@@ -3234,7 +3234,7 @@ export async function stage24Test() {
     {
       const routes = new Map()
       const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
-      const m = P.mountRoutes(
+      const m = await P.mountRoutes(
         { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }) },
         { getSummary: async () => ({ ok: true, data: {} }) },
       )
@@ -3252,7 +3252,7 @@ export async function stage24Test() {
       const routes = new Map()
       const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
       let got = null
-      const m = P.mountRoutes(
+      const m = await P.mountRoutes(
         { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }), effect() {} },
         {
           getSummary: async () => ({ ok: true, data: {} }),
@@ -3282,7 +3282,7 @@ export async function stage24Test() {
     {
       const routes = new Map()
       const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
-      const m = P.mountRoutes(
+      const m = await P.mountRoutes(
         { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }) },
         { getSummary: async () => ({ ok: true }), getDanger: async () => ({ ok: true }) },
       )
