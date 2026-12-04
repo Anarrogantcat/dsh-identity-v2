@@ -1,0 +1,43 @@
+阶段 23：迁移命令行入口
+
+core/infra/migrate-cli.js（新）
+  --from <旧 settings.json> / --dry-run（默认）/ --yes / --help
+  入口用 fileURLToPath 判直接运行，不是比路径字符串
+  演练成功与真写成功的退出码分开
+
+migrate.js 补 parseArgs / formatReport / target 出口
+
+这一步抓出来的四个真 bug
+
+1  llm.model 一直搬不过来
+    旧库字段叫 integration.llmModel，映射写的 integration.model。
+    报的是「旧配置里没有」—— 看着像旧配置真没填，其实名字对不上。
+    最贵的那种静默失配。顺带补了 llm.provider。
+
+2  draw.characterLoraKrea2 回落到 baseModel
+    底模文件名叫 Krea2RedMix3.0-...，不是 LoRA。真缺字段时会把底模名
+    当角色 LoRA 写进去，ComfyUI 报「名字不在 lora 列表」，而报错点
+    离迁移这一步已经很远。现在底模单独进 draw.baseModel。
+
+3  报告撒谎
+    draw.loras.defaults 标了「只警告不搬」，to() 什么都不写，
+    却出现在「已搬运」里。现在 to() 返回 false 就不算搬过。
+
+4  测试污染真实配置
+    stage23 的写盘用例直接调 migrate()，它会写 configPath() —— 
+    也就是 ~/.dsh/storages/dsh-identity-v2/config.json。
+    跑一次测试就把用户配置改了。现在 migrate 支持 opts.target，
+    测试必须给临时目录，且加了一条断言防回归。
+
+还补的两件
+  · move 了 13 项（原 9 项）：多了 llm.provider / draw.baseModel /
+    draw.characterStrength / draw.characterTrigger
+  · 190 字的长触发词照搬但警告：里面不只是触发词，还有外貌标签
+
+改了一条旧断言
+  stage10 里「旧 baseModel → characterLoraKrea2」正是 bug 3 的行为，
+  改成「baseModel 进 draw.baseModel，且不许被当成角色 LoRA」。
+
+测试
+  test/harness.js 新增 stage23Test，24 条
+  二十三套连跑全绿
