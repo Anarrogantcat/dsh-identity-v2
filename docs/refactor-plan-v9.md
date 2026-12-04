@@ -310,6 +310,143 @@ Reply = {
 
 怎么发由适配器决定。QQ 拆多条，web 直接渲染。
 
+## 3.6 基础设施层 `core/infra/`
+
+**这一节之前漏了。没有它，阶段 0 的骨架搭不起来。**
+
+### 3.6.1 数据目录与存储 `core/infra/store.js`
+
+```js
+// 目录结构（新项目 data/，与旧项目完全隔离）
+data/
+├── mood.json          情绪状态
+├── traits/            人格（按 peer 分文件）
+├── memory/            记忆（按 peer 分文件）
+├── promises.json      承诺
+├── actors.json        熟识关系
+└── logs/
+    ├── audit.jsonl    审计
+    └── app-YYYYMMDD.jsonl
+```
+
+**规则**
+
+- 全部写入走 `writeQueue`（见 3.6.3），不许直接 `fs.writeFile`
+- JSON 读取失败 → 返回默认值 + 记一条 `store.corrupt` 审计，不许抛
+- 所有文件带 `version` 字段，便于以后迁移
+- 数据目录可用环境变量 `IDENTITY_V2_DATA` 覆盖（测试用）
+
+### 3.6.2 配置 `core/infra/config.js`
+
+```js
+loadConfig() → {
+  llm:     { provider, model, chatEffort, taskEffort },
+  mood:    { decay..., },
+  memory:  { maxItems, halfLifeDays },
+  traits:  { durableCap },
+  promise: { overdueDays },
+  priv:    { redactOutbound, auditDays },
+  ...
+}
+```
+
+- 从 `<data>/config.json` 读，不存在则用内置默认
+- **热加载**：每次 `handle()` 前检查 mtime，变了就重读（不用重启）
+- 配置项必须写进文档，不许散落代码里
+
+### 3.6.3 写入队列 `core/infra/writequeue.js`
+
+```js
+enqueue(path, () => newContent)   // 按 path 串行
+```
+
+**为什么必须有**：多个来源同时写同一个 peer 的记忆会互相覆盖。旧项目踩过这个坑。
+
+```
+同一路径        → 串行，后一个等前一个
+不同路径        → 并行
+写入方式        → 先写 .tmp 再 rename（原子）
+失败            → 重试一次，还失败记审计，不阻塞别的写
+```
+
+### 3.6.4 审计 `core/infra/audit.js`
+
+```js
+audit('mood.change', { peer, from, to })
+```
+
+| 规则 | 说明 |
+|---|---|
+| 落盘 | `data/logs/audit.jsonl`，一行一条 |
+| 隐私 | **先过 `redact()` 再落盘**（见 3.6.5） |
+| 保留 | 默认 7 天，启动时清理（可配） |
+| 失败 | 记不上不影响主流程，吞掉 |
+| 断电 | 不 fsync，可能丢最后几条，可接受 |
+
+**必须记的事件**（每条都要有）：
+
+```
+mood.change      情绪变化（含触发原因）
+mood.decay       衰减执行
+memory.add       记忆写入（who/about/category）
+memory.drop      记忆淘汰（id/原因）
+trait.observe    人格提取（quote/trait/confidence）
+trait.promote    晋升（证据数）
+trait.demote     降级
+promise.add      承诺记下
+promise.done     兑现
+promise.failed   没办成
+reply.out        回复发出（len/拆几条）
+reply.blocked    没回（原因）
+desktop.act      桌面动作（已有 desktop-audit.js）
+store.corrupt    文件损坏
+```
+
+### 3.6.5 隐私脱敏 `core/infra/redact.js`
+
+**三类必须处理：**
+
+| 类别 | 处理 |
+|---|---|
+| 凭据 | `apiKey/token/appSecret/cookie/SESSDATA` 等，替换成 `[凭据已隐藏]` |
+| 路径 | 含用户名/绝对路径的，脱成 `[路径]` |
+| 私聊内容 | 日志里**不记原话**，只记长度和哈希前缀 |
+
+**出口也过一遍**：她要发出去的话，如果含凭据/密钥，替换掉再发（防止她把配置念出来）。
+
+### 3.6.6 错误码规范
+
+所有模块返回结构化结果，不许抛裸异常：
+
+```js
+{ ok: true, data }
+{ ok: false, code: 'xxx', error: '人话' }
+```
+
+**统一错误码表**（新增码必须登记）：
+
+```
+no_llm          没有可用模型
+timeout         超时
+corrupt         数据损坏
+quota           配额/余额不足
+not_allowed     策略拒绝
+not_found       找不到
+empty           结果为空
+```
+
+### 3.6.7 阶段 0 需要先写的基础设施
+
+```
+store.js       读写 + version + 损坏兜底
+config.js      配置 + 热加载
+writequeue.js  串行 + 原子写
+audit.js       落盘 + 保留
+redact.js      三类脱敏
+```
+
+**这五个不写完，上面的模块写了也是悬空的。**
+
 ---
 
 # 四、核心模块规格
@@ -851,7 +988,7 @@ moodlocal 废弃，hits/events 留作统计
 
 | 阶段 | 内容 | 对应基线 |
 |---|---|---|
-| 0 | 骨架 + harness + 事件模型 | 打地基，无直接对应 |
+| 0 | 基础设施五项 + 骨架 + harness + 事件模型 | 打地基，无直接对应 |
 | 1 | 情绪重写 + 精力约束（合并、接通 decay、精力低不装死） | S4 R3 |
 | 2 | 记忆重写（归属、衰减、分域）+ 迁移 | S2 |
 | 3 | 人格重写（校验、权重、回看、升降级）+ 清洗 | S1 S3 |
@@ -877,10 +1014,13 @@ D1~D6（过程纪律）不归属任何阶段——**它们约束每一个阶段�
 **改成：**
 
 ```
+基础设施五项全在（store/config/writequeue/audit/redact）
 mind.handle(event) 能返回 reply        ← 骨架通
 事件从 inbound 到 reply 走完全程       ← 链路通
-四个模块都还是 stub（返回固定值）       ← 允许
+四个业务模块都还是 stub（返回固定值）   ← 允许
 core/ 里零 channels import             ← 硬约束
+写一个文件能读回来（store + queue 通）
+审计能落盘且脱敏生效（redact 通）
 ```
 
 **stub 的合法形态：**
@@ -960,7 +1100,7 @@ test/harness.js
 
 | 阶段 | 标准 |
 |---|---|
-| 0 | harness 通；零 channels import |
+| 0 | 基础设施五项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效 |
 | 1 | 负面事件 → anger 升 → 数小时回落 |
 | 2 | A 的事问 B 取不出；一周不超 1200 条 |
 | 3 | durable 8~15 条，内容是人话，≥1 条降级 |
