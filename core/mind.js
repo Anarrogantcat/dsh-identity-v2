@@ -14,13 +14,14 @@ import { loadConfig } from './infra/config.js'
 import { auditSync, audit } from './infra/audit.js'
 import { buildPersona } from './persona.js'
 import { redactOutbound } from './infra/redact.js'
+import * as mood from './mood.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
  * 真实现放到对应阶段，不允许提前注册空的 tick。
  */
 
-/** 情绪（阶段 1 实现） */
+/** 情绪（阶段 1 已实现，见 core/mood.js） */
 export const moodStub = {
   decay() {
     return {}
@@ -82,7 +83,7 @@ export const replyStub = {
  * 阶段 1~5 各自把自己的实现塞进来，mind 不改。
  */
 const impl = {
-  mood: moodStub,
+  mood,
   memory: memoryStub,
   traits: traitsStub,
   promise: promiseStub,
@@ -128,11 +129,18 @@ export async function handle(raw, opts = {}) {
   const cfg = opts.cfg ?? (await loadConfig())
   const at = Number(opts.now) || ev.at || Date.now()
 
-  // 2) 情绪回落：每次 handle 前必调（阶段 1 之前是空实现）
+  // 2) 情绪回落：每次 handle 前必调（旧库缺的就是这一步）
   try {
-    impl.mood.decay?.({ now: at, cfg })
+    await impl.mood.decay?.({ now: at, cfg })
   } catch {
-    /* stub 不应抛；真实现了也不许挡住主流程 */
+    /* 情绪坏了不许挡住主流程 */
+  }
+
+  // 2.5) 从这条消息里提情绪（关键词打分，阶段 1）
+  try {
+    if (ev.text) await impl.mood.fromText?.(ev.text, { role: ev.relation, who: ev.who, at })
+  } catch {
+    /* ignore */
   }
 
   // 3) 意图：要不要回
