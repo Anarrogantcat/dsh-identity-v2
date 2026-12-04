@@ -3152,18 +3152,36 @@ export async function stage24Test() {
       all = line(routes.has(P.DATA_PATH), '面板路由确实在') && all
     }
 
-    /* ---- 9 危险操作：没执行器时诚实拒绝，不假装成功 ---- */
+    /* ---- 9 危险操作：接了执行器以后，没给动作就被拒 ---- */
     {
       const { ctx, routes } = mkCtx()
       await P.apply(ctx, {})
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      const req = { method: 'POST', on(e, f) { if (e === 'end') f(); }, }
+      const req = { method: 'POST', on(e, f) { if (e === 'end') f() } }
       await routes.get(P.DANGER_PATH)(req, res)
       const j = JSON.parse(res.body)
-      // 这是重点：没接执行器就必须 ok:false。
-      // 假装成功的话，人以为记忆真清了，其实什么都没发生。
-      all = line(j.ok === false, '没执行器时不假装成功', String(j.ok)) && all
-      all = line(j.code === 'not_configured', '拒绝码是 not_configured', j.code) && all
+      // 空 body → 没有 action → 未登记，拒。
+      // 阶段 24 时还没执行器，那时回的是 not_configured；
+      // 阶段 25 接上执行器后，空动作的正确拒绝码是 not_registered。
+      all = line(j.ok === false, '空动作被拒', String(j.ok)) && all
+      all = line(j.code === 'not_registered', '空动作拒绝码是 not_registered', j.code) && all
+    }
+
+    /* ---- 9b 没接执行器时仍然诚实拒绝（这条不许退让） ---- */
+    {
+      const routes = new Map()
+      const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+      const m = P.mountRoutes(
+        { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }) },
+        { getSummary: async () => ({ ok: true, data: {} }) },
+      )
+      all = line(m.ok === true, '不传 getDanger 也能挂（只读面板）') && all
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      const req = { method: 'POST', on(e, f) { if (e === 'end') f() } }
+      await routes.get(P.DANGER_PATH)(req, res)
+      const j = JSON.parse(res.body)
+      // 这是重点：没接执行器就必须 ok:false，不许假装成功
+      all = line(j.ok === false && j.code === 'not_configured', '没执行器时不假装成功', `${j.ok}/${j.code}`) && all
     }
 
     /* ---- 10 危险操作：有执行器时会转过去，且真判确认词 ---- */
@@ -3256,6 +3274,241 @@ export async function stage24Test() {
   return all
 }
 
+/* ---------------- 阶段 25：危险操作执行器 ---------------- */
+export async function stage25Test() {
+  console.log('\n[阶段 25 验收：危险操作执行器]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const R = await import('../core/danger-run.js')
+    const D = await import('../ui/danger.js')
+    const P = await import('../index.js')
+    const { mkdir, writeFile, readFile, rm } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+
+    /* ---- 1 自检 ---- */
+    const u = await R.selfTest()
+    all = line(u.ok, `执行器 ${u.cases.length} 条自检`) && all
+
+    /* ---- 2 清单与执行表必须一一对应 ---- */
+    {
+      const m = R.missingRunners()
+      all = line(m.noRunner.length === 0, '每个界面上的动作都有执行器（点了不会没反应）', m.noRunner.join(',')) && all
+      all = line(m.noDecl.length === 0, '执行器没有多出未登记的动作', m.noDecl.join(',')) && all
+    }
+
+    /* ---- 3 服务端才是真正拦人的地方 ---- */
+    {
+      // 直接 POST 绕过界面：不打确认词就不许执行
+      let touched = 0
+      const spy = {
+        'memory.clear': async () => {
+          touched += 1
+          return { ok: true, done: 1 }
+        },
+      }
+      const r1 = await R.run({ action: 'memory.clear' }, { runners: spy })
+      all = line(r1.ok === false && r1.code === 'need_typed', '绕过界面也必须打字（服务端再判一次）', r1.code) && all
+      all = line(touched === 0, '被拒时一次都没执行') && all
+
+      const r2 = await R.run({ action: 'memory.clear', typed: 'ok' }, { runners: spy })
+      all = line(r2.ok === false && r2.code === 'wrong_word', '确认词不对被拒', r2.code) && all
+    }
+
+    /* ---- 4 真跑一遍：清空记忆（用临时数据目录） ---- */
+    {
+      const dir = join(h.dir ?? h.dataDir ?? process.env.IDENTITY_V2_DATA ?? '', '')
+      void dir
+      const memDir = join(process.env.IDENTITY_V2_DATA ?? '', 'memory')
+      await mkdir(memDir, { recursive: true })
+      await writeFile(join(memDir, 'group__1.json'), JSON.stringify({ items: [1, 2, 3] }), 'utf8')
+      await writeFile(join(memDir, 'dm__2.json'), JSON.stringify({ items: [] }), 'utf8')
+
+      const r = await R.run({ action: 'memory.clear', typed: '确认' })
+      all = line(r.ok === true, '清空记忆能真跑', r.error) && all
+      all = line(r.done >= 2, '说了清掉几个（不是只说「已执行」）', String(r.done)) && all
+      const left = await readFile(join(memDir, 'group__1.json'), 'utf8').then(() => true).catch(() => false)
+      all = line(left === false, '文件确实没了（不是只报成功）') && all
+    }
+
+    /* ---- 5 清空记忆：本来就没有时也不算失败 ---- */
+    {
+      await rm(join(process.env.IDENTITY_V2_DATA ?? '', 'memory'), { recursive: true, force: true })
+      const r = await R.run({ action: 'memory.clear', typed: '确认' })
+      all = line(r.ok === true && r.done === 0, '本来没记忆时 ok 且 done=0', `${r.ok}/${r.done}`) && all
+      all = line(/本来就没有/.test(r.detail), '说清楚是本来就没有', r.detail) && all
+    }
+
+    /* ---- 6 重置性格：只退已固化的，候选不动 ---- */
+    {
+      const file = join(process.env.IDENTITY_V2_DATA ?? '', 'traits.json')
+      await mkdir(process.env.IDENTITY_V2_DATA ?? '', { recursive: true })
+      await writeFile(
+        file,
+        JSON.stringify({
+          items: [
+            { source: 'a', topic: 't1', status: 'primary', evidence: 5, distinctDays: 3 },
+            { source: 'a', topic: 't2', status: 'candidate', evidence: 1, distinctDays: 0 },
+            { source: 'a', topic: 't3', status: 'dropped', evidence: 0, distinctDays: 0 },
+          ],
+        }),
+        'utf8',
+      )
+      const r = await R.run({ action: 'traits.reset', typed: '确认' })
+      all = line(r.ok === true, '重置性格能真跑', r.error) && all
+      all = line(r.done === 2, '退了 2 条（primary + dropped，候选那条不动）', String(r.done)) && all
+
+      const after = JSON.parse(await readFile(file, 'utf8'))
+      all = line(after.items.every((x) => x.status === 'candidate'), '全都回到观察中') && all
+      all = line(after.items[0].evidence === 0, '证据也一起清了（不然下次 review 又立刻升回去）', String(after.items[0].evidence)) && all
+    }
+
+    /* ---- 7 取消承诺：只作废未完成的，已完成的不动 ---- */
+    {
+      const file = join(process.env.IDENTITY_V2_DATA ?? '', 'promises.json')
+      await writeFile(
+        file,
+        JSON.stringify({
+          items: [
+            { id: 'p1', what: '未完成' },
+            { id: 'p2', what: '已完成', doneAt: 1 },
+            { id: 'p3', what: '已失败', failedAt: 1 },
+          ],
+        }),
+        'utf8',
+      )
+      const r = await R.run({ action: 'promise.cancelAll', typed: '确认' })
+      all = line(r.ok === true && r.done === 1, '只作废未完成的（1 条）', String(r.done)) && all
+      const after = JSON.parse(await readFile(file, 'utf8'))
+      all = line(after.items[0].cancelledAt > 0, '未完成的被标了 cancelledAt') && all
+      all = line(!after.items[1].cancelledAt && !after.items[2].cancelledAt, '已完成/已失败的一条都没动') && all
+    }
+
+    /* ---- 8 可逆开关 ---- */
+    {
+      const r = await R.run({ action: 'draw.toggle' })
+      all = line(r.ok === true, '关生图能真跑', r.error) && all
+      all = line(/关掉|打开/.test(r.detail), '回一句能看懂的结果', r.detail) && all
+
+      const r2 = await R.run({ action: 'draw.toggle' })
+      all = line(r2.ok === true, '再点一次也能跑（能开回来）', r2.error) && all
+    }
+
+    /* ---- 9 删除审计：先落定写链再删 ---- */
+    {
+      const p = join(process.env.IDENTITY_V2_DATA ?? '', 'logs')
+      await mkdir(p, { recursive: true })
+      await writeFile(join(p, 'audit.jsonl'), '{"a":1}\n', 'utf8')
+      const r = await R.run({ action: 'audit.purge', typed: '确认' })
+      all = line(r.ok === true, '删审计能真跑', r.error) && all
+      // 注意：这一步会写一条 danger.run 审计进去，所以文件可能又存在。
+      // 真正要验的是「删之前那条没了」，不是「文件不存在」。
+      const txt = await readFile(join(p, 'audit.jsonl'), 'utf8').catch(() => '')
+      all = line(!txt.includes('"a":1'), '旧审计内容确实没了') && all
+    }
+
+    /* ---- 10 所有动作都要真的写进审计（可追责） ---- */
+    {
+      const A = await import('../core/infra/audit.js')
+      // 先各制造一次「成功」和「被拒」。
+      // 注意顺序：第 9 步的 audit.purge 会把之前的审计全删掉，
+      // 所以断言必须放在 purge 之后重新制造事件，否则测的是「删干净了没」。
+      await R.run({ action: 'draw.toggle' })
+      await R.run({ action: 'memory.clear' }) // 不打字 → 被拒
+      await A.drainAudit()
+
+      // readAudit 返回的是**数组**（不是 {data:{lines}}）。按错形状读会得到空，
+      // 于是「没写进去」和「读错了」看起来一模一样。
+      const lines = await A.readAudit({ tail: 80 })
+      const arr = Array.isArray(lines) ? lines : []
+      const evs = arr.map((x) => x.event ?? '')
+      all = line(evs.includes('danger.run'), '成功的危险操作进了审计', evs.slice(-6).join(',')) && all
+      all = line(evs.includes('danger.reject'), '被拒的危险操作也进了审计（事后能看出有人试过）', evs.slice(-6).join(',')) && all
+
+      // 而且审计里必须有「做了几件」，不然只知道点过、不知道结果
+      const one = arr.filter((x) => x.event === 'danger.run').pop()
+      all = line(one && typeof one.done === 'number', '审计里记了做了几件', String(one?.done)) && all
+      all = line(one && one.action, '审计里记了是哪个动作', one?.action) && all
+    }
+
+    /* ---- 10b 审计事件必须全部登记（未登记会静默丢） ---- */
+    {
+      const A = await import('../core/infra/audit.js')
+      // 这两条是本次真踩的：danger.* 没登记 → audit() 返回 not_allowed → 什么都没写
+      for (const ev of ['danger.run', 'danger.reject', 'danger.fail']) {
+        all = line(A.classOf(ev) !== null, `${ev} 已登记（不然静默不落盘）`, String(A.classOf(ev))) && all
+      }
+      const r = await A.audit('danger.run', { action: 'x' })
+      all = line(r.ok === true, '登记之后 audit() 真能写', r.code ?? 'ok') && all
+    }
+
+    /* ---- 11 index.js 真的把执行器接上了 ---- */
+    {
+      const routes = new Map()
+      const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+      const ctx = {
+        logger: { error() {}, log() {} },
+        inject(_s, cb) {
+          cb({ webServer: ws, get: (n) => (n === 'webServer' ? ws : undefined) })
+        },
+        effect() {},
+      }
+      await P.apply(ctx, {})
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      const payload = JSON.stringify({ action: 'not.registered', typed: '确认' })
+      const req = {
+        method: 'POST',
+        on(e, f) {
+          if (e === 'data') f(Buffer.from(payload))
+          if (e === 'end') f()
+        },
+      }
+      await routes.get(P.DANGER_PATH)(req, res)
+      const j = JSON.parse(res.body)
+      all = line(j.code === 'not_registered', '入口把执行器接上了（不再是 not_configured）', j.code) && all
+    }
+
+    /* ---- 12 不许假装成功：执行器返回失败时一路失败 ---- */
+    {
+      const fake = {
+        'memory.clear': async () => ({ ok: false, done: 0, error: '磁盘满了' }),
+      }
+      const r = await R.run({ action: 'memory.clear', typed: '确认' }, { runners: fake })
+      all = line(r.ok === false && /磁盘满了/.test(r.error), '执行器说没做成 → 接口也说没做成', r.error) && all
+    }
+
+    /* ---- 13 未登记的动作不许执行 ---- */
+    {
+      let touched = 0
+      const spy = {
+        'memory.clear': async () => {
+          touched += 1
+          return { ok: true, done: 1 }
+        },
+      }
+      const r = await R.run({ action: 'system.shutdown', typed: '确认' }, { runners: spy })
+      all = line(r.ok === false && r.code === 'not_registered', '未登记动作一律拒', r.code) && all
+      all = line(touched === 0, '被拒的动作不碰任何东西') && all
+    }
+
+    /* ---- 14 界面清单与执行器同源（改一处忘另一处会被抓） ---- */
+    {
+      const declared = Object.keys(D.ACTIONS).sort()
+      const implemented = Object.keys(R.RUNNERS).sort()
+      all = line(
+        JSON.stringify(declared) === JSON.stringify(implemented),
+        '界面动作清单与执行器完全一致',
+        `declared=${declared.length} impl=${implemented.length}`,
+      ) && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -3312,6 +3565,8 @@ if (isMain) {
                                 ? 'stage23'
                                 : process.argv.includes('--stage24')
                                   ? 'stage24'
+                                  : process.argv.includes('--stage25')
+                                    ? 'stage25'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -3338,6 +3593,7 @@ if (isMain) {
   if (mode === 'stage22') ok = (await stage22Test()) && ok
   if (mode === 'stage23') ok = (await stage23Test()) && ok
   if (mode === 'stage24') ok = (await stage24Test()) && ok
+  if (mode === 'stage25') ok = (await stage25Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

@@ -1,0 +1,43 @@
+阶段 25：危险操作执行器
+
+core/danger-run.js（新，约 330 行，16 条自检）
+  RUNNERS 六个动作：memory.clear / traits.reset / audit.purge /
+  promise.cancelAll / autonomy.pause / draw.toggle
+  run({action, typed}) → 先判确认，再执行，最后记账
+
+为什么单独一层
+  ui/danger.js 只判「该不该放行」，它连 fs 都不认识 —— 那层要给客户端引用。
+  真正动手的放这，纯服务端。
+
+四条都是为了「不许假装成功」
+  1 没登记的 action 一律拒。执行器和清单必须同源，
+    否则界面加了按钮后端没实现，点下去静默无反应。
+  2 服务端**再判一次确认词**。前端过的确认不算数 ——
+    谁都能直接 POST {action:'memory.clear', typed:'确认'}，真正拦人的是这层。
+  3 每个动作必须返回「做了几件」。
+    清空记忆到底清了 0 条还是 900 条，是两件完全不同的事。
+  4 任何一步失败如实报，尤其「删到一半失败」要说明删了几个、卡在哪。
+
+三个真 bug（都是这一步逼出来的）
+
+1  saveConfig 一直是坏的
+     enqueue(file, () => writeJsonNow(...)) 里那个箭头函数会返回
+     writeJsonNow 的结果，而写队列明确要求 producer 返回 undefined。
+     于是每次写配置都被拒，报的却是写队列的错，完全看不出「配置没存进去」。
+     以前没被发现是因为没人调过 saveConfig。
+     ensureConfigFile 是同一个写法，一起改成 putJson。
+
+2  danger.run / danger.reject / danger.fail 没登记进审计表
+     未登记 → audit() 返回 not_allowed → 什么都不写。
+     表现是「操作做了但事后查不到」。
+     危险操作恰恰最需要留痕，少了它等于没有追责链。
+     顺手补了 plugin.boot / draw.* / llm.call / transport.status 等
+     阶段 21~24 新增的调用点，之前也都在静默丢。
+
+3  readAudit 返回数组，不是 {data:{lines}}
+     按错形状读得到空数组，「没写进去」和「读错了」看起来一模一样。
+     这条坑的是我的测试，不是产品代码。
+
+测试
+  test/harness.js 新增 stage25Test，33 条
+  二十五套连跑全绿
