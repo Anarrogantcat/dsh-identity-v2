@@ -33,8 +33,15 @@ const { runTask, resetGuard, taskState } = await import('../core/infra/taskguard
 const { enqueue, drain, resetQueue, atomicWrite, putJson } = await import('../core/infra/writequeue.js')
 const { dataPath, writeJsonNow, readJson, mtimeOf } = await import('../core/infra/store.js')
 
-/* ---------------- mock LLM ---------------- */
+/* ---------------- 进度常量 ---------------- */
 
+/**
+ * 已落地的业务模块。每完成一个阶段就在这里加一项，
+ * 免得「stub 断言」随着进度推进变成绊脚石（踩过一次）。
+ */
+export const IMPLEMENTED = Object.freeze(['mood', 'memory', 'traits'])
+
+/* ---------------- mock LLM ---------------- */
 /**
  * 假模型：按队列返回预设文本，不花 token。
  * 用完后进入降级：返回一句固定的人话。
@@ -222,7 +229,14 @@ export async function smokeTest() {
     // 4 业务模块都还是 stub（允许）
     const hh = await health()
     const stubCount = Object.values(hh.stubs).filter(Boolean).length
-    all = line(stubCount >= 4, '四个业务模块仍是 stub（阶段 0 允许）', `${stubCount} 个`)
+    // 阶段 0 时六个业务模块全是 stub，那时断言「至少 4 个是 stub」是有意义的。
+    // 现在阶段 1-3 已落地，这条断言反过来成了绊脚石，改成断言「已实现的都不是 stub」。
+    all = line(
+      IMPLEMENTED.every((k) => hh.stubs[k] === false),
+      `已落地模块不再是 stub（已落地 ${IMPLEMENTED.length} 个）`,
+      IMPLEMENTED.filter((k) => hh.stubs[k] !== false).join(',') || 'none',
+    ) && all
+    all = line(stubCount === 6 - IMPLEMENTED.length, 'stub 数量与进度一致', `stub ${stubCount} 个`) && all
 
     // 5 零 channels import（静态检查）
     const { readFile, readdir } = await import('node:fs/promises')
@@ -567,6 +581,91 @@ export async function stage2Test() {
   return all
 }
 
+/** 阶段 3 验收：特征筛选、升降级、回看衰减 */
+export async function stage3Test() {
+  console.log('\n[阶段 3 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const t = await import('../core/traits.js')
+    const w = await import('../core/weights.js')
+
+    const unit = t.selfTest()
+    all = line(unit.ok, '特征模块 3 条单元自检') && all
+
+    // 1 陌生人的单次行为 → 被丢弃（raw 0.125 < 0.15）
+    const r1 = await t.observe({ source: 'chat', topic: '聊游戏', relation: 'stranger' })
+    all = line(r1.ok && r1.data.dropped === true, '陌生人单次行为被丢弃', `raw=${r1.data.raw}`) && all
+
+    // 2 熟人三次 → 能立住（0.5×1×0.8×2.0 = 0.8 ≥ 0.75）
+    // 注意：第一次 observe 已经算了一次，所以从 candidate 起再 observe 3 次共 4 次
+    await t.setStatus('chat', '聊游戏', 'candidate')
+    let promoted = false
+    let peak = 0
+    for (let i = 0; i < 3; i++) {
+      const r = await t.observe({ source: 'chat', topic: '聊游戏', relation: 'familiar' })
+      if (r.data.action === 'promote') promoted = true
+      peak = Math.max(peak, r.data.weight ?? 0)
+    }
+    all = line(promoted && peak >= t.PROMOTE_AT, '熟人重复后升级为 primary', `w=${peak}`) && all
+
+    // 3 primary 能进人设行
+    const lineText = await t.line()
+    all = line(lineText.includes('聊游戏'), 'primary 进人设行', lineText) && all
+
+    // 4 计数不到 3 次不许升级
+    await t.observe({ source: 'read', topic: '看文档', relation: 'familiar' })
+    const r2 = await t.observe({ source: 'read', topic: '看文档', relation: 'familiar' })
+    const listA = await t.all()
+    const readItem = listA.data.items.find((x) => x.topic === '看文档')
+    all = line(readItem.status !== 'primary', '只出现 2 次不许升级', `count=${readItem.count} status=${readItem.status}`) && all
+
+    // 5 非白名单源被拒
+    const bad = await t.observe({ source: 'telepathy', topic: '瞎编' })
+    all = line(bad.ok === false && bad.code === 'not_allowed', '未知行为源被拒', bad.code) && all
+
+    // 6 回看：时间久了权重掉
+    const before = (await t.all()).data.items.find((x) => x.topic === '聊游戏')
+    const rv = await t.review({ now: Date.now() + 400 * 86400_000 })
+    all = line(rv.ok, '回看能跑', JSON.stringify(rv.data)) && all
+    const after = (await t.all()).data.items.find((x) => x.topic === '聊游戏')
+    all = line(
+      after.weight <= before.weight,
+      '400 天后权重下降（时间系数 0.9^天数）',
+      `${before.weight} → ${after.weight}`,
+    ) && all
+
+    // 7 时间系数有下限，不会归零
+    all = line(w.timeFactor(1000) >= 0.3, '时间系数有 0.3 下限', String(w.timeFactor(1000))) && all
+
+    // 8 手动设状态
+    const set = await t.setStatus('chat', '聊游戏', 'candidate')
+    all = line(set.ok && set.data.status === 'candidate', '能手动降级') && all
+    const setBad = await t.setStatus('chat', '聊游戏', 'god')
+    all = line(setBad.ok === false, '非法状态被拒') && all
+
+    // 9 traits.review tick
+    h.sched.registerTick({
+      id: 'traits.review',
+      everyMs: 7 * 86400_000,
+      catchUp: true,
+      run: async ({ now }) => (await t.review({ now })).data,
+    })
+    const tickOut = await h.tick('traits.review')
+    all = line(tickOut.ok, 'traits.review tick 能跑') && all
+
+    // 10 统计数字自洽
+    const stat = await t.all()
+    const sum = stat.data.primary + stat.data.candidate + stat.data.dropped
+    all = line(sum === stat.data.items.length, '三类计数之和等于总数', `${sum} vs ${stat.data.items.length}`) && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -581,11 +680,14 @@ if (isMain) {
       ? 'stage1'
       : process.argv.includes('--stage2')
         ? 'stage2'
-        : 'unit'
+        : process.argv.includes('--stage3')
+          ? 'stage3'
+          : 'unit'
   let ok = unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
   if (mode === 'stage2') ok = (await stage2Test()) && ok
+  if (mode === 'stage3') ok = (await stage3Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

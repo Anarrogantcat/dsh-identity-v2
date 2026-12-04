@@ -16,6 +16,7 @@ import { buildPersona } from './persona.js'
 import { redactOutbound } from './infra/redact.js'
 import * as mood from './mood.js'
 import * as memory from './memory.js'
+import * as traits from './traits.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
@@ -86,7 +87,7 @@ export const replyStub = {
 const impl = {
   mood,
   memory,
-  traits: traitsStub,
+  traits,
   promise: promiseStub,
   intent: intentStub,
   reply: replyStub,
