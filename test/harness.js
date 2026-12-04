@@ -1517,6 +1517,147 @@ export async function stage10Test() {
   return all
 }
 
+/** 阶段 11 验收：生图核心链路（角色锁定 / 提示词 / ComfyUI / 排队 / 装配） */
+export async function stage11Test() {
+  console.log('\n[阶段 11 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const character = await import('../capability/character.js')
+    const prompt = await import('../capability/prompt.js')
+    const comfy = await import('../capability/comfy.js')
+    const queue = await import('../capability/queue.js')
+    const drawMod = await import('../capability/draw.js')
+
+    /* ---- 1 角色锁定 ---- */
+    const cu = character.selfTest()
+    all = line(cu.ok, `角色锁定 ${cu.count} 条自检`) && all
+
+    // 旧实现的核心错误：用户描述被触发词挤到后面
+    const e2e = character.resolveCharacter({
+      text: '画你唱歌',
+      cfg: { draw: { characterLoraKrea2: 'L.safetensors', characterTrigger: 'deepseek' } },
+      arch: 'krea2',
+      opts: { triggerWeight: 1.2 },
+    })
+    all = line(
+      e2e.data.prompt === '画你唱歌, (deepseek:1.2)',
+      '用户描述在前、触发词在后（不照搬旧库）',
+      e2e.data.prompt,
+    ) && all
+    all = line(e2e.data.lock === true && e2e.data.loras.length === 1, '画她时锁形象') && all
+
+    // 画用户本人时绝不能锁成她
+    const selfDraw = character.resolveCharacter({
+      text: '画我',
+      cfg: { draw: { characterLoraKrea2: 'L.safetensors', characterTrigger: 'deepseek' } },
+      arch: 'krea2',
+    })
+    all = line(selfDraw.data.lock === false, '「画我」不锁她的形象（旧实现会画错人）') && all
+
+    /* ---- 2 提示词组装 ---- */
+    const pu = prompt.selfTest()
+    all = line(pu.ok, `提示词组装 ${pu.count} 条自检`) && all
+
+    // 裁了要说出来
+    const longText = Array.from({ length: 200 }, (_, i) => `很长的描述${i}`).join(', ')
+    const over = prompt.compose({ text: longText, maxTokens: 50 })
+    all = line(over.data.truncated === true && Boolean(over.data.warn), '超预算有明确警告') && all
+    all = line(!over.data.dropped.includes(over.data.segments[0]), '前几段不许被裁') && all
+
+    /* ---- 3 ComfyUI 客户端 ---- */
+    const fu = comfy.selfTest()
+    all = line(fu.ok, `ComfyUI 客户端 ${fu.count} 条自检`) && all
+
+    // 没配地址要明确报错
+    const noAddr = await comfy.createClient({ baseUrl: '' }).run({ workflow: {} })
+    all = line(noAddr.ok === false && noAddr.code === 'not_configured', '没配地址时明确报错', noAddr.code) && all
+
+    // 超时要真的中断（不只是不等了）
+    let interrupted = false
+    const fakeFetch = (url) => {
+      if (String(url).includes('/prompt')) {
+        return Promise.resolve({ ok: true, json: async () => ({ prompt_id: 'p1' }) })
+      }
+      if (String(url).includes('/history/')) {
+        return Promise.resolve({ ok: true, json: async () => ({}) }) // 永远没结果
+      }
+      if (String(url).includes('/interrupt')) {
+        interrupted = true
+        return Promise.resolve({ ok: true })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    }
+    const slowClient = comfy.createClient({ baseUrl: 'http://fake', fetchImpl: fakeFetch })
+    const timedOut = await slowClient.run({ workflow: { 1: {} }, timeoutMs: 150 })
+    all = line(timedOut.ok === false && timedOut.code === 'timeout', '超时返回 timeout', timedOut.code) && all
+    all = line(interrupted === true, '超时真的调了中断（不然会堵住后面）') && all
+
+    /* ---- 4 排队限流 ---- */
+    const qu = await queue.selfTest()
+    all = line(qu.ok, `排队限流 ${qu.count} 条自检`) && all
+
+    // 忙时不许硬画（接的是 busyguard）
+    const q1 = queue.createQueue({ cfg: { draw: { queue: { onBusy: 'drop' } } } })
+    const busyRes = await q1.submit({
+      userKey: 'u',
+      run: async () => ({ ok: true }),
+      busyProbe: { appName: 'deltaforce.exe' },
+    })
+    all = line(busyRes.ok === false && busyRes.code === 'busy', '打游戏时不硬画', busyRes.error) && all
+
+    /* ---- 5 整条链 ---- */
+    const du = await drawMod.selfTest()
+    all = line(du.ok, `生图装配 ${du.count} 条自检`) && all
+
+    const fakeClient = {
+      baseUrl: 'http://fake',
+      run: async () => ({
+        ok: true,
+        data: { promptId: 'x', files: [{ filename: 'a.png' }], primary: { filename: 'a.png' }, ms: 1 },
+      }),
+      fetchFile: async () => ({ ok: true, data: { filename: 'a.png', bytes: Buffer.from('bytes') } }),
+    }
+    const ok = await drawMod.draw({
+      text: '画你唱歌',
+      cfg: { draw: { enabled: true, characterLoraKrea2: 'L.safetensors', characterTrigger: 'deepseek' } },
+      workflow: ({ prompt: p, loras, canvas }) => ({ p, loras, canvas }),
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    all = line(ok.ok === true, '整条链跑通', ok.error) && all
+    all = line(/画你唱歌/.test(ok.data?.prompt ?? ''), '用户原话没被挤掉', ok.data?.prompt) && all
+    all = line(ok.data?.locked === true, '锁了形象') && all
+
+    // 每一环失败都要能说出是哪一环
+    const fail1 = await drawMod.draw({ text: '', cfg: {} })
+    all = line(fail1.stage === 'input', '空输入 → stage=input') && all
+    const fail2 = await drawMod.draw({ text: '画你', cfg: { draw: { enabled: false } } })
+    all = line(/关着/.test(fail2.error), '生图关着 → 明确拒绝') && all
+    const fail3 = await drawMod.draw({ text: '画你', cfg: {} })
+    all = line(fail3.stage === 'workflow', '缺工作流 → stage=workflow') && all
+    const fail4 = await drawMod.draw({
+      text: '画你',
+      cfg: {},
+      workflow: () => ({ 1: {} }),
+      client: { baseUrl: '', run: async () => ({}), fetchFile: async () => ({}) },
+    })
+    all = line(fail4.stage === 'client', '缺地址 → stage=client', fail4.error) && all
+
+    /* ---- 6 不许绑死通道 ---- */
+    const { readFile } = await import('node:fs/promises')
+    const src = await readFile(new URL('../capability/draw.js', import.meta.url), 'utf8')
+    all = line(!/from '\.\.\/channels/.test(src), '生图不依赖通道') && all
+    all = line(/busyCheck|busyProbe/.test(await readFile(new URL('../capability/queue.js', import.meta.url), 'utf8')), '排队接的是忙闲守卫') && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1547,6 +1688,8 @@ if (isMain) {
           ? 'stage9'
         : process.argv.includes('--stage10')
           ? 'stage10'
+        : process.argv.includes('--stage11')
+          ? 'stage11'
           : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -1560,9 +1703,11 @@ if (isMain) {
   if (mode === 'stage8') ok = (await stage8Test()) && ok
   if (mode === 'stage9') ok = (await stage9Test()) && ok
   if (mode === 'stage10') ok = (await stage10Test()) && ok
+  if (mode === 'stage11') ok = (await stage11Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
 
 
 
