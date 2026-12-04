@@ -299,6 +299,42 @@ console.log('\n[O] 标「弃」的模块必须先数过引用方')
   else ok('effort 取值与宿主真实枚举一致（off/low/high/max 四档）')
 }
 
+console.log('\n[P] UI 方案是否真的接进了本方案')
+{
+  const { existsSync, statSync } = require('node:fs')
+  const UI = 'D:\\AI\\DeepSeek Harness Workspace\\dsh-qqbot-refine\\docs\\ui-spec-2026-11-04-v2.md'
+  if (!existsSync(UI)) { warn('ui-spec 文档不在，跳过 UI 检查') }
+  else {
+    ok(`ui-spec-v2 存在（${Math.round(statSync(UI).size / 1024)} KB）`)
+
+    if (/## 5\.5\.1 外部文档在哪|五·五、UI 重构/.test(txt)) ok('方案里有独立的 UI 章节')
+    else bad('方案没有 UI 章节，只有阶段表一句话 —— 十几个工作日不能这么交代')
+
+    const need = [['eventClass', /eventClass/], ['dashboardSummary', /dashboardSummary/]]
+    const miss = need.filter(([, re]) => !re.test(txt)).map(([n]) => n)
+    if (miss.length) bad('ui-spec 依赖但方案没提的后端字段：' + miss.join(', '))
+    else ok('ui-spec 依赖的两个后端字段都在方案里点名了')
+
+    if (/3\.6\.4\.1/.test(txt) && /阶段 0 就要加/.test(txt)) ok('eventClass 已排进阶段 0')
+    else bad('eventClass 没排进阶段 0 —— 事后补字段等于历史日志全无分类')
+
+    if (/ui-spec-2026-11-04-v2\.md/.test(txt)) ok('「roadmap v2」已定死到具体文件名')
+    else bad('「roadmap v2」没指到具体文件，实施时容易拿错文档')
+
+    // 工期：UI 不能写 13 天却和 ui-spec 的 M1~M7（16~20）矛盾
+    // 只看「当前工期声明」那一句，别把历史沿革/更正说明里的 13 天也当承诺
+    const uiRow = lines.find((l) => /^\| 8 \| UI \|/.test(l))
+    const dayMatch = uiRow ? uiRow.match(/(\d+)(?:~(\d+))? 天/) : null
+    if (!uiRow) bad('找不到 §7.6 里阶段 8 UI 的工期行')
+    else if (!dayMatch) bad('阶段 8 UI 那行没写工期')
+    else {
+      const lo = Number(dayMatch[1])
+      if (lo < 16) bad(`阶段 8 UI 写 ${dayMatch[0]}，但 ui-spec M1~M7 自己加起来 16~20 天`)
+      else ok(`阶段 8 UI 工期 ${dayMatch[0]}，与 ui-spec 里程碑一致`)
+    }
+  }
+}
+
 console.log('\n[M] 阶段 0 验收不能要求 stub 做不到的事')
 {
   // §7.2 明写阶段 0 情绪/记忆/人格/承诺都是 stub；§八 阶段 0 那行就不能验它们的真实行为
