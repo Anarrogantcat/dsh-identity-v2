@@ -65,6 +65,21 @@ export const DEFAULTS = Object.freeze({
     overdueDays: 3,
     maxOpen: 50,
   },
+  voice: {
+    // 总开关。关掉之后一条语音都不发
+    enabled: true,
+    // 用什么引擎。local = 本机 sherpa-onnx（自带模型，零外部依赖）
+    // 旧库那套接 HTTP 服务的方式没搬 —— 那个服务要 WSL2 + GPU，本机根本没装
+    engine: 'local',
+    // 语速。1.0 是原速；QQ 语音条建议别超 1.2，快了听不清
+    speed: 1.0,
+    // 单条最多读多少字。太长合成慢、语音条也难听
+    maxChars: 120,
+    // 什么时候发语音：'never' 只发文字 | 'asked' 被要求时 | 'sometimes' 偶尔
+    mode: 'asked',
+    // 偶尔发的概率（mode=sometimes 时生效）
+    chance: 0.15,
+  },
   priv: {
     redactOutbound: true,
     auditDays: 7, // 审计保留天数（旧库是 30，这里按方案 §3.6.4 改 7）
