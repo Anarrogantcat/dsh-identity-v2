@@ -39,7 +39,7 @@ const { dataPath, writeJsonNow, readJson, mtimeOf } = await import('../core/infr
  * 已落地的业务模块。每完成一个阶段就在这里加一项，
  * 免得「stub 断言」随着进度推进变成绊脚石（踩过一次）。
  */
-export const IMPLEMENTED = Object.freeze(['mood', 'memory', 'traits'])
+export const IMPLEMENTED = Object.freeze(['mood', 'memory', 'traits', 'promise'])
 
 /* ---------------- mock LLM ---------------- */
 /**
@@ -666,6 +666,121 @@ export async function stage3Test() {
   return all
 }
 
+/** 阶段 4 验收：三要素缺一不可、超期必认、状态机不许倒退 */
+export async function stage4Test() {
+  console.log('\n[阶段 4 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const p = await import('../core/promise.js')
+
+    const unit = p.selfTest()
+    all = line(unit.ok, '承诺模块 6 条单元自检') && all
+
+    const scope = 'group:g1'
+    const now = Date.now()
+
+    // 1 三要素齐全才能入库
+    const ok1 = await p.make({
+      scope,
+      who: 'u1',
+      what: '帮你查一下明天的天气',
+      when: now + 30 * 60_000,
+      at: now,
+    })
+    all = line(ok1.ok && !ok1.data.duplicate, '三要素齐全能入库', ok1.data?.item?.id) && all
+
+    // 2 缺 who
+    const noWho = await p.make({ scope, what: '帮你查天气', when: now + 60_000, at: now })
+    all = line(noWho.ok === false && noWho.code === 'incomplete', '缺 who 被拒', noWho.error) && all
+
+    // 3 缺 when（含糊说法解析不出）
+    const noWhen = await p.make({
+      scope,
+      who: 'u1',
+      what: '回头帮你看看那个问题',
+      sourceText: '我回头看看',
+      at: now,
+    })
+    all = line(noWhen.ok === false && noWhen.code === 'incomplete', '缺 when 被拒（含糊不算期限）', noWhen.error) && all
+
+    // 4 缺 what（不具体）
+    const vague = await p.make({ scope, who: 'u1', what: '好的', when: now + 60_000, at: now })
+    all = line(vague.ok === false && vague.code === 'incomplete', '不具体的 what 被拒', vague.error) && all
+
+    // 5 从原文解析 when
+    const fromText = await p.make({
+      scope,
+      who: 'u2',
+      what: '给你发那个文件',
+      sourceText: '两小时后给你发那个文件',
+      at: now,
+    })
+    const expect = now + 2 * 3600_000
+    all = line(
+      fromText.ok && Math.abs(fromText.data.item.when - expect) < 1000,
+      '从原文「两小时后」解析出期限',
+      fromText.data?.item?.when,
+    ) && all
+
+    // 6 重复承诺不重复记
+    const dup = await p.make({ scope, who: 'u1', what: '帮你查一下明天的天气', when: now + 3600_000, at: now })
+    all = line(dup.ok && dup.data.duplicate === true, '同一件事重复承诺不重复记') && all
+
+    // 7 超期自动 overdue
+    const short = await p.make({ scope, who: 'u3', what: '把结论整理给你', when: now + 1000, at: now })
+    const swept = await p.sweep({ now: now + 2000 })
+    all = line(swept.data.overdue >= 1, '超期被标 overdue', `overdue=${swept.data.overdue}`) && all
+
+    // 8 超期会生成认账话
+    const dueText = await p.dueLine(scope, { now: now + 5000 })
+    all = line(dueText.length > 0, '超期生成认账话', dueText.slice(0, 40)) && all
+
+    // 9 人设行包含承诺
+    const lineText = await p.line(scope)
+    all = line(lineText.includes('答应'), '承诺进人设行', lineText.slice(0, 50)) && all
+
+    // 10 done 之后不许再改
+    const id = ok1.data.item.id
+    const d1 = await p.done(scope, id, { at: now })
+    all = line(d1.ok && d1.data.status === 'done', '能标完成') && all
+    const d2 = await p.fail(scope, id, '想反悔')
+    all = line(d2.ok === false, '已完成的不许再改成失败', d2.code) && all
+
+    // 11 fail 要留原因
+    const f = await p.fail(scope, short.data.item.id, '没来得及')
+    all = line(f.ok && f.data.status === 'failed' && f.data.failReason === '没来得及', '失败要留原因', f.data?.failReason) && all
+
+    // 12 已完成的不出现在 open 里
+    const openList = await p.open(scope)
+    all = line(!openList.data.some((x) => x.status === 'done'), '已完成的不出现在待办里') && all
+
+    // 13 跨域隔离：另一个 scope 看不见
+    const other = await p.open('group:OTHER')
+    all = line(other.data.length === 0, '承诺按 scope 隔离') && all
+
+    // 14 统计自洽
+    const stat = await p.all()
+    const sum = Object.values(stat.data.counts).reduce((a, b) => a + b, 0)
+    all = line(sum === stat.data.total, '状态计数之和等于总数', `${sum} vs ${stat.data.total}`) && all
+
+    // 15 promise.sweep tick
+    h.sched.registerTick({
+      id: 'promise.sweep',
+      everyMs: 10 * 60_000,
+      catchUp: true,
+      run: async ({ now: t }) => (await p.sweep({ now: t })).data,
+    })
+    const tickOut = await h.tick('promise.sweep')
+    all = line(tickOut.ok, 'promise.sweep tick 能跑') && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -682,12 +797,17 @@ if (isMain) {
         ? 'stage2'
         : process.argv.includes('--stage3')
           ? 'stage3'
+        : process.argv.includes('--stage4')
+          ? 'stage4'
           : 'unit'
   let ok = unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
   if (mode === 'stage2') ok = (await stage2Test()) && ok
   if (mode === 'stage3') ok = (await stage3Test()) && ok
+  if (mode === 'stage4') ok = (await stage4Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
+
