@@ -179,15 +179,17 @@ window.__ModuleLoader__.load({
     /* ---------------- 主面板 ---------------- */
 
     /**
-     * 只读：状态 / 今日 / 风险 / 最近。
+     * 主面板：只读。
      *
-     * 可改的一律去设置页 —— 主面板是随手瞄一眼的地方，
-     * 放可改控件容易误触。
+     * 数据来自宿主侧的 dashboardSummary（core/dashboard.js），一次取齐。
+     * 这里不做「每张卡一个请求」—— 那样一屏四种 loading 态，某个挂了整块白掉。
+     *
+     * 拿不到数据时显示「取不到」而不是 0：
+     * 把 null 当 0 会让人以为「真的没有」，比空白更误导。
      */
     function IdentityPanel() {
-      // 阶段 18 先接宿主已有的 health；其余卡片留占位并明确说是「待接」
       const [phase, setPhase] = React.useState('loading')
-      const [data, setData] = React.useState(null)
+      const [sum, setSum] = React.useState(null)
       const [err, setErr] = React.useState(null)
       const started = React.useRef(Date.now())
 
@@ -195,30 +197,72 @@ window.__ModuleLoader__.load({
         setPhase('loading')
         setErr(null)
         started.current = Date.now()
-        // 这里暂时不做真实请求：面板数据要走宿主提供的查询通道，
-        // 而 v2 的 core 还没暴露 action。先如实显示「待接」而不是编数据。
-        const t = setTimeout(() => {
-          setData({ ready: true, note: '面板数据通道待接' })
+
+        // 数据通道：宿主把 dashboardSummary 挂在 window.__DSH_IDENTITY__ 上，
+        // 由服务端半边注入。没注入就如实说没有，不编数据。
+        const api = typeof window !== 'undefined' ? window.__DSH_IDENTITY__ : null
+        if (!api || typeof api.dashboardSummary !== 'function') {
+          setSum({ missing: true })
           setPhase('ready')
-        }, 60)
-        return () => clearTimeout(t)
+          return
+        }
+        let alive = true
+        Promise.resolve(api.dashboardSummary({}))
+          .then((r) => {
+            if (!alive) return
+            if (r && r.ok && r.data) {
+              setSum(r.data)
+              setPhase('ready')
+            } else {
+              setErr((r && r.error) || '面板数据取不到')
+              setPhase('error')
+            }
+          })
+          .catch((e) => {
+            if (!alive) return
+            setErr(String((e && e.message) || e))
+            setPhase('error')
+          })
+        return () => { alive = false }
       }, [])
 
-      React.useEffect(() => {
-        void load()
-      }, [load])
+      React.useEffect(() => { void load() }, [load])
 
       // 超时保护：8 秒还没 ready 就转错误态，不许无限转圈
       React.useEffect(() => {
         if (phase !== 'loading') return
         const t = setTimeout(() => {
-          if (Date.now() - started.current >= 8000) {
+          if (Date.now() - started.current >= 8000 && phase === 'loading') {
             setErr('等了超过 8 秒还没回来')
             setPhase('error')
           }
         }, 8000)
         return () => clearTimeout(t)
       }, [phase])
+
+      /* ---- 缺通道：明确说没有，不装成「正常但空」 ---- */
+      if (phase === 'ready' && sum && sum.missing) {
+        return h('div', { className: 'idn2-root' },
+          h('style', null, CSS),
+          h('h1', { className: 'idn2-h1' }, LABEL),
+          h('p', { className: 'idn2-sub' }, '状态总览 · 只读，要改去设置页'),
+          h(Empty, {
+            title: '数据通道还没接上',
+            hint: '面板要读宿主的 dashboardSummary；这一步等通道注入后才能显示真数据',
+            action: '重新检查',
+            onAction: load,
+          }))
+      }
+
+      const st = (sum && sum.status) || {}
+      const today = (sum && sum.today) || {}
+      const risks = (sum && sum.risks) || {}
+      const mem = (sum && sum.memory) || null
+      const degraded = (sum && sum.degraded) || []
+
+      // 有降级的项：一律显示「取不到」，不显示 0
+      const shown = (v, suffix) =>
+        v == null ? '取不到' : `${v}${suffix || ''}`
 
       return h('div', { className: 'idn2-root' },
         h('style', null, CSS),
@@ -232,23 +276,43 @@ window.__ModuleLoader__.load({
           ? h(React.Fragment, null,
               h('div', { className: 'idn2-card' },
                 h('div', { className: 'idn2-card-h' },
-                  h('span', { className: 'idn2-dot ok' }),
+                  h('span', { className: 'idn2-dot ' + (st.level === 'warn' ? 'warn' : st.level === 'bad' ? 'bad' : 'ok') }),
                   h('span', null, '状态')),
-                h(Bar, { label: '精力', value: 0, max: 100, tone: 'main' }),
+                // 精力：0 是合法值（真的没电），null 才是取不到
+                h(Bar, { label: '精力', value: st.energy, max: 100, tone: 'main' }),
                 h('div', { className: 'idn2-kv' },
-                  h('span', null, '数据通道'),
-                  h('span', null, data.note || '待接'))),
+                  h('span', null, '当前心情'),
+                  h('span', null, st.mood ? `${st.mood.name} ${Math.abs(st.mood.value).toFixed(2)}` : '取不到'))),
 
               h('div', { className: 'idn2-grid' },
                 h('div', { className: 'idn2-card' },
                   h('div', { className: 'idn2-card-h' }, h('span', null, '今日')),
-                  h('div', { className: 'idn2-kv' }, h('span', null, '出图'), h('span', null, '—')),
-                  h('div', { className: 'idn2-kv' }, h('span', null, '接话'), h('span', null, '—'))),
+                  h('div', { className: 'idn2-kv' }, h('span', null, '出图'), h('span', null, shown(today.draws))),
+                  h('div', { className: 'idn2-kv' }, h('span', null, '待办承诺'), h('span', null, shown(today.openPromises)))),
 
                 h('div', { className: 'idn2-card' },
-                  h('div', { className: 'idn2-card-h' }, h('span', null, '风险')),
-                  h('div', { className: 'idn2-kv' }, h('span', null, '通道'), h('span', null, '—')),
-                  h('div', { className: 'idn2-kv' }, h('span', null, 'ComfyUI'), h('span', null, '—')))))
+                  h('div', { className: 'idn2-card-h' }, h('span', null, '记忆')),
+                  mem && mem.cap > 0
+                    ? h(Bar, { label: '占用', value: mem.count, max: mem.cap, tone: 'thin' })
+                    : h('div', { className: 'idn2-kv' },
+                        h('span', null, '占用'),
+                        h('span', null, mem ? shown(mem.count) : '取不到')))),
+
+              h('div', { className: 'idn2-card' },
+                h('div', { className: 'idn2-card-h' },
+                  h('span', { className: 'idn2-dot ' + (risks.level === 'warn' ? 'warn' : 'ok') }),
+                  h('span', null, '风险')),
+                (risks.items && risks.items.length
+                  ? risks.items.map((it, i) => h('div', { key: i, className: 'idn2-kv' },
+                      h('span', null, '·'), h('span', null, it)))
+                  : h('div', { className: 'idn2-kv' }, h('span', null, '没有发现异常')))),
+
+              degraded.length
+                ? h('div', { className: 'idn2-card' },
+                    h('div', { className: 'idn2-card-h' }, h('span', null, '取不到的项')),
+                    degraded.map((d, i) => h('div', { key: i, className: 'idn2-kv' },
+                      h('span', null, d))))
+                : null)
           : null)
     }
 

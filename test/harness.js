@@ -2388,6 +2388,90 @@ export async function stage18Test() {
   return all
 }
 
+/**
+ * 阶段 19 验收：面板聚合（dashboardSummary）+ 主面板接真数据。
+ *
+ * 关键不是「能取到数」，而是**取不到时不许装成 0**：
+ * 把 null 当 0，用户看到的是「真的没有」，比空白更误导。
+ */
+export async function stage19Test() {
+  console.log('\n[阶段 19 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const dash = await import('../core/dashboard.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 纯函数自检 ---- */
+    const u = dash.selfTest()
+    all = line(u.ok, `聚合器纯函数 ${u.count} 条自检`) && all
+
+    /* ---- 2 真跑一次：五项都要能取到 ---- */
+    {
+      const r = await dash.dashboardSummary({ scope: 'group:h19' })
+      all = line(r.ok === true, 'dashboardSummary 能跑') && all
+      const s = r.data.sources
+      const missing = Object.entries(s).filter(([, v]) => v !== true).map(([k]) => k)
+      all = line(missing.length === 0, '5 个数据源全部取到', missing.join(',')) && all
+      all = line(Array.isArray(r.data.degraded) && r.data.degraded.length === 0, '没有降级项') && all
+    }
+
+    /* ---- 3 一项挂了不影响别的（这是这层存在的理由） ---- */
+    {
+      // 用一个不存在的 scope 让它尽量走空路径，但整体仍要 ok
+      const r = await dash.dashboardSummary({ scope: 'web:never-used-19' })
+      all = line(r.ok === true, '空 scope 也不炸') && all
+      all = line(r.data.status != null, '状态卡仍有结构（不是 undefined）') && all
+      // 结构必须齐全，缺字段会让面板崩
+      for (const k of ['status', 'today', 'risks', 'memory', 'degraded', 'sources']) {
+        all = line(k in r.data, `结果含 ${k} 字段`) && all
+      }
+    }
+
+    /* ---- 4 精力 0 与「取不到」必须能区分 ---- */
+    {
+      // 这条是面板最容易写错的地方：0 是合法值（真的没电），null 才是取不到
+      const r = await dash.dashboardSummary({ scope: 'group:h19' })
+      const e = r.data.status.energy
+      all = line(e === null || typeof e === 'number', '精力要么是数字要么是 null', String(e)) && all
+      // 关键：不能是 0 之外的假值（比如 '' / NaN）
+      all = line(e === null || Number.isFinite(e), '精力不会是 NaN', String(e)) && all
+    }
+
+    /* ---- 5 客户端确实读了真数据通道 ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      all = line(/__DSH_IDENTITY__/.test(src), '客户端读 __DSH_IDENTITY__ 通道') && all
+      all = line(/dashboardSummary/.test(src), '客户端调 dashboardSummary') && all
+
+      // 缺通道时必须明说「没接上」，不许静静显示空卡片
+      all = line(/数据通道还没接上/.test(src), '缺通道时明确告知（不装成正常但空）') && all
+
+      // 取不到 vs 0 要分开
+      all = line(/取不到/.test(src), '取不到显示「取不到」而不是 0') && all
+    }
+
+    /* ---- 6 不许出现「待接」这类占位还留着 ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      // 阶段 18 的占位是 note: '面板数据通道待接'，阶段 19 应该换掉了
+      all = line(!/面板数据通道待接/.test(src), '阶段 18 的占位已替换成真数据') && all
+    }
+
+    /* ---- 7 聚合层不许写盘 ---- */
+    {
+      const src = await readFile(new URL('../core/dashboard.js', import.meta.url), 'utf8')
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+      all = line(!/putJson|writeFile|atomicWrite/.test(code), '聚合层只读不写') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2432,7 +2516,9 @@ if (isMain) {
                     ? 'stage17'
                     : process.argv.includes('--stage18')
                       ? 'stage18'
-                      : 'unit'
+                      : process.argv.includes('--stage19')
+                        ? 'stage19'
+                        : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2452,6 +2538,7 @@ if (isMain) {
   if (mode === 'stage15') ok = (await stage15Test()) && ok
   if (mode === 'stage17') ok = (await stage17Test()) && ok
   if (mode === 'stage18') ok = (await stage18Test()) && ok
+  if (mode === 'stage19') ok = (await stage19Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
