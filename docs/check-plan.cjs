@@ -163,6 +163,19 @@ console.log('\n[J] 旧库 120 个模块是否都点了名')
   }
 }
 
+console.log('\n[K] 工期表数字自己能不能对上')
+{
+  const rows = [...txt.matchAll(/^\| ([0-7]) \|[^|]*\| ([\d.]+) 天 \|$/gm)]
+  if (rows.length !== 8) bad(`工期表只解析出 ${rows.length} 行（应 8 行：阶段 0~7）`)
+  else {
+    const sum = rows.reduce((a, r) => a + Number(r[2]), 0)
+    const m2 = txt.match(/核心重构（阶段 0~7）＝ ([\d.]+) 天/)
+    if (!m2) bad('找不到「核心重构（阶段 0~7）＝ N 天」')
+    else if (Number(m2[1]) === sum) ok(`阶段 0~7 合计 ${sum} 天，与正文一致`)
+    else bad(`表格加总是 ${sum} 天，正文写 ${m2[1]} 天`)
+  }
+}
+
 console.log('\n[汇总]')
 {
   const heads = [...txt.matchAll(/^#{1,3} /gm)].length
