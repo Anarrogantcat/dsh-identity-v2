@@ -2174,6 +2174,114 @@ export async function stage15Test() {
   return all
 }
 
+/**
+ * 阶段 17 验收：UI 骨架（TERMS / ProgressBar / 三态）。
+ *
+ * 这一阶段只做三个纯组件，不碰宿主 DOM —— 保证它们的逻辑能被测。
+ * 挂载（sidebar.panellist / settings.section）留到阶段 18。
+ */
+export async function stage17Test() {
+  console.log('\n[阶段 17 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const terms = await import('../ui/terms.js')
+    const bar = await import('../ui/progress-bar.js')
+    const states = await import('../ui/states.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 三个组件自检 ---- */
+    const t1 = terms.selfTest()
+    all = line(t1.ok, `术语字典 ${t1.count} 条自检`) && all
+
+    const b1 = bar.selfTest()
+    all = line(b1.ok, `进度条 ${b1.count} 条自检`) && all
+
+    const s1 = states.selfTest()
+    all = line(s1.ok, `三态 ${s1.count} 条自检`) && all
+
+    /* ---- 2 进度条四边界（逐条点名，不只看总数） ---- */
+    {
+      const zero = bar.computeBar({ value: 5, max: 0 })
+      all = line(zero.label === '暂无' && !/NaN/.test(zero.label), '分母为 0 显示「暂无」') && all
+
+      all = line(bar.computeBar({ value: -3, max: 10 }).percent === 0, '负值钳到 0') && all
+
+      const over = bar.computeBar({ value: 150, max: 100 })
+      all = line(over.percent === 100 && over.label === '150 / 100', '超上限钳条但显示真值', over.label) && all
+
+      // 刷新不重播：这条靠「没有从 0 起步的动画状态」保证，
+      // 组件是纯函数，没有内部计时器 —— 静态断言它不导出动画相关 API
+      const src = await readFile(new URL('../ui/progress-bar.js', import.meta.url), 'utf8')
+      all = line(!/requestAnimationFrame|setInterval/.test(src), '进度条无内部动画计时器（不会重播）') && all
+    }
+
+    /* ---- 3 TERMS 对齐 traits.js 真实状态 ---- */
+    {
+      const traitsSrc = await readFile(new URL('../core/traits.js', import.meta.url), 'utf8')
+      const m = traitsSrc.match(/!\[([^\]]*)\]\.includes\(status\)/)
+      const real = m
+        ? m[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
+        : []
+      all = line(real.length === 3, '从 traits.js 抽到 3 个真实状态', real.join('/')) && all
+
+      const missing = real.filter((k) => !terms.has(k))
+      all = line(missing.length === 0, 'TERMS 覆盖全部真实状态', missing.join(',')) && all
+
+      const ghosts = ['tentative', 'durable', 'retired', 'superseded', 'unsettled']
+      all = line(ghosts.every((g) => !terms.has(g)), 'TERMS 没有旧文档的幽灵状态') && all
+    }
+
+    /* ---- 4 颜色只用宿主 token ---- */
+    {
+      for (const f of ['../ui/progress-bar.js', '../ui/states.js', '../ui/terms.js']) {
+        const src = await readFile(new URL(f, import.meta.url), 'utf8')
+        // 排除注释里的说明性 hex
+        const body = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+        all = line(!/#[0-9a-fA-F]{3,8}\b/.test(body), `${f} 源码里没有 hex 字面量`) && all
+      }
+      const barSrc = await readFile(new URL('../ui/progress-bar.js', import.meta.url), 'utf8')
+      all = line(/--dsw-alias-/.test(barSrc), '进度条用宿主 --dsw-alias-* token') && all
+    }
+
+    /* ---- 5 三态齐全 ---- */
+    {
+      all = line(states.pickState({ loading: true }).state === 'loading', '有 loading 态') && all
+      all = line(states.pickState({ data: [] }).state === 'empty', '有 empty 态') && all
+      all = line(states.pickState({ error: 'x' }).state === 'error', '有 error 态') && all
+      all = line(
+        states.pickState({ loading: true, elapsedMs: states.TIMEOUT_MS }).state === 'error',
+        '加载超 8 秒转错误（不无限转圈）',
+      ) && all
+      // 0 不算空：精力 0% 不能被当成「还没数据」
+      all = line(states.pickState({ data: 0 }).state === 'ready', '数字 0 不被当空态') && all
+    }
+
+    /* ---- 6 不许绑通道 / 不许碰 DOM ---- */
+    {
+      for (const f of ['../ui/terms.js', '../ui/progress-bar.js', '../ui/states.js']) {
+        const src = await readFile(new URL(f, import.meta.url), 'utf8')
+        all = line(!/^import .*from '\.\.\/channels\//m.test(src), `${f} 不 import channels`) && all
+        // 这三个是纯逻辑组件，不该直接操作 document（挂载层才碰 DOM）
+        all = line(!/\bdocument\.(createElement|querySelector)/.test(src), `${f} 不直接操作 DOM`) && all
+      }
+    }
+
+    /* ---- 7 不许复制旧 panel.html ---- */
+    {
+      const mainSrc = await readFile(new URL('../ui/terms.js', import.meta.url), 'utf8')
+      // 旧 panel 的类名特征（如果有残留会在这里露出来）
+      const oldClass = /panel-(tab|section|header)|dshpanel/i
+      all = line(!oldClass.test(mainSrc), '没有旧 panel.html 的类名残留') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2214,7 +2322,9 @@ if (isMain) {
                 ? 'stage14'
                 : process.argv.includes('--stage15')
                   ? 'stage15'
-                  : 'unit'
+                  : process.argv.includes('--stage17')
+                    ? 'stage17'
+                    : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2232,6 +2342,7 @@ if (isMain) {
   if (mode === 'stage13') ok = (await stage13Test()) && ok
   if (mode === 'stage14') ok = (await stage14Test()) && ok
   if (mode === 'stage15') ok = (await stage15Test()) && ok
+  if (mode === 'stage17') ok = (await stage17Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
