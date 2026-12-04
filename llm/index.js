@@ -13,6 +13,7 @@
  *   3. 没有配置就直接说没配好，不假装能用
  */
 import { resolveEffort, EFFORTS, checkEffort } from './effort.js'
+import { createTransport } from './transport.js'
 import { audit } from '../core/infra/audit.js'
 import { loadConfig } from '../core/infra/config.js'
 import { runTask } from '../core/infra/taskguard.js'
@@ -20,6 +21,34 @@ import { BUDGET_MS } from '../core/weights.js'
 
 /** 默认模型超时（方案 §3.6.6.1 给模型留 15 秒） */
 export const MODEL_TIMEOUT_MS = BUDGET_MS.model
+
+/* ---------------- 宿主通道挂载 ----------------
+ * 宿主把 llm 服务交给插件，插件在这里接一次，之后所有调用都走它。
+ * 为什么用模块级变量而不是每处都传：
+ *   mind/reply/mood 这些调用点根本不该知道「通道是怎么来的」，
+ *   它们只要一个能 chat 的对象。传参会逼着每个调用点都改。
+ */
+let hostTransport = null
+
+/**
+ * 把宿主的 llm 服务接上。返回通道本身（含 ok/code，便于启动时如实报告）。
+ * @param {object} llm 宿主的 llm 服务（有 stream 就够）
+ * @param {{timeoutMs?:number}} opts
+ */
+export function setHostLlm(llm, opts = {}) {
+  hostTransport = createTransport({ llm, timeoutMs: opts.timeoutMs })
+  return hostTransport
+}
+
+/** 当前挂着的通道（没挂就是 null，绝不伪造一个） */
+export function currentTransport() {
+  return hostTransport
+}
+
+/** 测试用：摘掉 */
+export function clearHostLlm() {
+  hostTransport = null
+}
 
 /**
  * 调用模型。返回 {ok, data:{text, model, effort, ms}} 或 {ok:false, error}。
@@ -31,13 +60,15 @@ export async function generate(req = {}) {
   const started = Number(req.now) || Date.now()
   const cfg = req.cfg ?? (await loadConfig())
 
-  // 1) 有没有通道
-  const transport = req.transport ?? cfg?.llm?.transport ?? null
+  // 1) 有没有通道。顺序：显式传入 > 挂上的宿主通道 > 配置里的对象。
+  //    hostTransport 放中间：测试和特殊场景可以显式覆盖，
+  //    但正常运行时它就是宿主那一个，不用每个调用点自己拿。
+  const transport = req.transport ?? hostTransport ?? cfg?.llm?.transport ?? null
   if (!transport || typeof transport.chat !== 'function') {
     return {
       ok: false,
       code: 'not_configured',
-      error: '没有可用的模型通道（llm.transport.chat 不存在）',
+      error: '没有可用的模型通道（宿主 llm 没挂上，也没有传入 transport）',
     }
   }
 
@@ -71,7 +102,19 @@ export async function generate(req = {}) {
         user: String(req.user ?? ''),
         reasoningEffort: e.effort,
         maxTokens: Number(cfg?.llm?.maxTokens) || 800,
+        // 超时也给通道一份：taskguard 的超时是兜底，通道自己先收场才不会
+        // 出现「taskguard 判超时，但流的后台还在跑」这种泄漏。
+        timeoutMs,
+        // 方案 §4.8.3 该用没用：purpose 区分 chat/task/vision，sessionId 提缓存命中
+        purpose: req.purpose ?? scene,
+        sessionId: req.sessionId,
+        model: req.model ?? cfg?.llm?.model,
+        provider: cfg?.llm?.provider,
       })
+      // 通道自己已经分类过失败（quota / timeout / busy / empty）。
+      // 这里**不 throw**：runTask 只把异常变成字符串，err.code 会丢，
+      // 于是 quota 被记成 error、timeout 被记成 empty。
+      // 直接把带 code 的结果交回去，下面按 ok===false 读。
       return res
     },
   )
@@ -88,6 +131,14 @@ export async function generate(req = {}) {
   if (out.error) {
     void audit('llm.call', { ok: false, effort: e.effort, reason: 'error', error: out.error, ms, eventClass: 'decision' })
     return { ok: false, code: 'error', error: out.error }
+  }
+
+  // 通道自己分类的失败：原样带出 code，不许一律压成 empty。
+  // （quota 压成 empty，表现就是「余额不足」被当成「她很冷淡」）
+  if (out.result && out.result.ok === false) {
+    const code = String(out.result.code ?? 'error')
+    void audit('llm.call', { ok: false, effort: e.effort, reason: code, error: out.result.error, ms, eventClass: 'decision' })
+    return { ok: false, code, error: String(out.result.error ?? '模型通道报错') }
   }
 
   const text = pickText(out.result)

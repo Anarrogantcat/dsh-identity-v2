@@ -1,0 +1,27 @@
+阶段 21：真实模型通道
+
+llm/transport.js（新，约 500 行，25 条自检）
+  createTransport({llm}) → {ok, chat(req)}
+  textBlocks / finishKind / classifyFinish 三个纯函数
+
+照抄旧库的三处（都是实测踩出来的）
+  1. messages[].content 必须是 ContentBlock[]，传纯字符串模型回空
+  2. finish.reason 是对象，直接 String() 得到 [object Object]，
+     于是 busy 重试和 effort 校验全失效
+  3. 空正文但 finish=max-tokens 是思考吃光预算，不是失败，翻倍重来
+
+改掉旧库的三处
+  1. 旧白名单 ['none','low','medium','high','minimal'] 四个里错两个，
+     还漏了合法的 max → 改成 import effort.js 的 EFFORTS
+  2. 旧库传 temperature=0，思考模式下不生效，属空转 → 不发
+  3. 旧库余额不足也重试两次白烧钱 → quota 不重试
+
+llm/index.js
+  setHostLlm / currentTransport / clearHostLlm：挂一次，全链路共用
+  generate 的通道顺序：显式传入 > 挂上的宿主通道 > 配置对象
+  generate 把通道的失败码原样带出（quota 不再被压成 empty）
+  请求补 purpose / sessionId / provider / model / timeoutMs
+
+测试
+  test/harness.js 新增 stage21Test，17 条
+  八套变二十一套连跑全绿

@@ -2563,6 +2563,134 @@ export async function stage20Test() {
   return all
 }
 
+/* ---------------- 阶段 21：真实模型通道 ---------------- */
+export async function stage21Test() {
+  console.log('\n[阶段 21 验收：真实模型通道]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const T = await import('../llm/transport.js')
+    const L = await import('../llm/index.js')
+
+    /* ---- 1 通道自检 ---- */
+    const u = await T.selfTest()
+    all = line(u.ok, `通道 ${u.cases.length} 条自检`) && all
+
+    /* ---- 2 宿主的 llm.stream 真的被调到了 ---- */
+    {
+      const seen = []
+      const fakeHost = {
+        async *stream(payload) {
+          seen.push(payload)
+          yield { type: 'text-delta', text: '本鱼在' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+          yield { type: 'usage', usage: { totalTokens: 7 } }
+        },
+      }
+      const t = L.setHostLlm(fakeHost)
+      all = line(t.ok === true, '宿主 llm 挂上了') && all
+
+      const r = await L.generate({ user: '在吗', cfg: { llm: { reasoningEffort: 'low' } } })
+      all = line(r.ok === true && r.data.text === '本鱼在', '挂上之后 generate 走真实通道', r.data?.text) && all
+      all = line(seen.length === 1, '宿主 stream 被调用 1 次', String(seen.length)) && all
+      all = line(
+        Array.isArray(seen[0]?.messages?.[0]?.content),
+        '传给宿主的是 ContentBlock[]（不是字符串）',
+        JSON.stringify(seen[0]?.messages?.[0]?.content)?.slice(0, 30),
+      ) && all
+      all = line(seen[0]?.purpose === 'chat', 'purpose 透传到宿主', seen[0]?.purpose) && all
+
+      L.clearHostLlm()
+      const gone = L.currentTransport()
+      all = line(gone === null, '摘掉之后 currentTransport 是 null（不残留）') && all
+    }
+
+    /* ---- 3 失败码不许被压成 empty ---- */
+    {
+      const quotaHost = {
+        async *stream() {
+          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_QUOTA', message: 'Insufficient Balance' } } }
+        },
+      }
+      L.setHostLlm(quotaHost)
+      const r = await L.generate({ user: 'x', cfg: { llm: { reasoningEffort: 'low' } } })
+      all = line(r.ok === false && r.code === 'quota', '余额不足 → code=quota（不是 empty）', r.code) && all
+      L.clearHostLlm()
+    }
+
+    {
+      const slowHost = {
+        async *stream() {
+          await new Promise((res) => setTimeout(res, 400))
+          yield { type: 'text-delta', text: '太晚' }
+        },
+      }
+      L.setHostLlm(slowHost, { timeoutMs: 40 })
+      const r = await L.generate({ user: 'x', cfg: { llm: { reasoningEffort: 'low', timeoutMs: 40 } } })
+      all = line(r.ok === false, '超时确实失败了') && all
+      all = line(r.code !== 'empty', '超时不冒充「她不想说话」', r.code) && all
+      L.clearHostLlm()
+    }
+
+    /* ---- 4 没挂通道时如实说没配好 ---- */
+    {
+      const r = await L.generate({ user: 'x', cfg: { llm: {} } })
+      all = line(r.ok === false && r.code === 'not_configured', '没挂通道 → not_configured', r.code) && all
+    }
+
+    /* ---- 5 源码约束：三处旧库硬伤不许复现 ---- */
+    {
+      const { readFile } = await import('node:fs/promises')
+      const src = await readFile(new URL('../llm/transport.js', import.meta.url), 'utf8')
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+
+      // 旧库白名单里有 none/medium/minimal —— 宿主一个都不认。
+      // 判据不是「文件里出现过这几个字」（自检拿 medium 当反例输入是对的），
+      // 而是「有没有自己另立一份白名单」：正确做法是 import effort.js 的 EFFORTS。
+      const ownList = /\[\s*'[a-z]+'\s*,\s*'[a-z]+'\s*,\s*'[a-z]+'\s*,\s*'[a-z]+'\s*\]/.test(code)
+      all = line(!ownList, '没有自己另立 effort 白名单') && all
+      all = line(/import\s*\{[^}]*EFFORTS[^}]*\}\s*from\s*['"]\.\/effort\.js['"]/.test(code), 'effort 枚举从 effort.js 取') && all
+      all = line(
+        /!EFFORTS\.includes/.test(code),
+        '发送前用 EFFORTS.includes 校验（不认的值根本不发出去）',
+      ) && all
+
+      // 思考模式下 temperature 不生效，传了就是空转
+      all = line(!/temperature\s*:/.test(code), '没有传 temperature（思考模式下不生效）') && all
+
+      // messages.content 必须是数组
+      all = line(/type:\s*'text'/.test(code), '内容块用 {type:"text"} 形状') && all
+
+      // finish.reason 必须取 kind，不能整块 String()
+      all = line(/reason\.kind/.test(code), 'finish.reason 取 kind 而不是整块 String()') && all
+    }
+
+    /* ---- 6 预算被思考吃光要翻倍重来 ---- */
+    {
+      let calls = 0
+      const mtHost = {
+        async *stream() {
+          calls += 1
+          if (calls === 1) {
+            yield { type: 'finish', reason: { kind: 'max-tokens' } }
+            return
+          }
+          yield { type: 'text-delta', text: '想好了' }
+        },
+      }
+      L.setHostLlm(mtHost)
+      const r = await L.generate({ user: 'x', cfg: { llm: { reasoningEffort: 'low', maxTokens: 200 } } })
+      all = line(r.ok === true && r.data.text === '想好了', '空正文但预算被吃光 → 翻倍后拿到正文', r.data?.text) && all
+      L.clearHostLlm()
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2611,7 +2739,9 @@ if (isMain) {
                         ? 'stage19'
                         : process.argv.includes('--stage20')
                           ? 'stage20'
-                          : 'unit'
+                          : process.argv.includes('--stage21')
+                            ? 'stage21'
+                            : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2633,6 +2763,7 @@ if (isMain) {
   if (mode === 'stage18') ok = (await stage18Test()) && ok
   if (mode === 'stage19') ok = (await stage19Test()) && ok
   if (mode === 'stage20') ok = (await stage20Test()) && ok
+  if (mode === 'stage21') ok = (await stage21Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
