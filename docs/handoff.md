@@ -171,6 +171,24 @@ audit() 直接返回 not_allowed，什么都不写 —— 表现是「操作做�
 已有断言守着（stage25 / stage26 都有「已登记」检查）。
 ```
 
+### 装成一个有左侧入口的插件需要三段，缺一段就少一块（2026-12-05 补的漏）
+
+```
+① cordis.patch.yml（包根）+ package.json 的 dsh.bundle.patch
+   → 宿主把 main (index.js) 插进 loader，apply() 才会被调用
+   没有它：apply 不跑 → 三条路由不挂 → 面板空；client 也不加载 → 左侧没入口
+   不是「少个图标」，是整条链断在第一步，而且不报错。
+② package.json 的 dsh.client { platform:'web', immediately:true, inject:[runtime, ui-slots] }
+   → web 端加载 ./client.js 作为浏览器半边
+③ client.js 里注册 sidebar.panellist + main + settings.section（共用 PANEL_ID）
+
+package.json 的 files 必须同时包含 index.js 和 cordis.patch.yml，
+否则 npm 装出来还是缺。stage24 有 13 条断言守着这三点。
+
+安装注意：v2 的 dsh.id 也是 dsh-identity，与已装的 v1.10.6 撞 id。
+要先卸旧的（或改 id），不能并存。
+```
+
 ### 模型通道这一段的关键决定（别改回去）
 
 ```
