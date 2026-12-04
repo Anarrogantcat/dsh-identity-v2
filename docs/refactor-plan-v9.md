@@ -558,6 +558,7 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 │  ├─ mind.js            入口：handle(event) → Reply
 │  ├─ event.js           Event / Reply 模型 + 构造与校验
 │  ├─ registry.js        registerChannel / registerSource / registerCapability
+│  ├─ persona.js         人设底座（KERNEL + 场景 + 硬底线）+ 组装注入
 │  ├─ weights.js         权重公式 + base 表（参数集中在这）
 │  │
 │  ├─ mood.js            情绪（七维 + 衰减）
@@ -600,7 +601,7 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 
 | 阶段 | 新建 | 数量 |
 |---|---|---|
-| 0 | `package.json` + `core/mind.js` `event.js` `registry.js` + `core/infra/` 五个 + `channels/base.js` `fake.js` + `test/harness.js` | 13 |
+| 0 | `package.json` + `core/mind.js` `event.js` `registry.js` `persona.js` + `core/infra/` 五个 + `channels/base.js` `fake.js` + `test/harness.js` | 14 |
 | 1 | `core/mood.js` `weights.js` | 2 |
 | 2 | `core/memory.js` | 1 |
 | 3 | `core/traits.js` | 1 |
@@ -609,11 +610,72 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 | 6 | `channels/qq.js` + `sources/` 具体源 + `capability/` 具体能力 | 按需 |
 | 7 | `llm/index.js` `llm/effort.js` | 2 |
 
-**阶段 0 是 13 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
+**阶段 0 是 14 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
 
 ---
 
 # 四、核心模块规格
+
+## 4.0 人设 `core/persona.js`
+
+**先回答一个必须回答的问题：重构后要不要重新给一份人设？**
+
+不要。人设不是重写的东西，是搬过来的底座 + 长出来的部分。分成两层，只有第二层会变。
+
+```
+L1 底座（人给的，她改不了）
+    name / species / role / appearance / habits / speech / values / boundaries
+L2 生长（经历给的，会变）
+    从 traits 里取 durable → 常驻；tentative → 挑相关的几条，犹豫语气
+```
+
+**搬过来的 L1 原样保留**，内容就是旧 `lib/identity.js` 里那套 KERNEL：鲸鱼娘外形、白饭、嘴硬心软、说话方式、你信这些、底线。**一个字都不用重写**，这部分本来就是你定的，不是代码定的。
+
+### 4.0.1 现在这套的两处硬伤（实测）
+
+**硬伤一：`composeIdentity` 声明的 `traitsMax` 参数根本没实现**
+
+`index.js:265` 和 `index.js:346` 都传了 `traitsMax`，`composeIdentity` 的函数体里只用了 `scope / baseText / parts / maxChars` 四个，`traitsMax` **一次都没读**，`lib/identity.js` 连 import 都没有（全文件 import 行数为 0）。
+
+注释还写着「traits 由 composeIdentity 内部注入（只取 durable）」——**这句是假的**。
+
+实测：`composeIdentity({scope:'group'})` 输出里没有任何一条 durable trait。人格实际上**没进过身份段**。
+
+**硬伤二：硬底线会被预算截断**
+
+核心段配额是 `maxChars - 260`，从前往后切，**底线在最后**。实测：
+
+```
+maxChars 1400                      → 1091 字内核完整进，底线在
+maxChars  900                      → 内核切在「群里每…」，底线、你信这些 全部丢失
+maxChars  640                      → 切在「好恶具体…」，只剩外形和习惯
+```
+
+**预算一紧，最先掉的正好是最不该掉的东西。**
+
+### 4.0.2 新做法
+
+```js
+// core/persona.js
+buildPersona({ scope, traits, ownerLine, moodLine, budget }) → string
+```
+
+| 规则 | 说明 |
+|---|---|
+| 分段配额 | 底线段**先扣**，不参与截断；剩下的按「内核 → 场景 → 生长 → 情绪」分配 |
+| 截断顺序 | 要砍先砍情绪段，再砍生长段，再砍内核的举例，**底线永不砍** |
+| traits 真注入 | durable 全给（上限可配），tentative 挑 3~5 条相关的，带犹豫语气 |
+| 底座可覆盖 | `<data>/config.json` 里 `persona.base` 非空则顶掉内置 KERNEL，跟现在 `identity.baseText` 一样 |
+| 场景 | `web / group / c2c` 三套，跟现在一致，搬过来即可 |
+| 越界即报 | 拼完打一条 `persona.build` 审计：总字数、被砍了哪些段 |
+
+**验收**
+
+```
+maxChars 拉到 400，底线段仍然完整
+durable trait 出现在身份段里（现在一次都没有）
+换掉 config.persona.base，注入文本整体换掉，代码不动
+```
 
 ## 4.1 情绪 `core/mood.js`
 
@@ -1152,7 +1214,7 @@ moodlocal 废弃，hits/events 留作统计
 
 | 阶段 | 内容 | 对应基线 |
 |---|---|---|
-| 0 | 基础设施五项 + 骨架 + harness + 事件模型 | 打地基，无直接对应 |
+| 0 | 基础设施五项 + 骨架 + harness + 事件模型 + 人设底座 | 打地基，无直接对应 |
 | 1 | 情绪重写 + 精力约束（合并、接通 decay、精力低不装死） | S4 R3 |
 | 2 | 记忆重写（归属、衰减、分域）+ 迁移 | S2 |
 | 3 | 人格重写（校验、权重、回看、升降级）+ 清洗 | S1 S3 |
@@ -1185,6 +1247,7 @@ mind.handle(event) 能返回 reply        ← 骨架通
 core/ 里零 channels import             ← 硬约束
 写一个文件能读回来（store + queue 通）
 审计能落盘且脱敏生效（redact 通）
+persona 能拼出底座，且底线永不被截断    ← 人设通
 ```
 
 **stub 的合法形态：**
@@ -1264,7 +1327,7 @@ test/harness.js
 
 | 阶段 | 标准 |
 |---|---|
-| 0 | 基础设施五项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效 |
+| 0 | 基础设施五项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效；persona 底线预算 400 仍完整 |
 | 1 | 负面事件 → anger 升 → 数小时回落 |
 | 2 | A 的事问 B 取不出；一周不超 1200 条 |
 | 3 | durable 8~15 条，内容是人话，≥1 条降级 |
