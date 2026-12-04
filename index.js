@@ -102,34 +102,33 @@ export function sendJson(res, code, obj) {
  */
 export function mountRoutes(ctx, opts = {}) {
   const logger = opts.logger ?? console
-  let ws = null
 
-  // webServer 服务拿法有两代写法，两个都试。
-  // 只试一种的话，宿主改一版这里就静默不挂 —— 面板空白但没人报错。
-  try {
-    ctx.inject?.(['webServer'], (sub) => {
-      try {
-        ws = sub?.webServer ?? (typeof sub?.get === 'function' ? sub.get('webServer') : undefined)
-      } catch {
-        ws = undefined
-      }
-    })
-  } catch {
-    /* 下面按 ws 为空处理 */
-  }
-
-  if (!ws && ctx?.webServer) ws = ctx.webServer
-  if (!ws || typeof ws.register !== 'function') {
-    return { ok: false, code: 'not_configured', error: '宿主没有可用的 webServer（面板数据接口挂不上）' }
-  }
-
+  // 先把三个路由「排进队列」，等拿到 webServer 再真的注册。
+  //
+  // 为什么不在开头就取 ws：宿主拿服务有两种时机 ——
+  //   有的版本 apply() 拿到的 ctx 上直接就有 webServer；
+  //   有的版本要走 ctx.inject(deps, cb)，而那个回调**是后面某一拍才跑的**。
+  // 之前我在开头同步取一次，取不到就 return not_configured，
+  // 结果 apply 报告一切正常、插件也在、侧栏图标也在，但接口 404（真踩过）。
+  const pending = []
+  const disposers = []
+  const mount = (path, handler) => pending.push({ path, handler })
   const getSummary = opts.getSummary ?? dashboardSummary
   const getDanger = opts.getDanger ?? null
 
-  const disposers = []
-  const mount = (path, handler) => {
-    const d = ws.register({ kind: 'prefix', path, handler })
-    if (typeof d === 'function') disposers.push(d)
+  /** 真注册。成功返回 true，拿不到服务返回 false */
+  const flush = (ws) => {
+    if (!ws || typeof ws.register !== 'function') return false
+    try {
+      for (const { path, handler } of pending) {
+        const d = ws.register({ kind: 'prefix', path, handler })
+        if (typeof d === 'function') disposers.push(d)
+      }
+      return true
+    } catch (err) {
+      logger.error?.('[identity] 路由注册失败', err)
+      return false
+    }
   }
 
   try {
@@ -248,6 +247,8 @@ export function mountRoutes(ctx, opts = {}) {
     return { ok: false, code: 'error', error: `路由挂载失败：${err?.message ?? err}` }
   }
 
+  const paths = pending.map((p) => p.path)
+
   const dispose = () => {
     for (const d of disposers) {
       try {
@@ -259,7 +260,50 @@ export function mountRoutes(ctx, opts = {}) {
     disposers.length = 0
   }
 
-  return { ok: true, dispose }
+  // 1 首选：apply 拿到的 ctx 上直接有（声明了 inject=['webServer'] 时宿主保证给到）
+  const direct = ctx?.webServer ?? (typeof ctx?.get === 'function' ? ctx.get('webServer') : undefined)
+  if (flush(direct)) {
+    return { ok: true, paths, dispose }
+  }
+
+  // 2 退路：走 inject，回调里再注册
+  if (typeof ctx?.inject === 'function') {
+    // 关键：要分清「回调已经同步跑过了」和「还没跑」。
+    //   · 跑过了 -> 现在就知道结果，挂不上就如实报（不许乐观）
+    //   · 还没跑 -> 只知道已安排，不能冒充已挂好
+    let callbackRan = false
+    let flushed = false
+    let injectError = ''
+    try {
+      ctx.inject(['webServer'], (sub) => {
+        callbackRan = true
+        const ws = sub?.webServer ?? (typeof sub?.get === 'function' ? sub.get('webServer') : undefined)
+        flushed = flush(ws)
+        if (!flushed) logger.error?.('[identity] webServer 回调里拿不到服务，路由没挂上')
+      })
+    } catch (err) {
+      injectError = err?.message ?? String(err)
+      logger.error?.('[identity] ctx.inject 报错', err)
+    }
+
+    if (callbackRan) {
+      // 同步就跑过了：以实际结果为准
+      if (flushed) return { ok: true, paths, dispose }
+      return {
+        ok: false,
+        code: 'not_configured',
+        error: `宿主没有可用的 webServer（面板数据接口挂不上）${injectError ? '：' + injectError : ''}`,
+      }
+    }
+
+    if (injectError) {
+      return { ok: false, code: 'not_configured', error: `webServer 注入失败：${injectError}` }
+    }
+    // deferred：现在还不能保证挂成功，所以 ok 只说「已安排」，不冒充已挂好
+    return { ok: true, deferred: true, paths, dispose }
+  }
+
+  return { ok: false, code: 'not_configured', error: '宿主没有可用的 webServer（面板数据接口挂不上）' }
 }
 
 /**
@@ -308,22 +352,41 @@ export async function apply(ctx, config = {}) {
 
   // ---- 3 模型通道 ----
   // 拿不到就明说，不假装能聊。mind 那边会返回「还没接模型」。
+  //
+  // 和路由同一个坑：不能在 inject 回调之后同步检查 ——
+  // 回调可能是后面某一拍才跑的，那时 if(llmSvc) 已经执行过了，
+  // 结果永远是「宿主没有 llm 服务」。所以先看 ctx 上有没有，
+  // 没有就把接管动作整个放进回调里。
   try {
-    let llmSvc = null
-    ctx.inject?.(['llm'], (sub) => {
-      try {
-        llmSvc = sub?.llm ?? (typeof sub?.get === 'function' ? sub.get('llm') : undefined)
-      } catch {
-        llmSvc = undefined
+    const { setHostLlm } = await import('./llm/index.js')
+    const attach = (svc) => {
+      if (!svc) return false
+      const t = setHostLlm(svc)
+      if (t?.ok) started.push('llm')
+      else problems.push(`模型通道不可用：${t?.error ?? '未知原因'}`)
+      return true
+    }
+
+    const direct = ctx?.llm ?? (typeof ctx?.get === 'function' ? ctx.get('llm') : undefined)
+    if (!attach(direct)) {
+      let scheduled = false
+      if (typeof ctx?.inject === 'function') {
+        try {
+          ctx.inject(['llm'], (sub) => {
+            let svc
+            try {
+              svc = sub?.llm ?? (typeof sub?.get === 'function' ? sub.get('llm') : undefined)
+            } catch {
+              svc = undefined
+            }
+            if (!attach(svc)) problems.push('宿主没有 llm 服务（模型通道没接上）')
+          })
+          scheduled = true
+        } catch (err) {
+          problems.push(`模型通道接入失败：${err?.message ?? err}`)
+        }
       }
-    })
-    if (llmSvc) {
-      const { setHostLlm } = await import('./llm/index.js')
-      const t = setHostLlm(llmSvc)
-      if (t.ok) started.push('llm')
-      else problems.push(`模型通道不可用：${t.error}`)
-    } else {
-      problems.push('宿主没有 llm 服务（模型通道没接上）')
+      if (!scheduled) problems.push('宿主没有 llm 服务（模型通道没接上）')
     }
   } catch (err) {
     problems.push(`模型通道接入失败：${err?.message ?? err}`)
