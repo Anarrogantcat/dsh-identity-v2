@@ -1,0 +1,61 @@
+阶段 2：记忆（scope 分域 + 衰减淘汰 + 加权分），19 项验收全绿
+
+一、根因修正：记忆只有 channel，没有 scope
+  旧库每条记忆只带 channel，值恒为 'qq-group'，
+  于是所有群的事混在一个池子里 —— 这就是「分不清谁说的」。
+
+  新方案：每条记忆必带 scope（group:<id> / dm:<id> / web:<id>）
+  · 按 scope 分文件存（memory/<scope>.json）
+  · 取用时 scope 必须完全相等，不做前缀匹配、不做模糊
+  · scope 缺失 → 直接拒收，不猜
+  · channel 只作来源标记，绝不参与分域
+
+  实测：group:A 记的事，group:B 取不出；
+        同 channel 不同 scope 仍然隔离；
+        私聊与群聊隔离；
+        关键字也跨不过域；
+        文件里 scope 不符的条目读取时被过滤（防手改）。
+
+二、衰减与淘汰
+  普通记忆半衰 30 天，情绪记忆 7 天
+  hits+1 时半衰重置（被取用就是被想起）
+  90 天未取用 → dormant（默认查不到，但没删）
+  上限 1200 → 按加权分淘汰到 1100，留 100 缓冲
+  保护项不淘汰：pinned / 关于主人且 importance>0.8 / 30 天内新增
+  全被跳过还超 → 只记 audit，不硬删（宁可超，不可错杀）
+
+  淘汰放在每日 tick 里，不放在写记忆的热路径上 ——
+  扫描是 O(n)，写在回复路径上会拖慢回话。
+
+三、importance 不许模型随口给
+  基准 0.4 + 带情绪 0.2 + 关于主人 0.2 + 含明确事实 0.1 + 被别人回应 0.1
+  含事实用正则粗判（日期/数字/专名/书名号）
+
+四、修了三个把我自己坑住的 bug
+  1. writequeue 漏建父目录
+     atomicWrite 写 .tmp 前没 mkdir，直接 ENOENT；
+     而 enqueue 把错误吞成 {ok:false}，表现成「add 成功但文件不存在」。
+     这是最花时间的一个，绕了三圈才定位。
+
+  2. writequeue 靠返回值猜意图，猜错两次
+     早期版本从 producer 返回值判断「是内容还是已落盘」：
+       返回路径字符串 → 被当成内容写进文件（mood 坏掉）
+       返回带 path 的对象 → 被当成已落盘（memory 从不落盘）
+     现在改成硬约定：producer 必须返回 undefined，
+     要写内容用 putJson/putText。返回别的东西直接报错，不再猜。
+
+  3. mind.handle 里 memory.add 没 await
+     写入还在队列里，调用方立刻读就是空。
+     改成 await，但失败仍吞掉 —— 记忆坏了不许挡住回话。
+
+五、顺手修了测试脚手架
+  harness.js 的 CLI 判断用了 process.argv.length === 2，
+  导致任何脚本 import 它都会触发整个 CLI，把别人的输出盖掉。
+  改成真正比对入口文件路径。
+
+  另外 smoke 里「写入能读回」原本用 `() => writeJsonNow(...)`，
+  正是那个被禁掉的返回值猜测写法，改成 putJson；
+  并新增一条：producer 返回内容必须被明确拒绝。
+
+新增：node test/harness.js --stage2（19 项）
+影响：smoke 22 项、stage1 16 项、check-plan 16 项 全部仍绿

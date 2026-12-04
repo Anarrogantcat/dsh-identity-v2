@@ -15,6 +15,7 @@ import { auditSync, audit } from './infra/audit.js'
 import { buildPersona } from './persona.js'
 import { redactOutbound } from './infra/redact.js'
 import * as mood from './mood.js'
+import * as memory from './memory.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
@@ -84,7 +85,7 @@ export const replyStub = {
  */
 const impl = {
   mood,
-  memory: memoryStub,
+  memory,
   traits: traitsStub,
   promise: promiseStub,
   intent: intentStub,
@@ -223,11 +224,15 @@ export async function handle(raw, opts = {}) {
   const out = { ...reply.data, text: redactOutbound(reply.data.text, cfg) }
   if (out.voice) out.voice = redactOutbound(out.voice, cfg)
 
-  // 7) 记忆写入（阶段 2 之前是空实现）
+  // 7) 记忆写入（阶段 2 落地）。必须 await：
+  //    不 await 的话写入还在队列里，调用方立刻读会读到空 —— 踩过这个坑。
+  //    但失败绝不许挡住回话，所以包在 try 里吞掉。
+  let memoryId = null
   try {
-    impl.memory.add?.(ev, { cfg, now: at })
+    const mr = await impl.memory.add?.(ev, { cfg, now: at })
+    if (mr?.ok) memoryId = mr.data?.id ?? null
   } catch {
-    /* ignore */
+    /* 记忆坏了不影响这次回话 */
   }
 
   void audit('reply.out', {

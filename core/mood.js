@@ -18,8 +18,7 @@
  *   每次 handle 前必调 decay()   ← 旧库缺的就是这个
  */
 import { dataPath, readJson } from './infra/store.js'
-import { enqueue } from './infra/writequeue.js'
-import { atomicWrite } from './infra/writequeue.js'
+import { putJson } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import {
@@ -165,10 +164,7 @@ export async function load() {
 async function save(state) {
   const p = moodPath()
   const payload = { ...state, version: 1, at: state.at }
-  await enqueue(p, async () => {
-    await atomicWrite(p, JSON.stringify(payload, null, 2))
-    return p
-  })
+  return putJson(p, payload)
 }
 
 /* ---------------- 衰减 ---------------- */
