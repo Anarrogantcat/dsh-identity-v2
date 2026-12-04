@@ -191,9 +191,14 @@ function line(ok, label, detail = '') {
 }
 
 /** 各模块单元自检（不需要跑真实链路） */
-export function unitSelfTest() {
+export async function unitSelfTest() {
   console.log('\n[单元自检]')
   let all = true
+  // taskguard 的状态是进程级单例。上一轮留下的任务记录会让幂等/租约用例误判，
+  // 所以每套测试开头都清一次 —— 不然「单独跑通、连跑挂」。
+  await resetGuard()
+  await resetQueue()
+
   const r = redactSelfTest()
   all = line(r.ok, `脱敏三类都挡住（${r.results.length} 个样本）`) && all
 
@@ -992,6 +997,110 @@ export async function stage6Test() {
   return all
 }
 
+/** 阶段 7 验收：effort 枚举正确、超时不冒充沉默、模型真接进 handle */
+export async function stage7Test() {
+  console.log('\n[阶段 7 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const effort = await import('../llm/effort.js')
+    const llm = await import('../llm/index.js')
+    const mind = await import('../core/mind.js')
+
+    // ---- effort ----
+    const eu = effort.selfTest()
+    all = line(eu.ok, 'effort 模块 11 条单元自检') && all
+
+    all = line(effort.EFFORTS.length === 4, '枚举正好四档', effort.EFFORTS.join('/')) && all
+    all = line(!effort.EFFORTS.includes('medium'), '枚举里没有 medium') && all
+    all = line(!effort.EFFORTS.includes('minimal'), '枚举里没有 minimal') && all
+    all = line(effort.checkEffort('medium').ok === false, 'medium 被拒') && all
+
+    // 配置非法必须报错，不静默降级
+    const badCfg = effort.resolveEffort({ cfg: { llm: { reasoningEffort: 'medium' } } })
+    all = line(badCfg.ok === false, '配置写 medium 直接报错', badCfg.error?.slice(0, 30)) && all
+
+    // 场景映射
+    all = line(effort.resolveEffort({ cfg: {}, scene: 'chat' }).effort === 'low', 'chat → low') && all
+    all = line(effort.resolveEffort({ cfg: {}, scene: 'web' }).effort === 'high', 'web → high') && all
+    all = line(effort.resolveEffort({ cfg: {}, scene: 'critical' }).effort === 'max', 'critical → max') && all
+
+    // ---- llm ----
+    const lu = await llm.selfTest()
+    all = line(lu.ok, 'llm 模块 9 条单元自检') && all
+
+    // 没通道要明确报错
+    const noCh = await llm.generate({ user: 'x', cfg: {} })
+    all = line(noCh.ok === false && noCh.code === 'not_configured', '没通道时明确报错', noCh.code) && all
+
+    // 假通道能跑，且 effort 落进请求
+    let seenEffort = null
+    const fake = {
+      async chat(req) {
+        seenEffort = req.reasoningEffort
+        return { text: '在呢' }
+      },
+    }
+    const okCall = await llm.generate({ user: '在吗', cfg: { llm: {} }, transport: fake, ev: { scene: 'chat' } })
+    all = line(okCall.ok && okCall.data.text === '在呢', '假通道能生成', okCall.data?.text) && all
+    all = line(effort.EFFORTS.includes(seenEffort), 'effort 真的传进了模型请求', seenEffort) && all
+
+    // 超时返回错误，不返回空串
+    const slow = {
+      async chat() {
+        await new Promise((r) => setTimeout(r, 300))
+        return { text: '晚了' }
+      },
+    }
+    const to = await llm.generate({ user: 'x', cfg: { llm: { timeoutMs: 20 } }, transport: slow })
+    all = line(to.ok === false, '超时返回错误而不是空串', to.code) && all
+    all = line(to.ok === false && to.code !== 'empty', '超时和「空回复」是两种错', to.code) && all
+
+    // 空内容报错
+    const blank = { async chat() { return { text: '   ' } } }
+    const bl = await llm.generate({ user: 'x', cfg: { llm: {} }, transport: blank })
+    all = line(bl.ok === false && bl.code === 'empty', '空内容单独归类为 empty', bl.code) && all
+
+    // ---- 接进 handle ----
+    // 注入一个真的会回答的假模型，验「模型 → 回复」整条链
+    mind.install({
+      llm: {
+        name: 'fake-llm',
+        async generate() {
+          return { text: '本鱼在的，怎么啦' }
+        },
+      },
+    })
+    const r1 = await h.feed('大肥鱼 在吗', { groupId: 'g9', who: 'u1', mentionsMe: true })
+    all = line(
+      r1.reply?.text === '本鱼在的，怎么啦',
+      '模型接进 handle 后回复来自模型',
+      r1.reply?.text,
+    ) && all
+
+    // 模型坏了不许装死，也不许说空话
+    mind.install({
+      llm: {
+        name: 'broken',
+        async generate() {
+          throw new Error('boom')
+        },
+      },
+    })
+    const r2 = await h.feed('大肥鱼 说话', { groupId: 'g10', who: 'u1', mentionsMe: true })
+    all = line(
+      r2.reply === null || typeof r2.reply?.text === 'string',
+      '模型抛错时链路不崩（返回 null 或占位，不抛异常）',
+      r2.reply === null ? 'null' : 'text',
+    ) && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1014,8 +1123,10 @@ if (isMain) {
           ? 'stage5'
         : process.argv.includes('--stage6')
           ? 'stage6'
+        : process.argv.includes('--stage7')
+          ? 'stage7'
           : 'unit'
-  let ok = unitSelfTest()
+  let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
   if (mode === 'stage2') ok = (await stage2Test()) && ok
@@ -1023,9 +1134,11 @@ if (isMain) {
   if (mode === 'stage4') ok = (await stage4Test()) && ok
   if (mode === 'stage5') ok = (await stage5Test()) && ok
   if (mode === 'stage6') ok = (await stage6Test()) && ok
+  if (mode === 'stage7') ok = (await stage7Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
 
 
 
