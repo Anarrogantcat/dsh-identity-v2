@@ -14,3 +14,4 @@ data/
 *.jpeg
 *.webp
 docs/plan-*.md
+docs/commit-msg.txt
