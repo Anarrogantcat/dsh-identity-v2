@@ -9,3 +9,8 @@ data/
 *.jpg
 *.wav
 *.mp3
+
+*.mp4
+*.jpeg
+*.webp
+docs/plan-*.md
