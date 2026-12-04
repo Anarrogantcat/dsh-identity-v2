@@ -334,13 +334,116 @@ export async function smokeTest() {
   return all
 }
 
+/** 阶段 1 验收：情绪能起来、能回落、精力 0 也不装死 */
+export async function stage1Test() {
+  console.log('\n[阶段 1 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const m = await import('../core/mood.js')
+    const w = await import('../core/weights.js')
+
+    // 1 单元自检
+    const unit = await m.selfTest()
+    all = line(unit.ok, '情绪模块 8 条单元自检') && all
+
+    const wt = w.selfTest()
+    all = line(wt.ok, '权重公式 12 条单元自检（含 3.32 被夹到 2.0）') && all
+
+    // 2 基线：新库不是七维全高
+    const base = await m.snapshot()
+    all = line(
+      w.SEVEN.every((k) => Math.abs(base.seven[k] - 0.3) < 1e-6),
+      '冷启动基线七维各 0.3（不是 0，也不是全高）',
+      JSON.stringify(base.seven),
+    ) && all
+
+    // 3 负面事件 → anger 上升
+    const before = (await m.snapshot()).seven.anger
+    await m.fromText('你是不是笨蛋啊，烦死了', { role: 'familiar' })
+    const after = (await m.snapshot()).seven.anger
+    all = line(after > before, '负面事件让 anger 上升', `${before.toFixed(3)} → ${after.toFixed(3)}`) && all
+
+    // 4 拨表 13 小时 → 回落
+    const peak = after
+    const nowMs = Date.now()
+    const fell = m.decaySeven({ ...base.seven, anger: peak }, 13 * 3600 * 1000)
+    all = line(fell.anger < peak, '拨表 13 小时 anger 回落', `${peak.toFixed(3)} → ${fell.anger.toFixed(3)}`) && all
+    all = line(fell.anger >= 0.3, '回落到底但不低于基线', String(fell.anger)) && all
+
+    // 5 负面留得比正面久：必须从同一起点比（起点不同就没法比剩余值）
+    const sameStart = { ...base.seven, joy: 0.8, anger: 0.8 }
+    const after13 = m.decaySeven(sameStart, 13 * 3600 * 1000)
+    all = line(
+      after13.anger > after13.joy,
+      '负面留得比正面久（同起点 0.8，13h 后 anger 剩余 > joy 剩余）',
+      `joy=${after13.joy} anger=${after13.anger}`,
+    ) && all
+
+    // 6 一路 handle：情绪真的被接进主流程（不是只写在模块里）
+    await m.reset()
+    const r1 = await h.feed('谢谢大肥鱼，好厉害！', { groupId: 'g1', who: 'u1' })
+    const s1 = await m.snapshot()
+    all = line(r1.reply && s1.seven.joy > 0.3, 'handle 走完一条消息后 joy 上升（链路真接通）', `joy=${s1.seven.joy}`) && all
+
+    // 7 情绪行能进人设
+    const lineText = await m.line()
+    all = line(typeof lineText === 'string', '能生成情绪注入行', lineText.slice(0, 40)) && all
+
+    // 8 精力 0 也不装死：调整 needs.rest 到 0，仍然回话
+    await m.adjustNeeds({ rest: 0 })
+    const tired = await h.feed('在吗', { groupId: 'g1', who: 'u1' })
+    all = line(Boolean(tired.reply?.text), '精力 0 仍回话（不装死）', tired.reply?.text?.slice(0, 20)) && all
+
+    // 9 mood.decay tick 能注册并跑
+    h.sched.registerTick({
+      id: 'mood.decay',
+      everyMs: 30 * 60 * 1000,
+      catchUp: true,
+      run: async ({ now }) => (await m.decay({ now })).data,
+    })
+    const tickOut = await h.tick('mood.decay')
+    all = line(tickOut.ok, 'mood.decay tick 能跑') && all
+
+    // 10 道歉降 anger / sorrow
+    await m.reset()
+    await m.fromText('笨蛋！烦死了！', { role: 'familiar' })
+    const angry = (await m.snapshot()).seven
+    await m.apologize()
+    const calmed = (await m.snapshot()).seven
+    all = line(
+      calmed.anger < angry.anger && calmed.sorrow <= angry.sorrow,
+      '道歉让 anger/sorrow 下降',
+      `anger ${angry.anger} → ${calmed.anger}`,
+    ) && all
+
+    // 11 同类事件递减（×0.7^n）
+    await m.reset()
+    const d1 = await m.apply({ delta: { joy: 0.1 } })
+    const d2 = await m.apply({ delta: { joy: 0.1 } })
+    const delta1 = d1.data.changes.joy.to - d1.data.changes.joy.from
+    const delta2 = d2.data.changes.joy ? d2.data.changes.joy.to - d2.data.changes.joy.from : 0
+    all = line(delta2 < delta1, '同类事件连续触发增量递减', `${delta1.toFixed(4)} → ${delta2.toFixed(4)}`) && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())
-if (isMain || process.argv.includes('--smoke') || process.argv.length === 2) {
-  const mode = process.argv.includes('--smoke') ? 'smoke' : 'unit'
+if (isMain || process.argv.includes('--smoke') || process.argv.includes('--stage1') || process.argv.length === 2) {
+  const mode = process.argv.includes('--smoke')
+    ? 'smoke'
+    : process.argv.includes('--stage1')
+      ? 'stage1'
+      : 'unit'
   let ok = unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
+  if (mode === 'stage1') ok = (await stage1Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
