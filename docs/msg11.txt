@@ -1,0 +1,32 @@
+阶段 7：模型层（effort 枚举 + 超时语义），全部验收通过
+
+一、effort 只认宿主的四档：off / low / high / max
+  方案早期写了 medium，实测宿主 REASONING_EFFORTS 里没有这个值，
+  传进去会被静默忽略 —— 表现成「设了没用，还是默认值」。
+  所以枚举写死四档，medium 和 minimal 都明确报错。
+
+  配置里写了非法值 → **直接报错**，不偷偷退回默认。
+  静默降级比报错难查得多。
+  场景映射集中一处：chat→low / web→high / critical→max / relay→off。
+
+二、超时不许冒充沉默
+  这一层只做三件事：拼请求、解析回复、超时返回错误。
+  超时返回 {ok:false, code:'error'}，空内容返回 {ok:false, code:'empty'}，
+  两者分开 —— 超时是「她没来得及」，空是「她无话可说」，
+  混成一种会让上层把故障当成冷淡。
+
+三、这轮踩了三个 runTask 的坑，都记在注释里
+  1. runTask 第一个参数是对象，传字符串会被当成「缺少 key」静默跳过
+  2. 每次调用必须用独立 key：同一个 key 共享租约与熔断计数，
+     上一次的失败会挡住下一次正常调用（五个用例连锁挂掉）
+  3. 超时字段是 opts.timeoutMs，不是 execTimeoutMs（后者只在 guard 默认值里）
+     写错的表现是「超时测试一直挂着不结束」
+
+四、测试脚手架也修了自己的毛病
+  taskguard 与写队列都是进程级单例，上一套测试的记录会让幂等/租约用例误判，
+  于是出现「单独跑通、连跑挂」。
+  unitSelfTest 改成异步，开头统一 resetGuard + resetQueue。
+  现在八套连跑不再互相污染。
+
+新增：node test/harness.js --stage7
+影响：smoke / stage1-7 / check-plan 全部仍绿，且连跑稳定
