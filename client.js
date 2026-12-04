@@ -1,0 +1,327 @@
+/**
+ * dsh-identity v2 —— 浏览器半边：侧栏入口 + 主面板 + 设置页。
+ *
+ * 与旧版的根本区别：
+ *   旧版 client.js 只做两件事：注册一个侧栏图标，然后 iframe 加载 /qqbot-refine
+ *   （那张 247 KB 的 panel.html）。**界面其实是旧 HTML，不是 React。**
+ *   v2 直接渲染 React，不嵌 iframe —— 因为 v2 的模块和旧页面已经对不上了。
+ *
+ * 三个注册点（同一个 id，缺一个就是空壳或无入口）：
+ *   ① sidebar.panellist  侧栏图标
+ *   ② main               点开后的内容
+ *   ③ settings.section   设置页
+ *
+ * 颜色只用 --dsw-alias-*，宿主切深浅主题时跟着变，不写两套。
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-identity-v2',
+  factory: (require) => {
+    const React = require('react')
+    const h = React.createElement
+
+    const PANEL_ID = 'identity'
+    const LABEL = '鲸鱼娘'
+
+    /* ---------------- 样式（只用宿主 token） ---------------- */
+
+    const CSS = `
+      .idn2-root{height:100%;min-height:0;box-sizing:border-box;overflow:auto;
+        background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
+        font:13px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;padding:20px}
+      .idn2-h1{font-size:18px;font-weight:600;margin:0 0 4px}
+      .idn2-sub{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0 0 16px}
+
+      .idn2-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);
+        border-radius:10px;padding:16px;margin-bottom:12px}
+      .idn2-card-h{font-size:13px;font-weight:600;margin:0 0 12px;
+        display:flex;align-items:center;gap:8px}
+      .idn2-dot{width:8px;height:8px;border-radius:999px;flex:none;
+        background:var(--dsw-alias-state-idle-primary)}
+      .idn2-dot.ok{background:var(--dsw-alias-state-success-primary)}
+      .idn2-dot.warn{background:var(--dsw-alias-state-warn-primary)}
+      .idn2-dot.bad{background:var(--dsw-alias-state-error-primary)}
+
+      .idn2-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+
+      .idn2-kv{display:flex;justify-content:space-between;gap:12px;
+        font-size:12.5px;padding:3px 0}
+      .idn2-kv span:first-child{color:var(--dsw-alias-label-secondary)}
+      .idn2-kv span:last-child{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+
+      /* 进度条：三档，唯一实现 */
+      .idn2-bar{margin:10px 0}
+      .idn2-bar-top{display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px}
+      .idn2-bar-top span:first-child{color:var(--dsw-alias-label-secondary)}
+      .idn2-bar-top span:last-child{font-variant-numeric:tabular-nums}
+      .idn2-bar-track{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);
+        border-radius:999px;overflow:hidden}
+      .idn2-bar-fill{height:100%;border-radius:999px;transition:width .28s ease-out}
+      .idn2-bar-main .idn2-bar-track{height:8px}
+      .idn2-bar-thin .idn2-bar-track{height:4px}
+      .idn2-bar-seg .idn2-bar-track{height:4px}
+      @media (prefers-reduced-motion:reduce){.idn2-bar-fill{transition:none}}
+
+      /* 三态 */
+      .idn2-empty,.idn2-error{text-align:center;padding:32px 16px;color:var(--dsw-alias-label-secondary)}
+      .idn2-empty-t,.idn2-error-t{font-size:13px;color:var(--dsw-alias-label-primary);margin-bottom:6px}
+      .idn2-btn{font:12.5px/1 inherit;padding:6px 12px;border-radius:8px;cursor:pointer;margin-top:10px;
+        border:1px solid var(--dsw-alias-border-l1);background:transparent;
+        color:var(--dsw-alias-label-secondary)}
+      .idn2-btn:hover{color:var(--dsw-alias-label-primary);
+        border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+      .idn2-skel{background:var(--dsw-alias-bg-layer-2);border-radius:6px;height:14px;margin:8px 0;
+        animation:idn2-shim 1.4s ease-in-out infinite}
+      @keyframes idn2-shim{0%,100%{opacity:.5}50%{opacity:1}}
+      @media (prefers-reduced-motion:reduce){.idn2-skel{animation:none}}
+    `
+
+    /* ---------------- 侧栏图标 ---------------- */
+
+    function WhaleIcon(props) {
+      const size = Math.max(12, Number(props && props.size) || 18)
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true', style: { display: 'block' },
+      },
+      h('path', {
+        d: 'M3.4 13.6c0-4 3.1-6.8 7.4-6.8 2.9 0 5.1 1.5 6.1 3.6l3.1-2.2v4.9c0 4.4-3.7 6.7-8.4 6.7S3.4 17.7 3.4 13.6Z',
+      }),
+      h('circle', { cx: 9.3, cy: 13.2, r: 0.95, fill: 'currentColor', stroke: 'none' }))
+    }
+
+    /* ---------------- 进度条（唯一实现，四边界） ---------------- */
+
+    /**
+     * 分母为 0 显示「暂无」；负值钳 0；超上限条钳 100% 但文字给真值。
+     * 逻辑与 ui/progress-bar.js 同源，这里内联一份是因为客户端拿不到那个模块。
+     */
+    function barModel(value, max) {
+      const v = Number(value), m = Number(max)
+      if (!Number.isFinite(m) || m <= 0) {
+        return { percent: 0, label: '暂无', level: 'empty' }
+      }
+      const val = Number.isFinite(v) ? Math.max(0, v) : 0
+      const over = val > m
+      const ratio = val / m
+      return {
+        percent: Math.round(Math.max(0, Math.min(1, ratio)) * 100),
+        // 超上限时文字显示真值，画到顶但实际更多这个信息不能丢
+        label: over ? `${val} / ${m}` : `${Math.round(ratio * 100)}%`,
+        level: ratio >= 0.9 ? 'bad' : ratio >= 0.7 ? 'warn' : 'ok',
+      }
+    }
+
+    function LevelVar(level) {
+      if (level === 'bad') return 'var(--dsw-alias-state-error-primary)'
+      if (level === 'warn') return 'var(--dsw-alias-state-warn-primary)'
+      if (level === 'empty') return 'var(--dsw-alias-bg-layer-2)'
+      return 'var(--dsw-alias-brand-primary)'
+    }
+
+    function Bar(props) {
+      const m = barModel(props.value, props.max)
+      const tone = props.tone || 'main'
+      return h('div', { className: 'idn2-bar idn2-bar-' + tone },
+        h('div', { className: 'idn2-bar-top' },
+          h('span', null, props.label || ''),
+          h('span', { style: m.level === 'bad' ? { color: 'var(--dsw-alias-state-error-primary)' } : null }, m.label)),
+        h('div', { className: 'idn2-bar-track' },
+          h('div', {
+            className: 'idn2-bar-fill',
+            style: { width: m.percent + '%', background: LevelVar(m.level) },
+          })))
+    }
+
+    /* ---------------- 三态 ---------------- */
+
+    function Skeleton() {
+      return h('div', { className: 'idn2-card' },
+        h('div', { className: 'idn2-skel', style: { width: '40%' } }),
+        h('div', { className: 'idn2-skel' }),
+        h('div', { className: 'idn2-skel', style: { width: '75%' } }))
+    }
+
+    function Empty(props) {
+      return h('div', { className: 'idn2-card' },
+        h('div', { className: 'idn2-empty' },
+          h('div', { className: 'idn2-empty-t' }, props.title || '还没有数据'),
+          h('div', null, props.hint || ''),
+          props.action ? h('button', { type: 'button', className: 'idn2-btn', onClick: props.onAction }, props.action) : null))
+    }
+
+    function ErrorBox(props) {
+      const [copied, setCopied] = React.useState(false)
+      const copy = () => {
+        const diag = [
+          `位置: ${props.where || '鲸鱼娘面板'}`,
+          `时间: ${new Date().toISOString()}`,
+          `错误: ${String(props.message || '未知').slice(0, 300)}`,
+        ].join('\n')
+        try {
+          navigator.clipboard.writeText(diag)
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1500)
+        } catch { /* ignore */ }
+      }
+      return h('div', { className: 'idn2-card' },
+        h('div', { className: 'idn2-error' },
+          h('div', { className: 'idn2-error-t' }, '出了点问题'),
+          h('div', null, String(props.message || '未知错误').slice(0, 200)),
+          h('button', { type: 'button', className: 'idn2-btn', onClick: props.onRetry }, '重试'),
+          h('button', {
+            type: 'button', className: 'idn2-btn', style: { marginLeft: 8 }, onClick: copy,
+          }, copied ? '已复制' : '复制诊断信息')))
+    }
+
+    /* ---------------- 主面板 ---------------- */
+
+    /**
+     * 只读：状态 / 今日 / 风险 / 最近。
+     *
+     * 可改的一律去设置页 —— 主面板是随手瞄一眼的地方，
+     * 放可改控件容易误触。
+     */
+    function IdentityPanel() {
+      // 阶段 18 先接宿主已有的 health；其余卡片留占位并明确说是「待接」
+      const [phase, setPhase] = React.useState('loading')
+      const [data, setData] = React.useState(null)
+      const [err, setErr] = React.useState(null)
+      const started = React.useRef(Date.now())
+
+      const load = React.useCallback(() => {
+        setPhase('loading')
+        setErr(null)
+        started.current = Date.now()
+        // 这里暂时不做真实请求：面板数据要走宿主提供的查询通道，
+        // 而 v2 的 core 还没暴露 action。先如实显示「待接」而不是编数据。
+        const t = setTimeout(() => {
+          setData({ ready: true, note: '面板数据通道待接' })
+          setPhase('ready')
+        }, 60)
+        return () => clearTimeout(t)
+      }, [])
+
+      React.useEffect(() => {
+        void load()
+      }, [load])
+
+      // 超时保护：8 秒还没 ready 就转错误态，不许无限转圈
+      React.useEffect(() => {
+        if (phase !== 'loading') return
+        const t = setTimeout(() => {
+          if (Date.now() - started.current >= 8000) {
+            setErr('等了超过 8 秒还没回来')
+            setPhase('error')
+          }
+        }, 8000)
+        return () => clearTimeout(t)
+      }, [phase])
+
+      return h('div', { className: 'idn2-root' },
+        h('style', null, CSS),
+        h('h1', { className: 'idn2-h1' }, LABEL),
+        h('p', { className: 'idn2-sub' }, '状态总览 · 只读，要改去设置页'),
+
+        phase === 'loading' ? h(Skeleton) : null,
+        phase === 'error' ? h(ErrorBox, { message: err, onRetry: load, where: '主面板' }) : null,
+
+        phase === 'ready'
+          ? h(React.Fragment, null,
+              h('div', { className: 'idn2-card' },
+                h('div', { className: 'idn2-card-h' },
+                  h('span', { className: 'idn2-dot ok' }),
+                  h('span', null, '状态')),
+                h(Bar, { label: '精力', value: 0, max: 100, tone: 'main' }),
+                h('div', { className: 'idn2-kv' },
+                  h('span', null, '数据通道'),
+                  h('span', null, data.note || '待接'))),
+
+              h('div', { className: 'idn2-grid' },
+                h('div', { className: 'idn2-card' },
+                  h('div', { className: 'idn2-card-h' }, h('span', null, '今日')),
+                  h('div', { className: 'idn2-kv' }, h('span', null, '出图'), h('span', null, '—')),
+                  h('div', { className: 'idn2-kv' }, h('span', null, '接话'), h('span', null, '—'))),
+
+                h('div', { className: 'idn2-card' },
+                  h('div', { className: 'idn2-card-h' }, h('span', null, '风险')),
+                  h('div', { className: 'idn2-kv' }, h('span', null, '通道'), h('span', null, '—')),
+                  h('div', { className: 'idn2-kv' }, h('span', null, 'ComfyUI'), h('span', null, '—')))))
+          : null)
+    }
+
+    /* ---------------- 设置页 ---------------- */
+
+    const SETTINGS_GROUPS = [
+      { id: 'draw', label: '生图', hint: 'ComfyUI 地址、工作流、底模、LoRA、额度' },
+      { id: 'chat', label: '对话', hint: '接话概率、冷却、沉默阈值' },
+      { id: 'memory', label: '记忆', hint: '分域、上限、清扫周期' },
+      { id: 'persona', label: '人设', hint: '性格上限、优先级' },
+      { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连' },
+      { id: 'danger', label: '危险操作', hint: '清空记忆、重置性格、删审计' },
+    ]
+
+    function IdentitySettings() {
+      return h('div', { className: 'idn2-root' },
+        h('style', null, CSS),
+        h('h1', { className: 'idn2-h1' }, LABEL + ' · 设置'),
+        h('p', { className: 'idn2-sub' }, '能改的都在这里；主面板只看不改'),
+
+        h(Empty, {
+          title: '设置项还没接',
+          hint: '宿主配置在本机 config.json；下一步把这些项逐个接上表单',
+        }),
+
+        h('div', { className: 'idn2-card' },
+          h('div', { className: 'idn2-card-h' }, h('span', null, '分组')),
+          SETTINGS_GROUPS.map((g) =>
+            h('div', { key: g.id, className: 'idn2-kv' },
+              h('span', null, g.label),
+              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, g.hint)))))
+    }
+
+    /* ---------------- 注册 ---------------- */
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        const fail = (what, err) => {
+          console.warn(`[dsh-identity-v2] ${what}注册失败:`, err && err.message)
+        }
+
+        // ① 侧栏入口。replaceRisk = none，不会盖掉宿主导航
+        try {
+          ctx.slots.inject('sidebar.panellist', () =>
+            ctx.slots.register({
+              name: 'sidebar.panellist',
+              id: PANEL_ID,
+              order: 40,
+              label: () => LABEL,
+            }, WhaleIcon))
+        } catch (err) { fail('侧栏入口', err) }
+
+        // ② 主面板。key 与侧栏 id 一致，点图标才切得过来
+        try {
+          ctx.slots.inject('main', () =>
+            ctx.slots.register({
+              name: 'main',
+              key: PANEL_ID,
+            }, IdentityPanel))
+        } catch (err) { fail('主面板', err) }
+
+        // ③ 设置页。与主面板同 id，但挂在不同槽，互不影响
+        try {
+          ctx.slots.inject('settings.section', () =>
+            ctx.slots.register({
+              name: 'settings.section',
+              id: PANEL_ID,
+              order: 50,
+              label: () => LABEL,
+            }, IdentitySettings))
+        } catch (err) { fail('设置页', err) }
+      },
+    }
+  },
+})

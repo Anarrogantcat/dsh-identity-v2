@@ -1,0 +1,29 @@
+阶段 18：客户端挂载（侧栏入口 + 主面板 + 设置页）
+
+读了已装的旧版 dsh-identity/client.js 拿到权威写法 —— 它总共 118 行，
+只做两件事：注册一个侧栏图标，然后 iframe 加载 /qqbot-refine
+（那张 247 KB 的 panel.html）。**界面其实是旧 HTML，不是 React。**
+
+v2 不再走这条路：直接渲染 React，不嵌 iframe。因为 v2 的模块
+（mood/memory/traits/promise/experience/intent/reply/loras/draw）
+跟旧页面已经对不上，套旧壳只会显示一堆过期字段。
+
+三个注册点，同一个 id（缺一个就是空壳或无入口）：
+  ① sidebar.panellist  id:'identity'  label:'鲸鱼娘'   侧栏图标
+  ② main               key:'identity'                  点开后的内容
+  ③ settings.section   id:'identity'  order:50         设置页
+
+分工：主面板只读（状态/今日/风险），能改的都在设置页。
+主面板是随手瞄一眼的地方，放可改控件容易误触。
+
+颜色只用 --dsw-alias-*，宿主切深浅主题时跟着变，不写两套。
+
+package.json 补了 exports['./client'] 与 dsh.client
+（platform/immediately/inject），少了 inject 那两个依赖，
+slots 拿不到，注册必然失败。
+
+检查脚本抓到一处我自己的误报：client.js 注释里写了
+「旧版用 panel.html」这句说明，被当成代码违规。改成先剥注释再查 ——
+不然会教人改检查而不是改代码，这是最坏的一种。
+
+阶段 18 验收 26 条，18 套连跑全绿。

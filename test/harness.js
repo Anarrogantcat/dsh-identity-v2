@@ -2282,6 +2282,112 @@ export async function stage17Test() {
   return all
 }
 
+/**
+ * 阶段 18 验收：客户端挂载（侧栏入口 + 主面板 + 设置页）。
+ *
+ * client.js 是给宿主 ModuleLoader 用的，没法在本进程里跑。
+ * 能做的是**静态结构检查**，而且每一条都要有实际兜底意义：
+ * 少一个注册点就是空壳或无入口，这类错误光看代码很难发现。
+ */
+export async function stage18Test() {
+  console.log('\n[阶段 18 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const { readFile } = await import('node:fs/promises')
+    const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+    const pkgRaw = await readFile(new URL('../package.json', import.meta.url), 'utf8')
+    const pkg = JSON.parse(pkgRaw)
+
+    /* ---- 1 三个注册点齐全（缺一个就是空壳或无入口） ---- */
+    for (const slot of ['sidebar.panellist', 'main', 'settings.section']) {
+      all = line(
+        new RegExp(`inject\\('${slot.replace('.', '\\.')}'`).test(src),
+        `注册了 ${slot}`,
+      ) && all
+    }
+
+    /* ---- 2 侧栏 id 与主面板 key 必须一致 ---- */
+    {
+      // 不一致的话：点侧栏切不过去，或者切过去是空白
+      const idHit = src.match(/id:\s*PANEL_ID/)
+      const keyHit = src.match(/key:\s*PANEL_ID/)
+      all = line(Boolean(idHit), '侧栏用 PANEL_ID') && all
+      all = line(Boolean(keyHit), '主面板用同一个 PANEL_ID') && all
+
+      const def = src.match(/const PANEL_ID\s*=\s*['"]([^'"]+)['"]/)
+      all = line(Boolean(def), 'PANEL_ID 有定义', def ? def[1] : '') && all
+      all = line(def && def[1] === 'identity', 'PANEL_ID 是 identity', def ? def[1] : '') && all
+    }
+
+    /* ---- 3 不许嵌 iframe（旧版就是 iframe 加载 247KB panel.html） ---- */
+    {
+      // 先剥注释：注释里提到「旧版用 panel.html」是说明，不是真在加载它。
+      // 不剥的话会把说明文字当成违规，这种误报会教人改检查而不是改代码。
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+      all = line(!/createElement\(\s*['"]iframe['"]/.test(code), '不嵌 iframe（旧版做法）') && all
+      all = line(!/panel\.html/.test(code), '不加载旧 panel.html') && all
+      all = line(!/qqbot-refine/.test(code), '不加载旧 /qqbot-refine 路径') && all
+    }
+
+    /* ---- 4 颜色只用宿主 token ---- */
+    {
+      // CSS 里不许出现 hex（注释除外）
+      const cssBlock = (src.match(/const CSS = `([\s\S]*?)`/) || ['', ''])[1]
+      const hexes = [...cssBlock.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0])
+      all = line(hexes.length === 0, 'CSS 里没有 hex 字面量', hexes.join(',')) && all
+      all = line(/--dsw-alias-/.test(cssBlock), 'CSS 用宿主 --dsw-alias-* token') && all
+    }
+
+    /* ---- 5 三态齐全 ---- */
+    for (const [name, re] of [
+      ['骨架屏', /function Skeleton/],
+      ['空态', /function Empty/],
+      ['错误态', /function ErrorBox/],
+    ]) {
+      all = line(re.test(src), `有${name}组件`) && all
+    }
+    all = line(/8000/.test(src) && /8 秒/.test(src), '加载超 8 秒转错误（不无限转圈）') && all
+
+    /* ---- 6 进度条四边界必须在客户端也实现 ---- */
+    {
+      all = line(/暂无/.test(src), '客户端进度条：分母 0 显示暂无') && all
+      all = line(/Math\.max\(0,\s*v\)/.test(src), '客户端进度条：负值钳 0') && all
+      all = line(/Math\.min\(1,\s*ratio\)/.test(src), '客户端进度条：超上限钳 100%') && all
+      all = line(/over\s*\?/.test(src), '客户端进度条：超上限文字显示真值') && all
+    }
+
+    /* ---- 7 package.json 必须声明 client 入口 ---- */
+    {
+      all = line(
+        pkg.exports && pkg.exports['./client'] === './client.js',
+        'package.json 导出 ./client',
+        JSON.stringify(pkg.exports && pkg.exports['./client']),
+      ) && all
+      all = line(Boolean(pkg.dsh?.client), 'dsh.client 已声明') && all
+      all = line(pkg.dsh?.client?.platform === 'web', 'client.platform 是 web') && all
+      all = line(pkg.dsh?.client?.immediately === true, 'client.immediately 是 true') && all
+      // 少了 inject 依赖，slots 拿不到，注册必然失败
+      const inj = pkg.dsh?.client?.inject ?? []
+      all = line(
+        inj.includes('@deepseek-ai/dsh-client-runtime') && inj.includes('@deepseek-ai/dsh-client-ui-slots'),
+        'client.inject 声明了 runtime 与 ui-slots',
+        inj.join(','),
+      ) && all
+    }
+
+    /* ---- 8 注册失败不许静默 ---- */
+    {
+      all = line(/console\.warn/.test(src), '注册失败会 warn（不静默吞掉）') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2324,7 +2430,9 @@ if (isMain) {
                   ? 'stage15'
                   : process.argv.includes('--stage17')
                     ? 'stage17'
-                    : 'unit'
+                    : process.argv.includes('--stage18')
+                      ? 'stage18'
+                      : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2343,6 +2451,7 @@ if (isMain) {
   if (mode === 'stage14') ok = (await stage14Test()) && ok
   if (mode === 'stage15') ok = (await stage15Test()) && ok
   if (mode === 'stage17') ok = (await stage17Test()) && ok
+  if (mode === 'stage18') ok = (await stage18Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
