@@ -149,6 +149,20 @@ console.log('\n[I] 冷启动章节完整性')
   else ok('冷启动章节含雏鸟期与基线')
 }
 
+console.log('\n[J] 旧库 120 个模块是否都点了名')
+{
+  const { readdirSync, existsSync } = require('node:fs')
+  const OLD = 'D:\\AI\\DeepSeek Harness Workspace\\dsh-qqbot-refine'
+  if (!existsSync(OLD)) warn('旧库不在，跳过模块盘点检查')
+  else {
+    const files = readdirSync(join(OLD, 'lib')).filter((f) => f.endsWith('.js'))
+    const all = [...files, 'index.js', 'client.js']
+    const miss = all.filter((m) => !txt.includes(m.replace(/\.js$/, '')))
+    if (miss.length) bad(`旧库 ${all.length} 个模块，方案没提这 ${miss.length} 个：` + miss.join(', '))
+    else ok(`旧库 ${all.length} 个模块全部点名`)
+  }
+}
+
 console.log('\n[汇总]')
 {
   const heads = [...txt.matchAll(/^#{1,3} /gm)].length

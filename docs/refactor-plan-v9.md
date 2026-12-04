@@ -189,6 +189,183 @@ index.js  1,287 行                    挂 10 个定时器
 | 看图意图污染 | 描述不再参与画图判断 |
 | 看图提示词 | 改口语，不再报告腔 |
 
+## 2.5 功能盘点：120 个模块，方案只提到 44 个
+
+**这是上一轮最大的漏洞。** 拿旧库全部 120 个 js 文件（lib/ 118 个 + index.js + client.js）逐个比对方案正文，只有 44 个被提到过（36%）。**剩下 76 个没人说要怎么办**——重构做到一半才发现「这个功能没了」，是最常见的事故。
+
+下面把每一类都点名，处置只有四种：
+
+```
+留    原样搬（逻辑不动，位置可能挪）
+改    逻辑重写，功能保留
+并    跟别的模块合并
+弃    明确不要，写清为什么
+```
+
+### 2.5.1 人格与说话（核心，全留全改）
+
+| 模块 | 做什么 | 处置 | 去哪 |
+|---|---|---|---|
+| `identity.js` | 人设底座 + 场景 | 改 | `core/persona.js` |
+| `persona.js` | 人格注入（只对 QQ 生效） | 并 | 并入 `core/persona.js`，去掉「只对 QQ」 |
+| `selfmodel.js` | 把身份/习惯/情绪/承诺压成「我是谁」 | 改 | 进 `core/persona.js` 的 L2 段 |
+| `speech.js` | 说话唯一入口：拼提示词 | 改 | `core/reply.js` |
+| `speak.js` | 调模型唯一出口（健康/熔断） | 留 | `llm/index.js` |
+| `anti8gu.js` | 反八股：契约 + 检测 + 重写 | 留 | `core/reply.js` 内 |
+| `humanize.js` | 去 AI 排版、拆条发、模拟打字 | 留 | `core/reply.js` 内 |
+| `bodywords.js` | 画图用的身体部位正反词 | 留 | `capability/image/` |
+| `framing.js` | 按提示词选画布 | 留 | `capability/image/` |
+| `inner.js` | 内心活动（不说话时想什么） | 留 | `core/experience.js`（source=think） |
+| `judge.js` | 判断蒸馏（压成能改变做法的判断） | 改 | `core/traits.js` 提取入口 |
+| `feedback.js` | 从群友的话里学「该怎么说话」 | 改 | `core/traits.js`（kind=feedback） |
+| `learn.js` | 本群规矩（「以后叫我…」「不要…」）+ 回应率倍率 | 留 | 规矩进 `core/persona.js` 的 parts，倍率进 `core/weights.js` |
+| `empathy.js` | 共情事件：记录、给温度、不套话 | 留 | `core/mood.js` |
+| `resume.js` | 接续包（防压缩失忆） | 留 | `core/reply.js` 上下文段 |
+| `translate.js` | 中文提示词翻英文 | 留 | `capability/image/` |
+
+### 2.5.2 情绪与精力（全改）
+
+| 模块 | 处置 | 说明 |
+|---|---|---|
+| `moodv2.js` | 改 | 七情主体，接进 `core/mood.js` |
+| `moodlocal.js` | **弃** | 九维本地引擎，跟 v2 量纲不同，两套并存是缺陷 2 |
+| `moodllm.js` | 留 | 模型评估心情，但要挂预算闸 |
+| `pace.js` | 改 | 精力是状态不是上限 → 进 `core/mood.js` 的 needs |
+| `lifeparams.js` | 改 | 30 个旋钮 → 进 `core/weights.js`，可热调 |
+| `growth.js` | 留 | 成长只看不写，进面板 |
+
+### 2.5.3 记忆与关系（全改）
+
+| 模块 | 处置 | 说明 |
+|---|---|---|
+| `memory.js` | 改 | 补 scope/about/who，接 `core/memory.js` |
+| `automem.js` | 改 | 自动捡「关于某人的陈述」，接 `core/memory.js` 写入 |
+| `digest.js` | 留 | 离线巩固 + 情景记忆 |
+| `timeline.js` | 留 | 从事实流取某人原话，补摘要缺的细节 |
+| `events.js` | 留 | 事实流 append-only，`data/logs/events.jsonl` |
+| `profile.js` | 留 | 群成员画像，0 token |
+| `relations.js` | 留 | 人物卡 + 关系图，0 token |
+| `bond.js` | 留 | 她对每个人的亲近度 → 进 `core/weights.js` 关系系数 |
+| `roster.js` | 留 | 名册（群/好友/成员） |
+| `roles.js` | 留 | owner/admin/member/guest |
+| `traits.js` | 改 | 硬校验 + 权重 + 回看，接 `core/traits.js` |
+| `promises.js` | 改 | 三要素 + requester，接 `core/promise.js` |
+| `lifecycle.js` | 留 | 状态分层纯函数（ephemeral→tentative→durable） |
+
+### 2.5.4 接不接 / 怎么说（易漏，全留）
+
+| 模块 | 做什么 | 处置 |
+|---|---|---|
+| `decide.js` | 统一软判断入口：这条要不要接 | 留 → `core/intent.js` |
+| `decision.js` | 身份决策账本：为什么接/不接，后续记结果 | 留 → `core/intent.js` |
+| `directed.js` | directedness：是不是在跟她说 | 留 → `core/intent.js` |
+| `fit.js` | 话题适配度 | 留 → `core/intent.js` |
+| `gear.js` | 接话挡位 1~5 | 留 → `core/weights.js` |
+| `permgear.js` | 权限档位一键切换 | 留 → `core/infra/config.js` |
+| `ctxwindow.js` | 上下文窗口（默认少给，省钱） | 留 → `core/reply.js` |
+| `promptbudget.js` | 提示词预算：估 token、裁、**说清丢什么** | 留 → `core/persona.js` |
+| `budget.js` | 自适应预算（当天花费 × 比例） | 留 → `llm/index.js` |
+| `cost.js` | 花费闸 | 留 → `llm/index.js` |
+| `usage.js` | 真实 token 用量 + 折算金额 | 留 → `llm/index.js` |
+| `proactive.js` | 主动搭话：说不出具体的事就不说 | 留 → `core/intent.js` |
+| `open-topics.js` | 没聊完的话题，隔一阵自己追问 | 留 → `core/intent.js` |
+| `topical.js` | 按 peer 分桶的合并窗口 | 留 → `core/experience.js` |
+| `topic.js` | 话题/赛程指向 | 留 → `sources/esports` |
+| `presence.js` | 在场感：群里现在什么气氛 | 留 → `core/experience.js` |
+| `autonomy.js` | 自主循环（好奇→目标→计划→执行→反思） | 留 → 阶段 5 后接 |
+| `webgrowth.js` | web 会话的成长入口 | 留 → `channels/web.js` |
+
+### 2.5.5 安全与闸门（一条都不能丢）
+
+| 模块 | 做什么 | 处置 |
+|---|---|---|
+| `safety.js` | 安全档位 + 熔断 + 被踢名单 | 留 |
+| `policy.js` | 策略存储（限额/白名单/动作模式） | 留 |
+| `guard.js` | 收集真实凭据用于回显兜底 | 留 |
+| `toolgate.js` | 工具调用级闸门 | 留 |
+| `privacy.js` | 隐私规则：脱敏 + 拦截 | 并 → `core/infra/redact.js` |
+| `untrusted.js` | 不可信内容包装（防注入） | 留 |
+| `precheck.js` | 安全前置不可谈判拦截 | 留 |
+| `permgear.js` | 权限档位 | 留 |
+| `admin.js` | 群管/互动动作 | 留 → `channels/qq.js` |
+
+### 2.5.6 能力与数据源
+
+| 模块 | 处置 | 说明 |
+|---|---|---|
+| `draw.js` | 改 | ComfyUI 生图 → `capability/image/` |
+| `basemodels.js` | 留 | 底模册（架构/工作流/参数） |
+| `upscale.js` | 留 | 本地 4x 放大 |
+| `vision.js` | 改 | 看图 → `capability/vision/` |
+| `voice.js` | 留 | 本地 TTS |
+| `stt.js` | 留 | 语音转写（默认关） |
+| `sticker.js` | 留 | 表情包（远程库 + 收集 + 自生成） |
+| `downloads.js` | 留 | 语音资源下载 |
+| `bili.js` / `bili-browser.js` | 留 | B站 |
+| `xiaoheihe.js` | 留 | 小黑盒 |
+| `esports.js` | 留 | 赛事速查（本地库，断网能答） |
+| `wiki.js` / `wikihook.js` | 留 | BWIKI 检索 |
+| `linkhook.js` | 留 | 读链接 |
+| `memes.js` | 留 | 热梗抓取 |
+| `knowledge.js` | 留 | 群知识库 markdown |
+| `meal.js` | 留 | 「今天还能吃多少」= 余额拟人 |
+| `sponsors.js` | 留 | 赞助账本，进 `pinned` |
+| `payqr.js` / `payflow.js` / `gateway.js` | 留 | 支付码/支付流/网关（人确认才执行） |
+| `mcp.js` | 留 | MCP 可选层 |
+| `bridge.js` / `cleanup.js` | 留 | 登录桥 + 孤儿浏览器清理 |
+| `capabilities.js` / `caps-default.js` / `caprun.js` | 改 | 三个混在一起 → 拆成 `registry.js` + `capability/` |
+| `hooks.js` | 留 | 挂钩装配 |
+
+### 2.5.7 通道层（阶段 6 才动）
+
+| 模块 | 处置 |
+|---|---|
+| `onebot-client.js` / `onebot-inbound.js` / `onebot-channel.js` | 留 → `channels/qq.js` + `sources/onebot/` |
+| `channel.js` / `channel-qq.js` | 改 → `channels/base.js` |
+| `channel-qq/gate.js`（1810 行） | **拆**，见阶段 6 |
+| `qq-behavior.js` / `qq-commands.js` | 拆，命令表进 `channels/qq.js` |
+| `transport.js` | 改 → `registry.js` |
+| `api.js` | 留（官方平台 REST） |
+
+### 2.5.8 运维与诊断
+
+| 模块 | 处置 |
+|---|---|
+| `scheduler.js`（178 行，已有） | **留**，直接搬进 `core/infra/scheduler.js` |
+| `store.js` / `config.js` | 改，加 version + 热加载 |
+| `state.js` | 留（冷却/计数/闭麦/去重） |
+| `compat.js` | 留（宿主版本自检） |
+| `diag.js` / `diaglog.js` | 留 |
+| `fix.js` | 留（诊断→补丁→确认→合并） |
+| `mgmt.js` / `card.js` / `cards.js` | 留（面板与管理表） |
+| `update.js` | 留（自更新） |
+| `llmtext.js` | 改 → `llm/index.js`（补 reasoning_content） |
+| `llmroute.js` | 留（选模型） |
+| `client.js` | 留（浏览器半边） |
+
+### 2.5.9 明确弃掉的（就这两个）
+
+| 模块 | 为什么弃 |
+|---|---|
+| `moodlocal.js` | 跟 moodv2 两套并存，量纲不同，是缺陷 2 的根源 |
+| `lib/gate.js`（2 行） | 只写了 `export * from './channel-qq/gate.js'`，纯转发壳，实现在 `channel-qq/gate.js` |
+
+> **更正**：上一版把 `precheck.js` 也列进「弃」，说「内容已并进 guard.js 的硬拦截」——**这是错的**。`precheck.js` 是 8 行的 `safetyPrecheck()`（命令/自己/@别人/媒体 四道不可谈判拦截），被 `gate.js:14` 实际引用；而 `guard.js` 干的是另一件事（收集真实凭据用于回显兜底，60 秒刷新）。两者不相干，`precheck` 不能弃，已改回「留」。
+
+**弃掉的两个都要在删除前确认没有别的模块依赖**（`grep` 一遍 import）。
+
+### 2.5.10 验收：盘点表必须能对上代码
+
+```
+旧库 120 个 js 文件 → 表里逐个点名，一个不少
+每个都标了 留/改/并/弃
+标「弃」的只有 2 个，且给得出理由
+标「并」的都写明了并到哪
+新项目建完后反过来查：表里标「留/改/并」的功能，新库里都有对应实现
+```
+
+**这张表就是阶段 6 的核对清单。** 没有它，拆 `gate.js` 时必然会漏功能，而且漏了没人知道。
+
 ---
 
 # 三、架构
