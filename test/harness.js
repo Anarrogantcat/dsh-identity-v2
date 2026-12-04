@@ -30,7 +30,7 @@ const { selfTest: redactSelfTest } = await import('../core/infra/redact.js')
 const { selfTest: personaSelfTest, buildPersona } = await import('../core/persona.js')
 const sched = await import('../core/infra/scheduler.js')
 const { runTask, resetGuard, taskState } = await import('../core/infra/taskguard.js')
-const { enqueue, drain, resetQueue, atomicWrite } = await import('../core/infra/writequeue.js')
+const { enqueue, drain, resetQueue, atomicWrite, putJson } = await import('../core/infra/writequeue.js')
 const { dataPath, writeJsonNow, readJson, mtimeOf } = await import('../core/infra/store.js')
 
 /* ---------------- mock LLM ---------------- */
@@ -245,11 +245,16 @@ export async function smokeTest() {
     all = line(offenders.length === 0, 'core/ 里零 channels/sources import', offenders.join(', ')) && all
 
     // 6 写一个文件能读回来
+    // 用 putJson（新约定）：producer 只允许返回 undefined，不许靠返回值猜意图
     const probe = h.dataPath('smoke-probe.json')
-    const w = await enqueue(probe, () => writeJsonNow(probe, { hello: 'world', n: 42 }))
+    const w = await putJson(probe, { hello: 'world', n: 42, version: 1 })
     const r = await readJson(probe, null)
     all = line(w.ok && r.data?.hello === 'world' && r.data?.n === 42, '写入能读回（store + queue 通）') && all
     all = line(typeof r.data?.version === 'number', '文件带 version 字段', String(r.data?.version)) && all
+
+    // 6.5 旧写法（producer 返回非 undefined）必须被明确拒绝，不许静默吞掉
+    const bad = await enqueue(h.dataPath('smoke-bad.json'), () => ({ any: 'thing' }))
+    all = line(bad.ok === false, 'producer 返回内容被明确拒绝（不再靠猜）', bad.error?.slice(0, 40)) && all
 
     // 7 审计能落盘且脱敏生效
     await audit('reply.out', { scope: 'group:g1', text: 'apiKey=sk-abcdefghijklmnop1234567890', len: 3 })
@@ -432,18 +437,155 @@ export async function stage1Test() {
   return all
 }
 
-/* ---------------- CLI ---------------- */
+/** 阶段 2 验收：分域隔离、衰减淘汰、加权分 */
+export async function stage2Test() {
+  console.log('\n[阶段 2 验收]')
+  const h = await createHarness()
+  let all = true
 
-const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())
-if (isMain || process.argv.includes('--smoke') || process.argv.includes('--stage1') || process.argv.length === 2) {
+  try {
+    const m = await import('../core/memory.js')
+    const w = await import('../core/weights.js')
+
+    const unit = m.selfTest()
+    all = line(unit.ok, '记忆模块 4 条单元自检') && all
+
+    // 1 scope 缺失拒收
+    const noScope = await m.add({ text: '没有 scope' })
+    all = line(noScope.ok === false, 'scope 缺失拒收', noScope.code) && all
+
+    // 2 group:A 记的事，group:B 取不出
+    await m.add({ scope: 'group:A', text: 'A 群才知道的秘密', who: 'ua' })
+    await m.add({ scope: 'group:B', text: 'B 群聊的事', who: 'ub' })
+    const qa = await m.query({ scope: 'group:A' })
+    const qb = await m.query({ scope: 'group:B' })
+    const aTexts = qa.data.map((x) => x.text)
+    const bTexts = qb.data.map((x) => x.text)
+    all = line(
+      aTexts.length === 1 && !aTexts.includes('B 群聊的事'),
+      'group:A 取不到 group:B 的事',
+      `A=${JSON.stringify(aTexts)}`,
+    ) && all
+    all = line(
+      bTexts.length === 1 && !bTexts.includes('A 群才知道的秘密'),
+      'group:B 取不到 group:A 的事',
+      `B=${JSON.stringify(bTexts)}`,
+    ) && all
+
+    // 3 关键字也跨不过域
+    const cross = await m.query({ scope: 'group:A', query: 'B 群' })
+    all = line(cross.data.length === 0, '跨域关键字搜不到', `命中 ${cross.data.length}`) && all
+
+    // 4 私聊与群聊隔离
+    await m.add({ scope: 'dm:X', text: '私聊里说的话', who: 'ux' })
+    const qdm = await m.query({ scope: 'dm:X' })
+    const qa2 = await m.query({ scope: 'group:A' })
+    all = line(
+      qdm.data.length === 1 && qa2.data.every((x) => !x.text.includes('私聊里')),
+      'dm 与 group 隔离',
+    ) && all
+
+    // 5 channel 不是分域键：同一个 channel 值下不同 scope 互不可见
+    await m.add({ scope: 'group:C', text: 'C 群', who: 'uc', channel: 'qq-group' })
+    await m.add({ scope: 'group:D', text: 'D 群', who: 'ud', channel: 'qq-group' })
+    const qc = await m.query({ scope: 'group:C' })
+    all = line(
+      qc.data.length === 1 && !qc.data.some((x) => x.text === 'D 群'),
+      '同 channel 不同 scope 仍然隔离（channel 不当分域键）',
+    ) && all
+
+    // 6 scope 混进文件也会被过滤掉（防御）
+    const { writeJsonNow } = await import('../core/infra/store.js')
+    const pollute = m.scopeFile('group:E')
+    await writeJsonNow(pollute, {
+      version: 1,
+      scope: 'group:E',
+      items: [{ id: 'x', scope: 'group:Z', text: '污染条目', status: 'active', at: Date.now(), importance: 0.5 }],
+    })
+    const qe = await m.query({ scope: 'group:E' })
+    all = line(qe.data.length === 0, '文件里 scope 不符的条目被过滤') && all
+
+    // 7 加权分公式
+    const s1 = w.memoryScore({ importance: 1, days: 0, halfLifeDays: 30, hits: 100 })
+    all = line(s1 <= 1 && s1 > 0.9, '满分记忆加权分接近 1', String(s1)) && all
+    const s2 = w.memoryScore({ importance: 0, days: 1000, halfLifeDays: 30, hits: 0 })
+    all = line(s2 < 0.05, '过期低分记忆分数接近 0', String(s2)) && all
+
+    // 8 hits 增加会提分
+    const low = w.memoryScore({ importance: 0.4, days: 10, halfLifeDays: 30, hits: 0 })
+    const high = w.memoryScore({ importance: 0.4, days: 10, halfLifeDays: 30, hits: 50 })
+    all = line(high > low, 'hits 多分数更高', `${low} → ${high}`) && all
+
+    // 9 90 天未取用 → dormant
+    const old = Date.now() - 100 * 86400_000
+    await m.add({ scope: 'group:OLD', text: '一百天前的旧事', who: 'u1', at: old })
+    // 手动把 at 设成过去（add 会用 ev.at）
+    const swept = await m.sweep({ now: Date.now() })
+    const qOld = await m.query({ scope: 'group:OLD' })
+    all = line(
+      swept.ok && qOld.data.length === 0,
+      '90 天未取用被标 dormant（默认查不到）',
+      `purged=${swept.data.dormant}`,
+    ) && all
+    const qOldAll = await m.query({ scope: 'group:OLD', includeDormant: true })
+    all = line(qOldAll.data.length === 1, 'dormant 仍能显式查到（没被删）') && all
+
+    // 10 pinned 不淘汰
+    const pinnedAdd = await m.add({ scope: 'group:PIN', text: '赞助过饭钱要记住', who: 'u1', pinned: true, at: old })
+    await m.sweep({ now: Date.now() })
+    const qPin = await m.query({ scope: 'group:PIN', includeDormant: true })
+    all = line(qPin.data.some((x) => x.text.includes('赞助')), 'pinned 记忆不被淘汰') && all
+
+    // 11 跨域例外：pinned + owner
+    const cross2 = await m.queryCrossScope({})
+    all = line(Array.isArray(cross2.data), '跨域例外接口可用', `返回 ${cross2.data.length} 条`) && all
+
+    // 12 上限淘汰（把上限调小验证）
+    await m.add({ scope: 'group:CAP', text: '给上限测试用', who: 'u1' })
+    const capOut = await m.sweep({ cfg: { memory: { maxItems: 1, pruneTo: 1 } } })
+    all = line(capOut.ok, '上限淘汰能跑不报错', JSON.stringify(capOut.data)) && all
+
+    // 13 handle 会自动写记忆
+    const before = await m.stats('group:g1')
+    await h.feed('记住我喜欢吃白饭', { groupId: 'g1', who: 'u1' })
+    const afterStats = await m.stats('group:g1')
+    all = line(afterStats.data.total > (before.data?.total ?? 0), 'handle 会自动写记忆', `${before.data?.total} → ${afterStats.data.total}`) && all
+
+    // 14 memory.sweep tick
+    h.sched.registerTick({
+      id: 'memory.sweep',
+      everyMs: 24 * 3600 * 1000,
+      catchUp: true,
+      run: async ({ now }) => (await m.sweep({ now })).data,
+    })
+    const tickOut = await h.tick('memory.sweep')
+    all = line(tickOut.ok, 'memory.sweep tick 能跑') && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
+/* ---------------- CLI ---------------- */
+// 只有「直接运行这个文件」才跑 CLI。
+// 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
+// 把别的测试脚本的输出盖掉 —— 这是被 _diag 脚本抓到的。
+const { fileURLToPath: _f2p } = await import('node:url')
+const _selfPath = _f2p(import.meta.url)
+const isMain = process.argv[1] && _selfPath === (await import('node:path')).resolve(process.argv[1])
+if (isMain) {
   const mode = process.argv.includes('--smoke')
     ? 'smoke'
     : process.argv.includes('--stage1')
       ? 'stage1'
-      : 'unit'
+      : process.argv.includes('--stage2')
+        ? 'stage2'
+        : 'unit'
   let ok = unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
+  if (mode === 'stage2') ok = (await stage2Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
