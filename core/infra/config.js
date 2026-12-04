@@ -17,12 +17,19 @@ export const DEFAULTS = Object.freeze({
   llm: {
     provider: 'workbuddy',
     model: 'deepseek-v4.1-flash',
-    // 宿主真实枚举只有四档：off / low / high / max（2026-12-04 从 app.asar 查到）
-    chatEffort: 'high',
-    taskEffort: 'high',
-    visionEffort: 'high',
-    moodEffort: 'low',
-    translateEffort: 'low',
+    /**
+     * 全局思考强度。宿主真实枚举只有四档：off / low / high / max
+     * （2026-12-04 从 app.asar 的 REASONING_EFFORTS 查到）。
+     * 留空 = 按场景走 effort.js 的分档表；填了就覆盖全部场景。
+     * 界面上的「按场景自动」写的就是 auto，存盘前会转成空串。
+     *
+     * 注意：这里原先散着 chatEffort / taskEffort / visionEffort /
+     * moodEffort / translateEffort 五个键，**没有任何代码读它们**
+     * （实测全库搜过）。死配置比没配置更坏：界面上改了没反应，
+     * 还以为是自己填错了。现在收成一个 reasoningEffort，
+     * 要按场景分档就去 effort.js 的 SCENE_EFFORT。
+     */
+    reasoningEffort: '',
     maxTokens: 1200,
     timeoutMs: 15000,
   },

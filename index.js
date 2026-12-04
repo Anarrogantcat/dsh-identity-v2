@@ -23,6 +23,8 @@
  */
 import { dashboardSummary } from './core/dashboard.js'
 import { audit } from './core/infra/audit.js'
+import { loadConfig, saveConfig } from './core/infra/config.js'
+import { grouped, validate, toPatch, describe } from './core/settings.js'
 
 export const name = 'dsh-identity'
 
@@ -32,6 +34,7 @@ export const inject = ['webServer', 'llm']
 /** 面板数据路由前缀。客户端 fetch 这个前缀 */
 export const DATA_PATH = '/identity-data'
 export const DANGER_PATH = '/identity-danger'
+export const SETTINGS_PATH = '/identity-settings'
 
 /**
  * 读请求体。上限兜一下，别让人拿超长 body 把内存打满。
@@ -165,6 +168,71 @@ export function mountRoutes(ctx, opts = {}) {
         sendJson(res, 200, r ?? { ok: false, error: '执行器没返回结果' })
       } catch (err) {
         sendJson(res, 200, { ok: false, error: `执行失败：${err?.message ?? err}` })
+      }
+    })
+
+    // 设置项：GET 读当前值（密钥遮住），PUT 改（服务端再校验一次）
+    mount(SETTINGS_PATH, async (req, res) => {
+      const getSettings = opts.getSettings ?? (() => loadConfig())
+      const putSettings = opts.putSettings ?? saveConfig
+
+      if (req.method === 'GET') {
+        try {
+          const cfg = await getSettings()
+          sendJson(res, 200, { ok: true, data: { groups: grouped(cfg) } })
+        } catch (err) {
+          sendJson(res, 200, { ok: false, error: `读配置失败：${err?.message ?? err}` })
+        }
+        return
+      }
+
+      if (req.method !== 'PUT' && req.method !== 'POST') {
+        sendJson(res, 405, { ok: false, error: '只支持 GET / PUT' })
+        return
+      }
+
+      const raw = await readBody(req)
+      let body = null
+      try {
+        body = raw ? JSON.parse(raw) : null
+      } catch {
+        sendJson(res, 200, { ok: false, code: 'bad_request', error: '请求不是合法 JSON' })
+        return
+      }
+      const patch = body?.patch
+      if (!patch || typeof patch !== 'object') {
+        sendJson(res, 200, { ok: false, code: 'bad_request', error: '缺少 patch 对象' })
+        return
+      }
+
+      // 服务端**再校验一次**。客户端校验是为了体验，这里是真正的门。
+      const v = validate(patch)
+      if (!v.ok) {
+        void audit('settings.reject', { ids: Object.keys(patch).join(',').slice(0, 200), eventClass: 'decision' })
+        sendJson(res, 200, {
+          ok: false,
+          code: 'invalid',
+          error: v.errors.map((e) => `${e.id}: ${e.error}`).join('；'),
+          errors: v.errors,
+        })
+        return
+      }
+
+      try {
+        const r = await putSettings(toPatch(v.clean))
+        if (r?.ok === false) {
+          sendJson(res, 200, { ok: false, code: 'write_failed', error: r.error ?? '写配置失败' })
+          return
+        }
+        void audit('settings.save', { ids: Object.keys(v.clean).join(',').slice(0, 300), eventClass: 'state-change' })
+        // 回一次最新的值，界面上改完能立刻看到（也顺便确认真的存进去了）
+        const cfg = await getSettings()
+        sendJson(res, 200, {
+          ok: true,
+          data: { changed: v.clean, groups: grouped(cfg) },
+        })
+      } catch (err) {
+        sendJson(res, 200, { ok: false, code: 'error', error: `保存失败：${err?.message ?? err}` })
       }
     })
   } catch (err) {

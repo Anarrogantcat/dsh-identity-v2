@@ -1,0 +1,588 @@
+/**
+ * 设置项清单：字段、类型、范围、说明，一处定义，三处使用。
+ *
+ * 为什么集中定义：
+ *   旧库把设置项散在 63 KB 的 config.js 里，改一个字段要翻三四个地方，
+ *   漏掉一处就变成「界面能改但不生效」—— 这种病最贵，因为看起来是好的。
+ *   这里一份 SCHEMA 同时喂给：服务端校验、服务端读取、客户端渲染。
+ *
+ * 四条规矩：
+ *   1 每个字段必须有 hint。界面上没说明的输入框等于让人瞎猜。
+ *   2 每个字段必须声明 type 和默认值。类型不明 → 校验写不出来 → 会静默放宽。
+ *   3 secret 字段读出去要遮住。密钥不该为了「显示当前值」而进浏览器。
+ *   4 校验在服务端做**第二次**。客户端校验是为了体验，
+ *     真正的门在这里 —— 谁都能直接 PUT 一个越界的 JSON。
+ */
+import { DEFAULTS } from './infra/config.js'
+
+/**
+ * 字段类型
+ *   number  数字，可带 min/max/int
+ *   bool    开关
+ *   enum    枚举，必须给 options
+ *   string  单行文本，可带 maxLen
+ *   text    多行文本，可带 maxLen
+ */
+export const TYPES = Object.freeze(['number', 'bool', 'enum', 'string', 'text'])
+
+/** 分组顺序即界面顺序 */
+export const GROUPS = Object.freeze([
+  { id: 'draw', label: '生图', hint: 'ComfyUI 地址、工作流、底模、LoRA、额度' },
+  { id: 'chat', label: '对话', hint: '接话概率、冷却、沉默阈值' },
+  { id: 'memory', label: '记忆', hint: '分域、上限、清扫周期' },
+  { id: 'persona', label: '人设', hint: '性格上限、优先级' },
+  { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连' },
+])
+
+/**
+ * 清单。path 是配置里的点路径。
+ *
+ * 范围不是拍脑袋：min/max 都对着一处真约束（显存、预算、协议上限）。
+ */
+export const SCHEMA = Object.freeze([
+  /* ---------------- 生图 ---------------- */
+  {
+    id: 'draw.enabled',
+    group: 'draw',
+    type: 'bool',
+    label: '开启生图',
+    hint: '关掉之后群里说「画你」不会画',
+  },
+  {
+    id: 'draw.dmEnabled',
+    group: 'draw',
+    type: 'bool',
+    label: '私聊里也能画',
+    hint: '私聊刷屏风险低，可以单独放开',
+  },
+  {
+    id: 'draw.serviceUrl',
+    group: 'draw',
+    type: 'string',
+    label: 'ComfyUI 地址',
+    hint: '本机一般是 http://127.0.0.1:8188',
+    maxLen: 200,
+  },
+  {
+    id: 'draw.workflowFile',
+    group: 'draw',
+    type: 'string',
+    label: '工作流文件',
+    hint: 'API 格式的 JSON；相对路径从插件根目录算',
+    maxLen: 260,
+  },
+  {
+    id: 'draw.baseModel',
+    group: 'draw',
+    type: 'string',
+    label: '底模',
+    hint: '名字必须和 ComfyUI 里的文件名一字不差',
+    maxLen: 200,
+  },
+  {
+    id: 'draw.characterLoraKrea2',
+    group: 'draw',
+    type: 'string',
+    label: '角色 LoRA（Krea2）',
+    hint: '画她时挂的那条；底模不是 LoRA，别填这里',
+    maxLen: 200,
+  },
+  {
+    id: 'draw.characterTrigger',
+    group: 'draw',
+    type: 'text',
+    label: '触发词',
+    hint: '跟在用户描述后面。旧库这串里塞了外貌标签，换 LoRA 时要自己清',
+    maxLen: 600,
+  },
+  {
+    id: 'draw.characterStrength',
+    group: 'draw',
+    type: 'number',
+    label: '角色 LoRA 强度',
+    hint: '1.0 是原味；超过 1.5 容易把画面拽坏',
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    id: 'draw.timeoutMs',
+    group: 'draw',
+    type: 'number',
+    label: '单张超时（毫秒）',
+    hint: '双段精修很慢，默认 8 分钟。改小会频繁中断',
+    min: 10_000,
+    max: 1_800_000,
+    int: true,
+  },
+  {
+    id: 'draw.loras.max',
+    group: 'draw',
+    type: 'number',
+    label: 'LoRA 条数上限',
+    hint: '旧库 16 等于没限制；8 是实测不打架的量级',
+    min: 1,
+    max: 16,
+    int: true,
+  },
+  {
+    id: 'draw.loras.maxTotal',
+    group: 'draw',
+    type: 'number',
+    label: 'LoRA 强度总和上限',
+    hint: '超了会互相压制、画面糊。默认 3',
+    min: 0.5,
+    max: 8,
+    step: 0.1,
+  },
+
+  /* ---------------- 对话 ---------------- */
+  {
+    id: 'llm.model',
+    group: 'chat',
+    type: 'string',
+    label: '模型',
+    hint: '留空就用宿主的默认模型',
+    maxLen: 120,
+  },
+  {
+    id: 'llm.reasoningEffort',
+    group: 'chat',
+    type: 'enum',
+    label: '思考强度',
+    hint: '宿主只认这四档。选「按场景自动」就交给分档表：闲聊 low、查资料 high',
+    // auto = 不覆盖，按 effort.js 的 SCENE_EFFORT 走。
+    // 空串不能直接当选项：界面上没法选「空」，也看不出那是什么意思。
+    options: ['auto', 'off', 'low', 'high', 'max'],
+    // 存盘时空串是合法值（= 按场景走），校验时要认，不能判非法
+    emptyMeans: 'auto',
+  },
+  {
+    id: 'llm.maxTokens',
+    group: 'chat',
+    type: 'number',
+    label: '单次输出上限（token）',
+    hint: '太小会被思考吃光，正文就空了',
+    min: 64,
+    max: 8000,
+    int: true,
+  },
+  {
+    id: 'llm.timeoutMs',
+    group: 'chat',
+    type: 'number',
+    label: '模型超时（毫秒）',
+    hint: '超时会重试一次；两次都超就降级回一句人话',
+    min: 2000,
+    max: 120_000,
+    int: true,
+  },
+
+  /* ---------------- 记忆 ---------------- */
+  {
+    id: 'memory.maxItems',
+    group: 'memory',
+    type: 'number',
+    label: '记忆条数上限',
+    hint: '到上限后按加权分淘汰到 1100（留 100 缓冲）',
+    min: 100,
+    max: 20_000,
+    int: true,
+  },
+  {
+    id: 'memory.baseHalfLifeDays',
+    group: 'memory',
+    type: 'number',
+    label: '普通记忆半衰（天）',
+    hint: '被用到的会重置半衰；不动它会慢慢变淡',
+    min: 1,
+    max: 365,
+    int: true,
+  },
+  {
+    id: 'memory.dormantAfterDays',
+    group: 'memory',
+    type: 'number',
+    label: '多少天不用算休眠',
+    hint: '休眠不等于删除，还能被关键词捞回来',
+    min: 7,
+    max: 3650,
+    int: true,
+  },
+
+  /* ---------------- 人设 ---------------- */
+  {
+    id: 'persona.maxChars',
+    group: 'persona',
+    type: 'number',
+    label: '人设字数上限',
+    hint: '超出会按优先级裁；硬底线不参与裁剪',
+    min: 400,
+    max: 20_000,
+    int: true,
+  },
+  {
+    id: 'persona.traitsDurableMax',
+    group: 'persona',
+    type: 'number',
+    label: '已固化性格上限',
+    hint: '面板进度条的分母就是这个',
+    min: 1,
+    max: 60,
+    int: true,
+  },
+
+  /* ---------------- 通道 ---------------- */
+  {
+    id: 'transport.qq.url',
+    group: 'channel',
+    type: 'string',
+    label: 'QQ 连接地址',
+    hint: 'NapCat 的 WebSocket 地址，例如 ws://127.0.0.1:3001',
+    maxLen: 200,
+  },
+  {
+    id: 'transport.qq.accessToken',
+    group: 'channel',
+    type: 'string',
+    label: 'QQ access token',
+    hint: '读取时一律遮住；留空表示不改动',
+    maxLen: 200,
+    secret: true,
+  },
+  {
+    id: 'transport.qq.selfId',
+    group: 'channel',
+    type: 'string',
+    label: '自己的 QQ 号',
+    hint: '用来判断哪条消息是自己发的，避免自问自答',
+    maxLen: 20,
+  },
+  {
+    id: 'transport.qq.reconnectMs',
+    group: 'channel',
+    type: 'number',
+    label: '重连间隔（毫秒）',
+    hint: '断线后等这么久再试；太短会把 NapCat 打满',
+    min: 1000,
+    max: 600_000,
+    int: true,
+  },
+])
+
+/** id → 定义 */
+export const BY_ID = Object.freeze(
+  Object.fromEntries(SCHEMA.map((f) => [f.id, f])),
+)
+
+/** 读点路径 */
+export function getPath(obj, path) {
+  let cur = obj
+  for (const k of String(path).split('.')) {
+    if (cur == null || typeof cur !== 'object') return undefined
+    cur = cur[k]
+  }
+  return cur
+}
+
+/** 写点路径（就地改） */
+export function setPath(obj, path, value) {
+  const keys = String(path).split('.')
+  let cur = obj
+  for (let i = 0; i < keys.length - 1; i++) {
+    const k = keys[i]
+    if (cur[k] == null || typeof cur[k] !== 'object') cur[k] = {}
+    cur = cur[k]
+  }
+  cur[keys[keys.length - 1]] = value
+  return obj
+}
+
+/** 遮一个值：只留形状，不留内容 */
+export function maskSecret(v) {
+  const s = String(v ?? '')
+  if (!s) return ''
+  if (s.length <= 4) return '****'
+  return `${s.slice(0, 2)}****${s.slice(-2)}`
+}
+
+/**
+ * 校验一个值。
+ *
+ * @returns {{ok:boolean, value?:any, error?:string}}
+ */
+export function coerce(field, raw) {
+  if (!field) return { ok: false, error: '没有这个设置项' }
+  const type = field.type
+
+  if (type === 'bool') {
+    // 只认真正的布尔和 'true'/'false' 字符串。
+    // 把 '0'、'' 当 false 会让人以为「填了没生效」。
+    if (typeof raw === 'boolean') return { ok: true, value: raw }
+    if (raw === 'true') return { ok: true, value: true }
+    if (raw === 'false') return { ok: true, value: false }
+    return { ok: false, error: `${field.label} 只能是 true / false` }
+  }
+
+  if (type === 'number') {
+    const n = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim())
+    if (!Number.isFinite(n)) return { ok: false, error: `${field.label} 不是数字` }
+    if (field.int && !Number.isInteger(n)) return { ok: false, error: `${field.label} 必须是整数` }
+    if (field.min != null && n < field.min) return { ok: false, error: `${field.label} 不能小于 ${field.min}` }
+    if (field.max != null && n > field.max) return { ok: false, error: `${field.label} 不能大于 ${field.max}` }
+    return { ok: true, value: n }
+  }
+
+  if (type === 'enum') {
+    const s = String(raw ?? '').trim()
+    // 空串在有的字段上是合法值（例如 effort 留空 = 按场景走），
+    // 归一到它对应的界面选项再比，不然默认值自己就不合法。
+    const norm = s === '' && field.emptyMeans ? field.emptyMeans : s
+    if (!field.options?.includes(norm)) {
+      return { ok: false, error: `${field.label} 只能是 ${(field.options ?? []).join(' / ')}` }
+    }
+    return { ok: true, value: norm }
+  }
+
+  // string / text
+  const s = String(raw ?? '')
+  if (field.maxLen != null && s.length > field.maxLen) {
+    return { ok: false, error: `${field.label} 最多 ${field.maxLen} 字` }
+  }
+  return { ok: true, value: s }
+}
+
+/**
+ * 校验一整批改动。
+ *
+ * 三条：
+ *   1 不认识的 id 一律拒，不许「反正先存着」
+ *   2 secret 字段收到遮过的值（含 ****）就当没改 —— 否则会把遮罩串存进去
+ *   3 任何一项不合法整批拒，不做部分保存
+ *      部分保存的结果是「一半改了另一半没改」，比全拒难查得多
+ *
+ * @param {object} patch  {id: value}
+ * @returns {{ok:boolean, patch?:object, clean?:object, errors?:{id:string,error:string}[]}}
+ */
+export function validate(patch = {}) {
+  const errors = []
+  const clean = {}
+  const ids = Object.keys(patch ?? {})
+
+  if (!ids.length) return { ok: false, errors: [{ id: '', error: '没有要改的东西' }] }
+
+  for (const id of ids) {
+    const field = BY_ID[id]
+    if (!field) {
+      errors.push({ id, error: `不认识的设置项：${id}` })
+      continue
+    }
+    const raw = patch[id]
+    // 密钥：收到遮罩或空串，视为「不改」
+    if (field.secret && (raw === '' || String(raw ?? '').includes('****'))) continue
+
+    const c = coerce(field, raw)
+    if (!c.ok) {
+      errors.push({ id, error: c.error })
+      continue
+    }
+    clean[id] = c.value
+  }
+
+  if (errors.length) return { ok: false, errors }
+  if (!Object.keys(clean).length) {
+    return { ok: false, errors: [{ id: '', error: '这一批全是「不修改」，没有真正要存的' }] }
+  }
+  return { ok: true, clean }
+}
+
+/**
+ * 从当前配置生成「界面要显示的形状」。
+ *
+ * 每项：{id, group, type, label, hint, value, defaultValue, secret?, options?, min, max}
+ * secret 的 value 是遮过的 —— 密钥不为了显示而进浏览器。
+ *
+ * @param {object} cfg
+ */
+export function describe(cfg = {}) {
+  return SCHEMA.map((f) => {
+    const raw = getPath(cfg, f.id)
+    const def = getPath(DEFAULTS, f.id)
+    let value = f.secret ? maskSecret(raw) : raw === undefined ? def : raw
+    let defaultValue = f.secret ? '' : def
+    // 空串在界面上没法选，显示成 auto；存盘时再转回去（见 toPatch）
+    if (f.id === 'llm.reasoningEffort') {
+      if (value === '' || value == null) value = 'auto'
+      if (defaultValue === '' || defaultValue == null) defaultValue = 'auto'
+    }
+    return {
+      id: f.id,
+      group: f.group,
+      type: f.type,
+      label: f.label,
+      hint: f.hint,
+      value,
+      defaultValue,
+      ...(f.secret ? { secret: true } : {}),
+      ...(f.options ? { options: f.options } : {}),
+      ...(f.min != null ? { min: f.min } : {}),
+      ...(f.max != null ? { max: f.max } : {}),
+      ...(f.step != null ? { step: f.step } : {}),
+    }
+  })
+}
+
+/** 按分组整理（界面直接用） */
+export function grouped(cfg = {}) {
+  const items = describe(cfg)
+  return GROUPS.map((g) => ({
+    ...g,
+    items: items.filter((x) => x.group === g.id),
+  }))
+}
+
+/** 把校验过的 clean 摊成可写配置的补丁对象 */
+export function toPatch(clean = {}) {
+  const out = {}
+  for (const [id, v] of Object.entries(clean)) {
+    // auto 是界面的说法，存盘要变成空串（effort.js 认空串 = 按场景走）。
+    // 直接把 'auto' 存进去会让 resolveEffort 报「不认识的 effort」——
+    // 界面上却能选，等于埋了个点了就炸的按钮。
+    if (id === 'llm.reasoningEffort' && v === 'auto') {
+      setPath(out, id, '')
+      continue
+    }
+    setPath(out, id, v)
+  }
+  return out
+}
+
+/** 自检 */
+export function selfTest() {
+  const cases = []
+
+  // 清单自洽
+  {
+    const noHint = SCHEMA.filter((f) => !f.hint || f.hint.length < 4).map((f) => f.id)
+    cases.push({ name: '每个字段都有说明（不能只给个输入框）', pass: noHint.length === 0, got: noHint.join(',') })
+
+    const badType = SCHEMA.filter((f) => !TYPES.includes(f.type)).map((f) => f.id)
+    cases.push({ name: '每个字段类型合法', pass: badType.length === 0, got: badType.join(',') })
+
+    const enumNoOpts = SCHEMA.filter((f) => f.type === 'enum' && (!f.options || !f.options.length)).map((f) => f.id)
+    cases.push({ name: '枚举字段都给了候选', pass: enumNoOpts.length === 0, got: enumNoOpts.join(',') })
+
+    const dup = SCHEMA.map((f) => f.id).filter((x, i, a) => a.indexOf(x) !== i)
+    cases.push({ name: 'id 没有重复', pass: dup.length === 0, got: dup.join(',') })
+
+    const noGroup = SCHEMA.filter((f) => !GROUPS.some((g) => g.id === f.group)).map((f) => f.id)
+    cases.push({ name: '每个字段都归了组', pass: noGroup.length === 0, got: noGroup.join(',') })
+
+    // 默认值必须自身合法，否则一打开界面就有红字
+    const badDef = []
+    for (const f of SCHEMA) {
+      const d = getPath(DEFAULTS, f.id)
+      if (d === undefined) {
+        badDef.push(`${f.id}(无默认)`)
+        continue
+      }
+      const c = coerce(f, d)
+      if (!c.ok) badDef.push(`${f.id}(${c.error})`)
+    }
+    cases.push({ name: '每个字段的默认值本身合法', pass: badDef.length === 0, got: badDef.join('|') })
+
+    // 每个分组至少一项，否则界面上是空卡片
+    const emptyGroup = GROUPS.filter((g) => !SCHEMA.some((f) => f.group === g.id)).map((g) => g.id)
+    cases.push({ name: '没有空分组', pass: emptyGroup.length === 0, got: emptyGroup.join(',') })
+  }
+
+  // 校验：数字边界
+  {
+    const f = BY_ID['draw.loras.maxTotal']
+    cases.push({ name: '数字超上限被拒', pass: coerce(f, 99).ok === false })
+    cases.push({ name: '数字低于下限被拒', pass: coerce(f, 0.01).ok === false })
+    cases.push({ name: '小数可用', pass: coerce(f, 2.5).ok === true })
+    cases.push({ name: '不是数字被拒', pass: coerce(f, '很多').ok === false })
+
+    const i = BY_ID['persona.maxChars']
+    cases.push({ name: '整数字段拒小数', pass: coerce(i, 1.5).ok === false })
+    cases.push({ name: '整数能被字符串形式接受', pass: coerce(i, '2000').ok === true })
+  }
+
+  // 校验：布尔
+  {
+    const f = BY_ID['draw.enabled']
+    cases.push({ name: '布尔认 true/false 字符串', pass: coerce(f, 'true').value === true && coerce(f, 'false').value === false })
+    // '0' / '' 不许当 false —— 那会让「填了没生效」无从分辨
+    cases.push({ name: "布尔不把 '0' 当假", pass: coerce(f, '0').ok === false })
+    cases.push({ name: "布尔不把空串当假", pass: coerce(f, '').ok === false })
+  }
+
+  // 校验：枚举
+  {
+    const f = BY_ID['llm.reasoningEffort']
+    cases.push({ name: '枚举认合法值', pass: coerce(f, 'high').ok === true })
+    cases.push({ name: '枚举拒 medium（宿主没这档）', pass: coerce(f, 'medium').ok === false })
+  }
+
+  // 校验：批量
+  {
+    const bad = validate({ 'no.such': 1 })
+    cases.push({ name: '不认识的设置项被拒', pass: bad.ok === false && /不认识/.test(bad.errors[0].error) })
+
+    const ok = validate({ 'draw.loras.max': 6 })
+    cases.push({ name: '合法项能过', pass: ok.ok === true && ok.clean['draw.loras.max'] === 6 })
+
+    // 一项不合法整批拒
+    const mixed = validate({ 'draw.loras.max': 6, 'draw.loras.maxTotal': 999 })
+    cases.push({ name: '一项不合法整批拒（不做部分保存）', pass: mixed.ok === false })
+
+    // 密钥遮罩当没改
+    const masked = validate({ 'transport.qq.accessToken': 'ab****yz' })
+    cases.push({ name: '密钥收到遮罩视为不改', pass: masked.ok === false && /不修改/.test(masked.errors[0].error) })
+    const emptySecret = validate({ 'transport.qq.accessToken': '' })
+    cases.push({ name: '密钥收到空串视为不改', pass: emptySecret.ok === false })
+
+    const realSecret = validate({ 'transport.qq.accessToken': 'new-token-123' })
+    cases.push({ name: '密钥收到真值才会改', pass: realSecret.ok === true && realSecret.clean['transport.qq.accessToken'] === 'new-token-123' })
+
+    const none = validate({})
+    cases.push({ name: '空补丁被拒', pass: none.ok === false })
+  }
+
+  // describe：密钥必须遮
+  {
+    const cfg = { transport: { qq: { accessToken: 'super-secret-token' } }, draw: { loras: { max: 5 } } }
+    const list = describe(cfg)
+    const tok = list.find((x) => x.id === 'transport.qq.accessToken')
+    cases.push({ name: '密钥在 describe 里是遮的', pass: !String(tok.value).includes('super-secret'), got: tok.value })
+    const max = list.find((x) => x.id === 'draw.loras.max')
+    cases.push({ name: '普通字段给的是当前值', pass: max.value === 5, got: String(max.value) })
+    const missing = list.find((x) => x.id === 'memory.maxItems')
+    cases.push({ name: '配置里没写的字段回落到默认值', pass: missing.value === DEFAULTS.memory.maxItems, got: String(missing.value) })
+  }
+
+  // 点路径
+  {
+    const o = {}
+    setPath(o, 'a.b.c', 1)
+    cases.push({ name: 'setPath 能建深层路径', pass: getPath(o, 'a.b.c') === 1 })
+    cases.push({ name: 'getPath 找不到回 undefined', pass: getPath({}, 'x.y') === undefined })
+  }
+
+  // grouped
+  {
+    const g = grouped({})
+    cases.push({ name: 'grouped 给出所有分组', pass: g.length === GROUPS.length })
+    const total = g.reduce((n, x) => n + x.items.length, 0)
+    cases.push({ name: 'grouped 不漏字段', pass: total === SCHEMA.length, got: `${total}/${SCHEMA.length}` })
+  }
+
+  // toPatch
+  {
+    const p = toPatch({ 'draw.loras.max': 6 })
+    cases.push({ name: 'toPatch 摊成嵌套对象', pass: p.draw?.loras?.max === 6, got: JSON.stringify(p) })
+  }
+
+  return { ok: cases.every((c) => c.pass), cases, count: SCHEMA.length }
+}

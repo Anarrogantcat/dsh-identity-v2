@@ -191,6 +191,7 @@ window.__ModuleLoader__.load({
      */
     const DATA_PATH = '/identity-data'
     const DANGER_PATH = '/identity-danger'
+    const SETTINGS_PATH = '/identity-settings'
 
     /** 取一次面板数据。失败一律返回 {ok:false,error}，不抛 */
     async function fetchSummary() {
@@ -419,6 +420,130 @@ window.__ModuleLoader__.load({
 
     /* ---------------- 设置页 ---------------- */
 
+    /** 读设置项（含当前值、默认值、说明） */
+    async function fetchSettings() {
+      try {
+        const r = await fetch(SETTINGS_PATH, { method: 'GET', headers: { accept: 'application/json' } })
+        if (!r.ok) return { ok: false, error: `设置接口返回 ${r.status}` }
+        return await r.json()
+      } catch (e) {
+        return { ok: false, error: `连不上设置接口：${(e && e.message) || e}` }
+      }
+    }
+
+    /** 提交一批改动。服务端会再校验一次 */
+    async function putSettings(patch) {
+      try {
+        const r = await fetch(SETTINGS_PATH, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ patch }),
+        })
+        if (!r.ok) return { ok: false, error: `设置接口返回 ${r.status}` }
+        return await r.json()
+      } catch (e) {
+        return { ok: false, error: `连不上设置接口：${(e && e.message) || e}` }
+      }
+    }
+
+    const INPUT_STYLE = {
+      font: '12.5px/1 inherit',
+      padding: '5px 8px',
+      borderRadius: 6,
+      border: '1px solid var(--dsw-alias-border-l1)',
+      background: 'var(--dsw-alias-bg-layer-2)',
+      color: 'var(--dsw-alias-label-primary)',
+      width: '100%',
+      maxWidth: 360,
+      boxSizing: 'border-box',
+    }
+
+    /** 一行设置：标签 + 说明 + 控件 + 改没改 */
+    function SettingRow(props) {
+      const it = props.item
+      const [val, setVal] = React.useState(it.value)
+      const [note, setNote] = React.useState('')
+      const dirty = String(val) !== String(it.value)
+
+      const commit = () => {
+        if (!dirty) return
+        setNote('保存中…')
+        Promise.resolve(props.onSave(it.id, val))
+          .then((r) => {
+            if (r && r.ok) setNote('已保存')
+            else setNote((r && r.error) || '没保存')
+          })
+          .catch((e) => setNote(String((e && e.message) || e)))
+      }
+
+      let control
+      if (it.type === 'bool') {
+        control = h('input', {
+          type: 'checkbox',
+          checked: Boolean(val),
+          // 开关点一下就存，不必再按保存 —— 一个 checkbox 后面跟个保存按钮很怪
+          onChange: (e) => {
+            const next = e.target.checked
+            setVal(next)
+            setNote('保存中…')
+            Promise.resolve(props.onSave(it.id, next))
+              .then((r) => setNote(r && r.ok ? '已保存' : ((r && r.error) || '没保存')))
+              .catch((e2) => setNote(String((e2 && e2.message) || e2)))
+          },
+        })
+      } else if (it.type === 'enum') {
+        control = h('select', {
+          value: val,
+          onChange: (e) => setVal(e.target.value),
+          style: INPUT_STYLE,
+        }, (it.options || []).map((o) => h('option', { key: o, value: o }, o)))
+      } else if (it.type === 'number') {
+        control = h('input', {
+          type: 'number',
+          value: val,
+          min: it.min,
+          max: it.max,
+          step: it.step || 1,
+          onChange: (e) => setVal(e.target.value),
+          style: INPUT_STYLE,
+        })
+      } else if (it.type === 'text') {
+        control = h('textarea', {
+          value: val ?? '',
+          rows: 3,
+          onChange: (e) => setVal(e.target.value),
+          style: { ...INPUT_STYLE, maxWidth: 520, resize: 'vertical' },
+        })
+      } else {
+        control = h('input', {
+          type: it.secret ? 'password' : 'text',
+          value: val ?? '',
+          // 密钥：不预填真值，只描个形状。要改就整个重打
+          placeholder: it.secret && it.value ? `${it.value}（要改就重打）` : '',
+          onChange: (e) => setVal(e.target.value),
+          style: INPUT_STYLE,
+        })
+      }
+
+      return h('div', { style: { padding: '10px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
+        h('div', { className: 'idn2-kv' },
+          h('span', null, it.label),
+          h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } },
+            it.secret ? '已设置（不显示）' : `默认 ${String(it.defaultValue)}`)),
+        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', margin: '4px 0 6px' } }, it.hint),
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+          control,
+          !dirty && !note
+            ? null
+            : h('button', {
+                type: 'button',
+                className: 'idn2-btn',
+                style: { marginTop: 0, flex: 'none' },
+                onClick: commit,
+              }, dirty ? '保存' : '好'),
+          note ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, note) : null))
+    }
+
     const SETTINGS_GROUPS = [
       { id: 'draw', label: '生图', hint: 'ComfyUI 地址、工作流、底模、LoRA、额度' },
       { id: 'chat', label: '对话', hint: '接话概率、冷却、沉默阈值' },
@@ -428,27 +553,71 @@ window.__ModuleLoader__.load({
     ]
 
     function IdentitySettings() {
-      return h('div', { className: 'idn2-root' },
-        h('style', null, CSS),
-        h('h1', { className: 'idn2-h1' }, LABEL + ' · 设置'),
-        h('p', { className: 'idn2-sub' }, '能改的都在这里；主面板只看不改'),
+      const [phase, setPhase] = React.useState('loading')
+      const [groups, setGroups] = React.useState([])
+      const [err, setErr] = React.useState(null)
 
-        h('div', { className: 'idn2-card' },
-          h('div', { className: 'idn2-card-h' }, h('span', null, '分组')),
-          SETTINGS_GROUPS.map((g) =>
-            h('div', { key: g.id, className: 'idn2-kv' },
-              h('span', null, g.label),
-              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, g.hint))),
-          h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginTop: 10 } },
-            '表单接上后每个设置项都会带「默认值 + 一句话说明 + 当前值」')),
+      const load = React.useCallback(() => {
+        setPhase('loading')
+        fetchSettings().then((r) => {
+          if (r && r.ok && r.data && Array.isArray(r.data.groups)) {
+            setGroups(r.data.groups)
+            setPhase('ready')
+          } else {
+            setErr((r && r.error) || '设置取不到')
+            setPhase('error')
+          }
+        })
+      }, [])
 
-        h('div', { className: 'idn2-card' },
-          h('div', { className: 'idn2-card-h' },
-            h('span', { className: 'idn2-dot bad' }),
-            h('span', null, '危险操作')),
-          h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 8 } },
-            '不可逆的要输入「确认」二字；可逆的单击生效'),
-          DANGER_ACTIONS.map((it) => h(DangerRow, { key: it.action, item: it }))))
+      React.useEffect(() => { void load() }, [load])
+
+      /**
+       * 保存一个改动。服务端回的是最新全量，直接换掉，
+       * 这样「保存成功但值其实被规范化了」也能立刻看见。
+       */
+      const save = React.useCallback((id, value) => {
+        return putSettings({ [id]: value }).then((r) => {
+          if (r && r.ok && r.data && Array.isArray(r.data.groups)) setGroups(r.data.groups)
+          return r ?? { ok: false, error: '没有返回' }
+        })
+      }, [])
+
+      const body = []
+      body.push(h('h1', { key: 'h', className: 'idn2-h1' }, LABEL + ' · 设置'))
+      body.push(h('p', { key: 's', className: 'idn2-sub' }, '能改的都在这里；主面板只看不改'))
+
+      if (phase === 'loading') body.push(h(Skeleton, { key: 'l' }))
+      if (phase === 'error') {
+        body.push(h(ErrorBox, { key: 'e', message: err, onRetry: load, where: '设置页' }))
+      }
+      if (phase === 'ready' && !groups.length) {
+        body.push(h(Empty, { key: '0', title: '没有可改的设置项', hint: '后端没返回字段清单' }))
+      }
+
+      if (phase === 'ready') {
+        for (const g of groups) {
+          body.push(h('div', { key: 'g-' + g.id, className: 'idn2-card' },
+            h('div', { className: 'idn2-card-h' }, h('span', null, g.label)),
+            h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 6 } }, g.hint),
+            (g.items || []).map((it) => h(SettingRow, {
+              key: it.id,
+              item: it,
+              onSave: save,
+            }))))
+        }
+      }
+
+      // 危险操作单独一张卡，风格与上面不同（红点），避免手滑当成普通设置
+      body.push(h('div', { key: 'danger', className: 'idn2-card' },
+        h('div', { className: 'idn2-card-h' },
+          h('span', { className: 'idn2-dot bad' }),
+          h('span', null, '危险操作')),
+        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 8 } },
+          '不可逆的要输入「确认」二字；可逆的单击生效'),
+        DANGER_ACTIONS.map((it) => h(DangerRow, { key: it.action, item: it }))))
+
+      return h('div', { className: 'idn2-root' }, h('style', null, CSS), ...body)
     }
 
     /* ---------------- 注册 ---------------- */
