@@ -1101,6 +1101,206 @@ export async function stage7Test() {
   return all
 }
 
+/** 阶段 8 验收：真连接层 + 忙闲守卫（都不许绑死通道） */
+export async function stage8Test() {
+  console.log('\n[阶段 8 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const link = await import('../channels/qq-link.js')
+    const guard = await import('../sources/busyguard.js')
+
+    // ---------- 连接层 ----------
+    const lu = await link.selfTest()
+    all = line(lu.ok, '连接层 3 条单元自检') && all
+
+    // 没 url 不许连，且要明确报错
+    const bare = link.createLink({ url: '', onEvent() {} })
+    const r0 = await bare.start()
+    all = line(r0.ok === false && r0.code === 'not_configured', '没配 url 时明确报错', r0.code) && all
+    bare.stop()
+
+    // token 打日志要遮住
+    all = line(
+      link.maskUrl('ws://127.0.0.1:3001?access_token=secret') === 'ws://127.0.0.1:3001?access_token=***',
+      '日志遮掉 access_token',
+    ) && all
+
+    // 用假 WebSocket 走一遍：连上 → 收消息 → 发给上层 → 发送 → 收 echo
+    const fake = makeFakeWs()
+    const got = []
+    const statuses = []
+    const l = link.createLink({
+      url: 'ws://127.0.0.1:3001',
+      selfId: '999',
+      wsImpl: fake.Ctor,
+      onEvent: (e) => got.push(e),
+      onStatus: (s) => statuses.push(s.state),
+    })
+    const started = await l.start()
+    all = line(started.ok, '假连接能建立', started.code ?? 'ok') && all
+    all = line(statuses.includes('open'), '状态机到过 open', statuses.join('→')) && all
+
+    // 收一条群消息 → 进 onEvent，且 scope 算对
+    fake.emit({
+      post_type: 'message',
+      message_type: 'group',
+      group_id: 12345,
+      user_id: 678,
+      self_id: 999,
+      message: [{ type: 'text', data: { text: '在吗' } }],
+    })
+    all = line(got.length === 1, '群消息送到上层', `got=${got.length}`) && all
+    all = line(got[0]?.scope === 'group:12345', '连接层不破坏 scope', got[0]?.scope) && all
+
+    // 自己发的不回（自问自答防护）
+    fake.emit({
+      post_type: 'message',
+      message_type: 'group',
+      group_id: 12345,
+      user_id: 999,
+      self_id: 999,
+      message: '我自己说的',
+    })
+    all = line(got.length === 1, '自己发的消息不回灌', `got=${got.length}`) && all
+
+    // 非消息事件不进上层
+    fake.emit({ post_type: 'meta_event', meta_event_type: 'heartbeat' })
+    all = line(got.length === 1, '心跳事件不进上层') && all
+
+    // 坏帧不许炸
+    fake.emitRaw('not json{{{')
+    all = line(got.length === 1, '坏帧被忽略不崩') && all
+
+    // 发送：要真的发出去，并等 echo
+    const sendP = l.send({ text: '在的' }, { groupId: '12345' })
+    await new Promise((r) => setTimeout(r, 10))
+    const sentFrame = fake.sent[0]
+    all = line(
+      sentFrame?.action === 'send_group_msg' && sentFrame?.params?.group_id === 12345,
+      '发送动作与目标正确',
+      JSON.stringify(sentFrame?.params ?? {}).slice(0, 40),
+    ) && all
+    fake.reply(sentFrame.echo, { message_id: 42 })
+    const sent = await sendP
+    all = line(sent.ok && sent.data.messageId === 42, 'echo 回来能拿到 messageId', sent.data?.messageId) && all
+
+    // 发送失败要报错，不许假装成功
+    const failP = l.send({ text: '嗯' }, { groupId: '12345' })
+    await new Promise((r) => setTimeout(r, 10))
+    const f2 = fake.sent[1]
+    fake.replyErr(f2.echo, 100, '权限不足')
+    const failed = await failP
+    all = line(failed.ok === false && /权限不足/.test(failed.error), 'API 失败要报错', failed.error?.slice(0, 30)) && all
+
+    // 空回复不发
+    all = line((await l.send({ text: '' }, { groupId: '1' })).ok === false, '空回复不发送') && all
+
+    // 断线后发送要攒着，不是丢弃
+    fake.drop()
+    const pendingP = l.send({ text: '断线时的' }, { groupId: '12345' })
+    await new Promise((r) => setTimeout(r, 10))
+    all = line(fake.sent.length === 2, '断线时发送进 backlog 不丢', `sent=${fake.sent.length}`) && all
+    pendingP.catch(() => {})
+
+    l.stop()
+    all = line(l.status().state === 'idle', 'stop 后状态归 idle', l.status().state) && all
+    all = line(statuses.includes('closed'), '断线被记录', statuses.join('→')) && all
+
+    // ---------- 忙闲守卫 ----------
+    const gu = guard.selfTest()
+    all = line(gu.ok, `忙闲守卫 ${gu.count} 条单元自检`) && all
+
+    // 核心问题：打游戏时不做生图
+    const game = guard.check({ probe: { appName: 'deltaforce.exe', fullscreen: true } })
+    all = line(game.data.busy === true && game.data.reason === 'game', '打游戏时判为忙', game.data.detail) && all
+
+    // 全屏但不是游戏（比如画图软件）也判忙
+    const fs = guard.check({ probe: { appName: 'photoshop.exe', fullscreen: true } })
+    all = line(fs.data.busy === true, '全屏干活也判忙', fs.data.detail) && all
+
+    // 全屏看电影不拦
+    const movie = guard.check({ probe: { appName: 'PotPlayerMini64.exe', fullscreen: true } })
+    all = line(movie.data.busy === false, '全屏播放器不拦', movie.data.reason) && all
+
+    // 探测失败按可跑算（不能因探测失败全停）
+    const blind = guard.check({})
+    all = line(blind.data.busy === false, '探测不到时不拦', blind.data.reason) && all
+
+    // 手动暂停最高优先
+    const man = guard.check({ manualPause: true, probe: { appName: 'code.exe' } })
+    all = line(man.data.busy === true && man.data.reason === 'manual', '手动暂停优先') && all
+
+    // 能注册成数据源
+    const { registerSource, getSource, listSources } = await import('../core/registry.js')
+    const src = guard.createSource({ probe: async () => ({ appName: 'code.exe', fullscreen: false }) })
+    all = line(registerSource(src).ok, '忙闲守卫能注册成数据源') && all
+    all = line(getSource('busyguard') != null, '能从 registry 取回') && all
+    const verdict = await getSource('busyguard').fetch()
+    all = line(verdict.busy === false, '数据源 fetch 给出结论', verdict.reason) && all
+    all = line(listSources().some((s) => s.id === 'busyguard'), '数据源列表里有它') && all
+
+    // 守卫不许反过来认识生图/通道
+    const { readFile } = await import('node:fs/promises')
+    const gsrc = await readFile(new URL('../sources/busyguard.js', import.meta.url), 'utf8')
+    const leaks = ["from '../channels", "from './qq", "from '../core/mind", "from '../core/mood"]
+    all = line(!leaks.some((s) => gsrc.includes(s)), '守卫不依赖通道与业务') && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
+/** 假 WebSocket，用来测连接层而不连真 NapCat */
+function makeFakeWs() {
+  const sent = []
+  let inst = null
+
+  class FakeSocket {
+    constructor(url) {
+      this.url = url
+      this.listeners = {}
+      inst = this
+      setTimeout(() => this.fire('open', {}), 0)
+    }
+    addEventListener(k, fn) {
+      ;(this.listeners[k] ??= []).push(fn)
+    }
+    fire(k, e) {
+      for (const fn of this.listeners[k] ?? []) fn(e)
+    }
+    send(data) {
+      const m = JSON.parse(data)
+      sent.push(m)
+    }
+    close() {
+      this.fire('close', { code: 1000 })
+    }
+  }
+
+  return {
+    Ctor: FakeSocket,
+    sent,
+    emit(obj) {
+      inst?.fire('message', { data: JSON.stringify(obj) })
+    },
+    emitRaw(s) {
+      inst?.fire('message', { data: s })
+    },
+    reply(echo, data) {
+      inst?.fire('message', { data: JSON.stringify({ status: 'ok', retcode: 0, echo, data }) })
+    },
+    replyErr(echo, retcode, wording) {
+      inst?.fire('message', { data: JSON.stringify({ status: 'failed', retcode, wording, echo }) })
+    },
+    drop() {
+      inst?.fire('close', { code: 1006 })
+    },
+  }
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1125,6 +1325,8 @@ if (isMain) {
           ? 'stage6'
         : process.argv.includes('--stage7')
           ? 'stage7'
+        : process.argv.includes('--stage8')
+          ? 'stage8'
           : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -1135,9 +1337,11 @@ if (isMain) {
   if (mode === 'stage5') ok = (await stage5Test()) && ok
   if (mode === 'stage6') ok = (await stage6Test()) && ok
   if (mode === 'stage7') ok = (await stage7Test()) && ok
+  if (mode === 'stage8') ok = (await stage8Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
 
 
 

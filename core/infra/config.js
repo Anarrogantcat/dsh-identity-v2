@@ -80,6 +80,30 @@ export const DEFAULTS = Object.freeze({
   },
   transport: {
     enabled: ['qq'], // 阶段 6 才真正用
+    qq: {
+      // OneBot v11 正向/反向 WebSocket。NapCat 默认 3001 反向、3000 HTTP。
+      url: '', // 例：ws://127.0.0.1:3001 —— 空表示不连
+      accessToken: '', // 空表示不校验（本机部署常见）
+      selfId: '', // 她的 QQ 号，用来判断 @ 与自发消息
+      reconnectMs: 5000,
+      heartbeatMs: 30000,
+      // 断线期间最多缓冲多少条，超出丢最旧（防止重启后一次性刷屏）
+      maxBacklog: 200,
+    },
+  },
+  // 重任务（生图、批量跑）的运行窗口：这些时段内不做
+  work: {
+    busyGuard: true, // 开关
+    // 判定「在忙」的依据（全部来自 sources，不绑通道）
+    pauseWhenFullscreen: true, // 前台是全屏应用
+    pauseWhenGameRunning: true, // 前台进程命中游戏名单
+    // 自定义游戏进程名（小写，含即可）
+    gameProcesses: [],
+    // 全屏判定时不误伤这些（视频播放器、浏览器全屏）
+    allowFullscreen: ['chrome', 'msedge', 'firefox', 'vlc', 'potplayer', 'mpv'],
+    // 检测不过时是「延后」还是「丢弃」
+    onBusy: 'defer', // defer | drop
+    maxDeferMs: 600000, // 最多延后 10 分钟，超了就放弃并说明
   },
 })
 
