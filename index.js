@@ -23,6 +23,25 @@
  */
 import { dashboardSummary } from './core/dashboard.js'
 import { audit } from './core/infra/audit.js'
+import { dataPath } from './core/infra/store.js'
+import { putJson } from './core/infra/writequeue.js'
+
+/**
+ * 把挂路由这件事的真实结果写到文件里。
+ *
+ * 为什么非要落盘：已经连着两次「审计说 routes 启动了、curl 却 404」，
+ * 而宿主的报错只有一句「did not activate」，看不到是哪一路、注册返回了什么。
+ * 与其继续猜，不如让插件自己把现场写下来。
+ *
+ * 落点：<data>/routes-diag.json，出问题直接看这个。
+ */
+async function writeRoutesDiag(info) {
+  try {
+    await putJson(dataPath('routes-diag.json'), { at: Date.now(), ...info })
+  } catch {
+    /* 诊断写不下去也不能影响加载 */
+  }
+}
 import { loadConfig, saveConfig } from './core/infra/config.js'
 import { grouped, validate, toPatch, describe } from './core/settings.js'
 
@@ -146,19 +165,42 @@ export async function mountRoutes(ctx, opts = {}) {
   const getSummary = opts.getSummary ?? dashboardSummary
   const getDanger = opts.getDanger ?? null
 
+  /** 每一路的真实结果，出问题靠它定位 */
+  const attempts = []
+
+  // 出口统一在这里收尾：每个 return 都把现场写进 routes-diag.json。
+  // 放在 flush 之前，因为挂载抛错的 catch 也要用它 —— 放后面会踩 TDZ。
+  const finish = async (r) => {
+    await writeRoutesDiag({ result: r, paths: pending.map((p) => p.path), attempts })
+    return r
+  }
+
   /** 真注册。成功返回 true，拿不到服务返回 false */
   const flush = (ws) => {
-    if (!ws || typeof ws.register !== 'function') return false
-    try {
-      for (const { path, handler } of pending) {
-        const d = ws.register({ kind: 'prefix', path, handler })
-        if (typeof d === 'function') disposers.push(d)
-      }
-      return true
-    } catch (err) {
-      logger.error?.('[identity] 路由注册失败', err)
+    if (!ws || typeof ws.register !== 'function') {
+      attempts.push({ at: 'flush', ok: false, reason: 'ws 不可用', hasWs: Boolean(ws) })
       return false
     }
+    // 空队列也算失败：以前这里会直接 return true，
+    // 于是「零个路由」被报成「挂载成功」—— 报告和现实不一致的根源之一。
+    if (pending.length === 0) {
+      attempts.push({ at: 'flush', ok: false, reason: 'pending 是空的，没东西可挂' })
+      return false
+    }
+    let ok = 0
+    for (const { path, handler } of pending) {
+      try {
+        const d = ws.register({ kind: 'prefix', path, handler })
+        if (typeof d === 'function') disposers.push(d)
+        attempts.push({ at: 'register', path, ok: true, disposer: typeof d })
+        ok += 1
+      } catch (err) {
+        attempts.push({ at: 'register', path, ok: false, error: String(err?.message ?? err) })
+        logger.error?.('[identity] 路由注册失败', path, err)
+      }
+    }
+    // 一路失败就不算成功
+    return ok === pending.length
   }
 
   try {
@@ -274,7 +316,7 @@ export async function mountRoutes(ctx, opts = {}) {
     })
   } catch (err) {
     logger.error?.('[identity] 路由挂载失败', err)
-    return { ok: false, code: 'error', error: `路由挂载失败：${err?.message ?? err}` }
+    return finish({ ok: false, code: 'error', error: `路由挂载失败：${err?.message ?? err}` })
   }
 
   const paths = pending.map((p) => p.path)
@@ -330,21 +372,21 @@ export async function mountRoutes(ctx, opts = {}) {
       }
     })
 
-    if (out.ok) return { ok: true, via: 'inject', paths, dispose }
+    if (out.ok) return finish({ ok: true, via: 'inject', paths, dispose })
 
     // inject 没成，再退 ctx.get 试一次（有的宿主只走这条路）
     if (flush(softGet(ctx, 'webServer'))) {
-      return { ok: true, via: 'get-after-inject', paths, dispose }
+      return finish({ ok: true, via: 'get-after-inject', paths, dispose })
     }
 
-    return {
+    return finish({
       ok: false,
       code: 'not_configured',
       error: `宿主没有可用的 webServer（面板数据接口挂不上）：${out.error}`,
-    }
+    })
   }
 
-  return { ok: false, code: 'not_configured', error: '宿主没有可用的 webServer（面板数据接口挂不上）' }
+  return finish({ ok: false, code: 'not_configured', error: '宿主没有可用的 webServer（面板数据接口挂不上）' })
 }
 
 /**
