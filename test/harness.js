@@ -3943,6 +3943,175 @@ async function countMemory(memory, scope, cfg) {
   }
 }
 
+/**
+ * 阶段 28：语音接线。
+ *
+ * 这一阶段和 27 一样，测的是「真的接上了」，不是模块自己能跑。
+ * 关键三点：
+ *   1 mind 在**该发语音**的时候把 out.voice 填上（策略对）
+ *   2 不该发的时候不填（不吵）
+ *   3 通道层真的把语音合成、组成 record 段发出去；
+ *      合成失败时**文字照发**，不许整条吞掉
+ */
+export async function stage28Test() {
+  console.log('\n[阶段 28 验收] 语音接线')
+  const h = await createHarness()
+  let all = true
+  const mind = await import('../core/mind.js')
+  const voice = await import('../core/voice.js')
+  const qq = await import('../channels/qq.js')
+  const { createLink } = await import('../channels/qq-link.js')
+
+  /**
+   * 造一个能发消息的假连接。
+   * createLink 只认 wsImpl，不认 opts.call —— 所以照它自检里那套假 ws 来。
+   * 不用真 socket，才能断言「组出来的消息段长什么样」。
+   */
+  const makeLink = async (speakImpl) => {
+    const sent = []
+    const handlers = {}
+    const fakeWs = {
+      readyState: 1,
+      send(s) {
+        const obj = JSON.parse(s)
+        sent.push(obj)
+        // 自己回一条 echo 响应，call() 才会 resolve —— 否则 send() 永远挂着
+        setTimeout(() => {
+          const frame = JSON.stringify({ echo: obj.echo, status: 'ok', retcode: 0, data: { message_id: 1 } })
+          for (const fn of handlers.message ?? []) fn({ data: frame })
+        }, 0)
+      },
+      addEventListener(ev, fn) {
+        ;(handlers[ev] ??= []).push(fn)
+      },
+      removeEventListener() {},
+      close() {},
+    }
+    const link = createLink({
+      url: 'ws://127.0.0.1:1',
+      selfId: '1',
+      wsImpl: function FakeWs() {
+        return fakeWs
+      },
+      speak: speakImpl,
+    })
+    void link.start()
+    await new Promise((r) => setTimeout(r, 20))
+    for (const fn of handlers.open ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 20))
+    return { link, sent, handlers }
+  }
+
+  const askedCfg = (extra = {}) => {
+    const c = structuredClone(h.cfg)
+    c.scope = { ...(c.scope ?? {}), enforce: false }
+    c.voice = { enabled: true, mode: 'asked', maxChars: 120, speed: 1, ...(extra.voice ?? {}) }
+    return c
+  }
+
+  /* ---- 1 要语音时 mind 会填 out.voice ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:1', channel: 'fake', text: '发个语音', who: 'u1', mentionsMe: true },
+      { cfg: askedCfg() },
+    )
+    all = line(r.data?.voice != null && String(r.data.voice).length > 0, '要语音时 out.voice 填上了', JSON.stringify(r.data?.voice)) && all
+    all = line(String(r.data?.voice ?? '').includes('语音') === false, '念的是回复内容，不是原话', r.data?.voice) && all
+  }
+
+  /* ---- 2 没要就不发 ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:1', channel: 'fake', text: '今天天气不错', who: 'u1', mentionsMe: true },
+      { cfg: askedCfg() },
+    )
+    all = line(r.data && r.data.voice == null, '没要语音时不配语音', JSON.stringify(r.data?.voice)) && all
+  }
+
+  /* ---- 3 关掉总开关就不发（即使被要） ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:1', channel: 'fake', text: '发个语音', who: 'u1', mentionsMe: true },
+      { cfg: askedCfg({ voice: { enabled: false } }) },
+    )
+    all = line(r.data && r.data.voice == null, '总开关关着就不配语音', JSON.stringify(r.data?.voice)) && all
+  }
+
+  /* ---- 4 语音文本必须已经脱敏（念出来的不能是没脱敏的） ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:1', channel: 'fake', text: '发个语音', who: 'u1', mentionsMe: true },
+      { cfg: askedCfg() },
+    )
+    if (r.data?.voice) {
+      all = line(!/[A-Za-z]:\\\\/.test(r.data.voice), '语音文本里没有裸露的本机路径', r.data.voice) && all
+    } else {
+      all = line(true, '语音文本脱敏（本轮没有语音，跳过）')
+    }
+  }
+
+  /* ---- 5 通道能力声明 ---- */
+  {
+    all = line(qq.capabilities.voice === true, 'QQ 能力里 voice 打开', String(qq.capabilities.voice)) && all
+    all = line(qq.capabilities.images === true, '图片能力没被弄坏') && all
+  }
+
+  /* ---- 6 outbound 只带语音也能发 ---- */
+  {
+    const o = qq.outbound({ text: '', voice: '在的' }, { groupId: '1' })
+    all = line(o.ok === true && o.data.voice === '在的', '只有语音也算有效回复', JSON.stringify(o).slice(0, 80)) && all
+  }
+  {
+    const o = qq.outbound({ text: '', voice: '' }, { groupId: '1' })
+    all = line(o.ok === false && o.code === 'empty', '彻底空的还是不发', o.code) && all
+  }
+
+  /* ---- 7 连接层真的组成 record 段（用假合成器，不依赖真模型） ---- */
+  {
+    const { link, sent } = await makeLink(async (text) => ({ ok: true, format: 'silk', bytes: Buffer.from('SILK:' + text) }))
+    const r = await link.send({ text: '给你听', voice: '在的呀' }, { groupId: '123' })
+    await new Promise((res) => setTimeout(res, 30))
+    const frame = sent.find((x) => x?.action === 'send_group_msg')
+    const segs = frame?.params?.message
+    all = line(r.ok === true && r.data.voiced === true, '语音发出去了', JSON.stringify(r).slice(0, 80)) && all
+    all = line(Array.isArray(segs) && segs.some((s) => s.type === 'record'), '消息里带 record 段', JSON.stringify(segs).slice(0, 120)) && all
+    all = line(Array.isArray(segs) && segs.some((s) => s.type === 'text' && s.data.text === '给你听'), '文字也还在（不是只剩语音）') && all
+    const rec = segs?.find((s) => s.type === 'record')
+    all = line(typeof rec?.data?.file === 'string' && rec.data.file.startsWith('base64://'), 'record 用 base64 file 段', String(rec?.data?.file).slice(0, 20)) && all
+    link.stop()
+  }
+
+  /* ---- 8 合成失败：文字必须照发，并带出原因 ---- */
+  {
+    const { link, sent } = await makeLink(async () => ({ ok: false, code: 'error', error: '合成炸了' }))
+    const r = await link.send({ text: '文字还在', voice: '念不出来' }, { groupId: '9' })
+    await new Promise((res) => setTimeout(res, 30))
+    const frame = sent.find((x) => x?.action === 'send_group_msg')
+    all = line(r.ok === true, '合成失败不吞整条回复', JSON.stringify(r).slice(0, 80)) && all
+    all = line(r.data?.voiced === false, '标出来没有语音', String(r.data?.voiced)) && all
+    all = line(/合成炸了/.test(r.data?.voiceError ?? ''), '失败原因带上来了', r.data?.voiceError) && all
+    all = line(String(frame?.params?.message ?? '') === '文字还在', '文字照常发出去', String(frame?.params?.message)) && all
+    link.stop()
+  }
+
+  /* ---- 9 合成只出 wav 时要标注（QQ 可能不认） ---- */
+  {
+    const { link } = await makeLink(async () => ({ ok: true, format: 'wav', bytes: Buffer.from('RIFF') }))
+    const r = await link.send({ text: 'X', voice: 'Y' }, { groupId: '9' })
+    await new Promise((res) => setTimeout(res, 30))
+    all = line(r.ok === true && /wav/.test(r.data?.voiceError ?? ''), '只能出 wav 时明确标注', r.data?.voiceError) && all
+    link.stop()
+  }
+
+  /* ---- 10 voice 模块自检（30 条） ---- */
+  {
+    const v = await voice.selfTest()
+    all = line(v.ok, `语音模块自检 ${v.cases.length} 条`) && all
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4006,6 +4175,8 @@ const mode = process.argv.includes('--smoke')
                                       ? 'stage26'
                                       : process.argv.includes('--stage27')
                                         ? 'stage27'
+                                      : process.argv.includes('--stage28')
+                                        ? 'stage28'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4035,6 +4206,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage25') ok = (await stage25Test()) && ok
   if (mode === 'stage26') ok = (await stage26Test()) && ok
   if (mode === 'stage27') ok = (await stage27Test()) && ok
+  if (mode === 'stage28') ok = (await stage28Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

@@ -22,6 +22,7 @@ import * as promise from './promise.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
+import * as voice from './voice.js'
 import { isDrawRequest } from './intent.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
@@ -482,6 +483,18 @@ export async function handle(raw, opts = {}) {
     out.duplicate = finishData.duplicate
   }
   if (out.voice) out.voice = redactOutbound(out.voice, cfg)
+
+  // 6.5) 要不要配语音。只在这里**决定**，合成交给通道层（那边才有 QQ 的 silk 需求）。
+  //      放在脱敏之后：念出来的必须和发出去的文本同一份，不然会念出没脱敏的内容。
+  //      已经有 voice（模型自己指定的）就不覆盖。
+  if (!out.voice) {
+    try {
+      const dv = voice.decideVoice({ ev, text: out.text, cfg })
+      if (dv.ok) out.voice = dv.data.text
+    } catch {
+      /* 语音判断坏了不许挡住回话 */
+    }
+  }
 
   // 7) 记忆写入（阶段 2 落地）。必须 await：
   //    不 await 的话写入还在队列里，调用方立刻读会读到空 —— 踩过这个坑。

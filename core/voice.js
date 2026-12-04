@@ -319,9 +319,60 @@ export async function diagnose() {
   }
 }
 
+/* ---------------- 什么时候发语音 ---------------- */
+
+/** 允许的模式 */
+export const MODES = Object.freeze(['never', 'asked', 'sometimes'])
+
+/**
+ * 对方是不是在要语音。
+ *
+ * 这是**内容判断**，属于她自己的说话策略，所以放在 core 里；
+ * 不是通道概念（QQ 还是 web 都适用）。
+ */
+export const ASK_RE = /((发|来|整|换|用)(个|条|段|一句|一下)?.{0,2}语音|语音(回复|说|答)|说句话|说一句|念一下|念给我|听听你的?声音|用声音)/
+
+/**
+ * 决定「这条回复要不要配语音」。
+ *
+ * 纯函数，随机源可注入 —— 否则测试没法断言 sometimes 模式。
+ *
+ * @param {{ev?:object, text?:string, cfg?:object, rnd?:()=>number}} req
+ * @returns {{ok:boolean, code?:string, data?:{text:string}}}
+ */
+export function decideVoice(req = {}) {
+  const v = req.cfg?.voice ?? {}
+  const text = String(req.text ?? '')
+  if (v.enabled === false) return { ok: false, code: 'disabled' }
+  if (!text.trim()) return { ok: false, code: 'empty' }
+
+  const mode = MODES.includes(v.mode) ? v.mode : 'asked'
+  if (mode === 'never') return { ok: false, code: 'mode-never' }
+
+  if (mode === 'asked') {
+    const asked = req.ev?.wantsVoice === true || ASK_RE.test(String(req.ev?.text ?? ''))
+    if (!asked) return { ok: false, code: 'not-asked' }
+  }
+
+  if (mode === 'sometimes') {
+    const p = Number(v.chance)
+    const chance = Number.isFinite(p) && p > 0 && p <= 1 ? p : 0.15
+    const rnd = typeof req.rnd === 'function' ? req.rnd : Math.random
+    if (rnd() >= chance) return { ok: false, code: 'chance' }
+  }
+
+  // 太长不念：语音条几分钟长没人听，合成也慢
+  const cap = Number(v.maxChars) || MAX_CHARS
+  const clean = cleanForSpeech(text).slice(0, cap)
+  if (!clean) return { ok: false, code: 'empty' }
+  return { ok: true, data: { text: clean } }
+}
+
 /** 自检 */
 export async function selfTest() {
   const cases = []
+  /** 断言小工具：这块用得多，省得每处都写 push */
+  const c = (name, pass, got) => cases.push({ name, pass, got })
 
   // ---- 文本清理 ----
   {
@@ -402,6 +453,29 @@ export async function selfTest() {
     const r = await wavToSilk(Buffer.from('RIFF_not_really_a_wav'))
     // 有 silk 时应报编码失败，没 silk 时应报没装 —— 两种都必须 ok:false
     cases.push({ name: 'silk 编码失败如实报（不假装成功）', pass: r.ok === false, got: r.code })
+  }
+
+  // ---- 什么时候发语音 ----
+  {
+    const on = { voice: { enabled: true, mode: 'asked' } }
+    c('被明确要语音时发', decideVoice({ ev: { text: '发个语音' }, text: '在的', cfg: on }).ok === true)
+    c('wantsVoice 标记也算要', decideVoice({ ev: { wantsVoice: true, text: '嗯' }, text: '在的', cfg: on }).ok === true)
+    c('没要就不发', decideVoice({ ev: { text: '今天天气不错' }, text: '是啊', cfg: on }).code === 'not-asked')
+    c('never 模式一条都不发', decideVoice({ ev: { text: '发语音' }, text: '在', cfg: { voice: { mode: 'never' } } }).code === 'mode-never')
+    c('关掉总开关就不发', decideVoice({ ev: { text: '发语音' }, text: '在', cfg: { voice: { enabled: false } } }).code === 'disabled')
+    // sometimes：随机源可注入，才能断言
+    const some = { voice: { enabled: true, mode: 'sometimes', chance: 0.5 } }
+    c('sometimes 掷中时发', decideVoice({ text: '在', cfg: some, rnd: () => 0.1 }).ok === true)
+    c('sometimes 没掷中不发', decideVoice({ text: '在', cfg: some, rnd: () => 0.9 }).code === 'chance')
+    c('chance 非法时用默认 0.15', decideVoice({ text: '在', cfg: { voice: { mode: 'sometimes', chance: 'x' } }, rnd: () => 0.5 }).code === 'chance')
+    // 空文本别白合成
+    c('空回复不配语音', decideVoice({ ev: { text: '发语音' }, text: '   ', cfg: on }).code === 'empty')
+    // 太长要截
+    const long = decideVoice({ ev: { text: '发语音' }, text: '白饭'.repeat(300), cfg: { voice: { mode: 'asked', maxChars: 20 } } })
+    c('太长会截断', long.ok === true && long.data.text.length <= 20, String(long.data?.text?.length))
+    // 标记语言要清掉，别把 [[sticker]] 念出来
+    const dirty = decideVoice({ ev: { text: '发语音' }, text: '在的[[sticker:auto]]', cfg: on })
+    c('语音文本也清理标记', dirty.data?.text === '在的', dirty.data?.text)
   }
 
   return { ok: cases.every((c) => c.pass), cases }

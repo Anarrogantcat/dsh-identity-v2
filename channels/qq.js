@@ -117,9 +117,10 @@ export function toChannelEvent(raw = {}) {
 export function outbound(reply = {}, where = {}) {
   const text = String(reply.text ?? '')
   const media = Array.isArray(reply.media) ? reply.media : []
+  const voice = reply.voice ? String(reply.voice) : ''
 
-  // 有图没字也算有效回复；有字没图是最常见的情况
-  if (!text.trim() && media.length === 0) {
+  // 有图没字也算有效回复；只有语音也算（语音就是她说的话）
+  if (!text.trim() && media.length === 0 && !voice.trim()) {
     return { ok: false, code: 'empty', error: '空回复不发' }
   }
 
@@ -154,16 +155,18 @@ export function outbound(reply = {}, where = {}) {
       parts: Array.isArray(reply.parts) && reply.parts.length ? reply.parts : (text ? [text] : []),
       // 图单独给一份，连接层按顺序「先图后字」或「先字后图」都行
       images,
+      // 要念的话。合成在连接层做（那里才知道 QQ 要 silk 还是 wav）
+      voice: voice || null,
       replyTo: reply.replyTo ?? null,
     },
   }
 }
 
-/** 通道能力：QQ 支持图片，语音要看部署，先保守 */
+/** 通道能力：QQ 支持图片和语音（语音要本机合成，见 core/voice.js） */
 export const capabilities = Object.freeze({
   ...defaultCapabilities(),
   images: true,
-  voice: false,
+  voice: true,
   recall: true,
   react: false,
 })

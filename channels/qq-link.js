@@ -318,15 +318,50 @@ export function createLink(opts = {}) {
     const action = o.data.target.type === 'group' ? ACTIONS.sendGroup : ACTIONS.sendPrivate
     const images = Array.isArray(o.data.images) ? o.data.images.filter(Boolean) : []
 
+    // 语音：本机合成成 silk 再发。合成失败**不许**把整条回复吞掉 ——
+    // 文字照发，只是没有声音，并且把原因带回去（调用方/审计能看到）。
+    let record = ''
+    let voiceError = ''
+    if (o.data.voice) {
+      try {
+        const sp = typeof opts.speak === 'function'
+          ? opts.speak
+          : (await import('../core/voice.js')).speak
+        const r = await sp(o.data.voice, { cfg })
+        if (r?.ok && r.bytes) {
+          const buf = Buffer.isBuffer(r.bytes) ? r.bytes : Buffer.from(r.bytes)
+          // OneBot v11 语音段：{ type:'record', data:{ file } }
+          record = `base64://${buf.toString('base64')}`
+          if (r.format !== 'silk') {
+            // 只能出 wav 时如实标注：QQ 不认 wav，但至少让上层知道发生了什么
+            voiceError = `语音只合成出 ${r.format ?? '未知格式'}，QQ 可能不识别`
+          }
+        } else {
+          voiceError = r?.error ?? '语音合成没返回音频'
+        }
+      } catch (err) {
+        voiceError = `语音合成失败：${err?.message ?? err}`
+      }
+      if (voiceError) {
+        try {
+          const { audit } = await import('../core/infra/audit.js')
+          void audit('voice.fail', { stage: 'send', error: voiceError.slice(0, 120), eventClass: 'decision' })
+        } catch {
+          /* 记不上审计也不能挡住发送 */
+        }
+      }
+    }
+
     let message
-    if (images.length) {
-      // 有图：组成消息段数组。文字在前、图在后，读起来自然
+    if (images.length || record) {
+      // 有媒体：组成消息段数组。文字在前、语在图前、图在后，读起来自然
       const segs = []
       if (o.data.text) segs.push({ type: 'text', data: { text: o.data.text } })
+      if (record) segs.push({ type: 'record', data: { file: record } })
       for (const f of images) segs.push({ type: 'image', data: { file: f } })
       message = segs
     } else {
-      // 没图：保持旧行为，纯字符串
+      // 没媒体：保持旧行为，纯字符串
       message = o.data.text
     }
 
@@ -341,7 +376,13 @@ export function createLink(opts = {}) {
       const res = await call(action, params)
       return {
         ok: true,
-        data: { messageId: res?.message_id ?? null, images: images.length, raw: res },
+        data: {
+          messageId: res?.message_id ?? null,
+          images: images.length,
+          voiced: Boolean(record),
+          voiceError,
+          raw: res,
+        },
       }
     } catch (err) {
       return { ok: false, code: 'error', error: String(err?.message ?? err) }
