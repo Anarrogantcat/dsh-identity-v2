@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "description": "大肥鱼：有灵魂的 AI 鲸鱼娘。core/ 不认识任何通道，channels/ 只做翻译。",
-  "main": "./core/mind.js",
+  "main": "./index.js",
   "exports": {
-    ".": "./core/mind.js",
+    ".": "./index.js",
     "./client": "./client.js"
   },
   "scripts": {

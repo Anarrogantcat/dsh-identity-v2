@@ -179,14 +179,45 @@ window.__ModuleLoader__.load({
     /* ---------------- 主面板 ---------------- */
 
     /**
-     * 主面板：只读。
+     * 数据通道。
      *
-     * 数据来自宿主侧的 dashboardSummary（core/dashboard.js），一次取齐。
-     * 这里不做「每张卡一个请求」—— 那样一屏四种 loading 态，某个挂了整块白掉。
+     * 早先这里读 window.__DSH_IDENTITY__，设想的是「服务端挂个全局」。
+     * 但插件跑在另一个进程里，它够不着浏览器里的 window ——
+     * 没有任何机制能跨进程塞一个全局进来。那是凭空发明的接口，
+     * 所以面板一直显示「数据通道还没接上」，而且没坏可修。
      *
-     * 拿不到数据时显示「取不到」而不是 0：
-     * 把 null 当 0 会让人以为「真的没有」，比空白更误导。
+     * 真通道是宿主给的 webServer 路由（index.js 里挂的两条）。
+     * 用相对路径 fetch，同源，不用管端口。
      */
+    const DATA_PATH = '/identity-data'
+    const DANGER_PATH = '/identity-danger'
+
+    /** 取一次面板数据。失败一律返回 {ok:false,error}，不抛 */
+    async function fetchSummary() {
+      try {
+        const r = await fetch(DATA_PATH, { method: 'GET', headers: { accept: 'application/json' } })
+        if (!r.ok) return { ok: false, error: `面板接口返回 ${r.status}` }
+        return await r.json()
+      } catch (e) {
+        // 路由没挂（插件没起来/宿主没给 webServer）时就是这里
+        return { ok: false, error: `连不上面板接口：${(e && e.message) || e}` }
+      }
+    }
+
+    /** 提交一个危险操作。确认逻辑在服务端再判一次，前端过的不算数 */
+    async function postDanger(body) {
+      try {
+        const r = await fetch(DANGER_PATH, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body || {}),
+        })
+        if (!r.ok) return { ok: false, error: `操作接口返回 ${r.status}` }
+        return await r.json()
+      } catch (e) {
+        return { ok: false, error: `连不上操作接口：${(e && e.message) || e}` }
+      }
+    }
     function IdentityPanel() {
       const [phase, setPhase] = React.useState('loading')
       const [sum, setSum] = React.useState(null)
@@ -198,18 +229,17 @@ window.__ModuleLoader__.load({
         setErr(null)
         started.current = Date.now()
 
-        // 数据通道：宿主把 dashboardSummary 挂在 window.__DSH_IDENTITY__ 上，
-        // 由服务端半边注入。没注入就如实说没有，不编数据。
-        const api = typeof window !== 'undefined' ? window.__DSH_IDENTITY__ : null
-        if (!api || typeof api.dashboardSummary !== 'function') {
-          setSum({ missing: true })
-          setPhase('ready')
-          return
-        }
         let alive = true
-        Promise.resolve(api.dashboardSummary({}))
+        fetchSummary()
           .then((r) => {
             if (!alive) return
+            // 路由没挂 / 插件没起来：这不是「数据为空」，是「没通道」。
+            // 两者必须分开显示，否则人会以为她真的什么都没做。
+            if (r && r.code === 'not_configured') {
+              setSum({ missing: true })
+              setPhase('ready')
+              return
+            }
             if (r && r.ok && r.data) {
               setSum(r.data)
               setPhase('ready')
@@ -247,8 +277,8 @@ window.__ModuleLoader__.load({
           h('h1', { className: 'idn2-h1' }, LABEL),
           h('p', { className: 'idn2-sub' }, '状态总览 · 只读，要改去设置页'),
           h(Empty, {
-            title: '数据通道还没接上',
-            hint: '面板要读宿主的 dashboardSummary；这一步等通道注入后才能显示真数据',
+            title: '面板接口还没接上',
+            hint: '插件里挂面板路由失败了（宿主没给 webServer）。看日志里那行 [identity] 就知道原因',
             action: '重新检查',
             onAction: load,
           }))
@@ -340,12 +370,7 @@ window.__ModuleLoader__.load({
       const [done, setDone] = React.useState('')
 
       const run = () => {
-        const api = typeof window !== 'undefined' ? window.__DSH_IDENTITY__ : null
-        if (!api || typeof api.danger !== 'function') {
-          setDone('危险操作通道还没接上')
-          return
-        }
-        Promise.resolve(api.danger({ action: it.action, typed }))
+        Promise.resolve(postDanger({ action: it.action, typed }))
           .then((r) => setDone(r && r.ok ? '已执行' : ((r && r.error) || '没执行')))
           .catch((e) => setDone(String((e && e.message) || e)))
       }

@@ -2451,11 +2451,14 @@ export async function stage19Test() {
     /* ---- 5 客户端确实读了真数据通道 ---- */
     {
       const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-      all = line(/__DSH_IDENTITY__/.test(src), '客户端读 __DSH_IDENTITY__ 通道') && all
-      all = line(/dashboardSummary/.test(src), '客户端调 dashboardSummary') && all
+      // 阶段 19 当时写的是 window.__DSH_IDENTITY__（全局注入的设想）。
+      // 阶段 24 查出来那个全局跨进程根本够不着，改成 HTTP 路由了 ——
+      // 断言跟着改成真实现了会走的路，不是改断言去迁就。
+      all = line(/identity-data/.test(src), '客户端走面板路由（阶段 24 修正）') && all
+      all = line(/fetch\(/.test(src), '客户端用 fetch 取数') && all
 
       // 缺通道时必须明说「没接上」，不许静静显示空卡片
-      all = line(/数据通道还没接上/.test(src), '缺通道时明确告知（不装成正常但空）') && all
+      all = line(/没接上/.test(src), '缺通道时明确告知（不装成正常但空）') && all
 
       // 取不到 vs 0 要分开
       all = line(/取不到/.test(src), '取不到显示「取不到」而不是 0') && all
@@ -3012,6 +3015,247 @@ export async function stage23Test() {
   return all
 }
 
+/* ---------------- 阶段 24：插件入口 + 面板数据通道 ---------------- */
+export async function stage24Test() {
+  console.log('\n[阶段 24 验收：插件入口 + 面板数据通道]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const P = await import('../index.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 入口形状：宿主认的三样必须有 ---- */
+    {
+      all = line(typeof P.name === 'string' && P.name.length > 0, '导出了 name', P.name) && all
+      all = line(Array.isArray(P.inject), '导出了 inject（数组）') && all
+      all = line(P.inject.includes('webServer'), 'inject 里要了 webServer（面板路由靠它）', P.inject.join(',')) && all
+      all = line(typeof P.apply === 'function', '导出了 apply') && all
+      all = line(typeof P.default === 'function', '默认导出也是 apply（两种加载方式都认）') && all
+    }
+
+    /* ---- 2 package.json 的 main 必须指向入口 ---- */
+    {
+      const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+      all = line(/index\.js$/.test(pkg.main), 'main 指向 index.js 而不是 core/mind.js', pkg.main) && all
+      all = line(/index\.js$/.test(pkg.exports?.['.'] ?? ''), 'exports["."] 也是入口', pkg.exports?.['.']) && all
+    }
+
+    /* ---- 3 造一个假宿主，跑 apply ---- */
+    const mkCtx = (opts = {}) => {
+      const routes = new Map()
+      const llmSvc = opts.noLlm
+        ? null
+        : {
+            async *stream() {
+              yield { type: 'text-delta', text: 'x' }
+            },
+          }
+      const webServer = opts.noWebServer
+        ? null
+        : {
+            register({ path, handler }) {
+              routes.set(path, handler)
+              return () => routes.delete(path)
+            },
+          }
+      const ctx = {
+        logger: { error() {}, log() {}, info() {} },
+        webServer: webServer ?? undefined,
+        inject(_services, cb) {
+          cb({ webServer: webServer ?? undefined, llm: llmSvc ?? undefined, get: (n) => (n === 'webServer' ? webServer : n === 'llm' ? llmSvc : undefined) })
+        },
+        effect() {},
+      }
+      return { ctx, routes }
+    }
+
+    {
+      const { ctx, routes } = mkCtx()
+      const r = await P.apply(ctx, {})
+      all = line(r.ok === true, '假宿主下 apply 成功', JSON.stringify(r.problems)) && all
+      all = line(r.started.includes('routes'), '路由挂上了', r.started.join('|')) && all
+      all = line(r.started.includes('llm'), '模型通道也接上了', r.started.join('|')) && all
+      all = line(routes.has(P.DATA_PATH), '面板路由在', [...routes.keys()].join(',')) && all
+      all = line(routes.has(P.DANGER_PATH), '危险操作路由在', [...routes.keys()].join(',')) && all
+    }
+
+    /* ---- 4 面板路由真的返回 dashboardSummary 的数据 ---- */
+    {
+      const { ctx, routes } = mkCtx()
+      await P.apply(ctx, {})
+      const handler = routes.get(P.DATA_PATH)
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      await handler({ method: 'GET' }, res)
+      const j = JSON.parse(res.body)
+      all = line(res.code === 200, '面板路由回 200', String(res.code)) && all
+      all = line(j.ok === true, '面板数据 ok', String(j.ok)) && all
+      const keys = Object.keys(j.data ?? {})
+      all = line(keys.includes('status') && keys.includes('today') && keys.includes('memory'), '数据里有 status/today/memory', keys.join(',')) && all
+      all = line(keys.includes('sources'), '数据里有 sources（能看出哪项没取到）', keys.join(',')) && all
+    }
+
+    /* ---- 5 面板路由的方法与异常 ---- */
+    {
+      const { ctx, routes } = mkCtx()
+      await P.apply(ctx, {})
+      const handler = routes.get(P.DATA_PATH)
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      await handler({ method: 'POST' }, res)
+      all = line(res.code === 405, '面板路由只收 GET（POST 回 405）', String(res.code)) && all
+    }
+
+    /* ---- 6 dashboardSummary 自己炸了，也不许把接口打成 500 ---- */
+    {
+      const routes = new Map()
+      const ws = {
+        register({ path, handler }) {
+          routes.set(path, handler)
+          return () => {}
+        },
+      }
+      const ctx = {
+        logger: { error() {}, log() {} },
+        inject(_s, cb) {
+          cb({ webServer: ws, get: () => ws })
+        },
+        effect() {},
+      }
+      const m = P.mountRoutes(ctx, {
+        getSummary: async () => {
+          throw new Error('数据库炸了')
+        },
+      })
+      all = line(m.ok === true, '自定 getter 也能挂') && all
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      await routes.get(P.DATA_PATH)({ method: 'GET' }, res)
+      const j = JSON.parse(res.body)
+      // 200 + ok:false 比 500 好：前端能走「错误态并显示原因」，500 只会说「取不到」
+      all = line(res.code === 200 && j.ok === false, '取数抛错时回 200 + ok:false', `${res.code}/${j.ok}`) && all
+      all = line(/数据库炸了/.test(j.error), '错误原因带出来了', j.error) && all
+    }
+
+    /* ---- 7 没有 webServer 时如实报，且不抛 ---- */
+    {
+      const { ctx } = mkCtx({ noWebServer: true })
+      const r = await P.apply(ctx, {})
+      all = line(r.ok === false, '没有 webServer 时 apply 报不完整') && all
+      all = line(r.problems.some((p) => /webServer/.test(p)), '问题里点名 webServer', r.problems.join('|')) && all
+    }
+
+    /* ---- 8 没有 llm 时也如实报，但不影响路由 ---- */
+    {
+      const { ctx, routes } = mkCtx({ noLlm: true })
+      const r = await P.apply(ctx, {})
+      all = line(r.started.includes('routes'), '没有 llm 时面板路由照常挂') && all
+      all = line(r.problems.some((p) => /llm/.test(p)), '问题里点名 llm', r.problems.join('|')) && all
+      all = line(routes.has(P.DATA_PATH), '面板路由确实在') && all
+    }
+
+    /* ---- 9 危险操作：没执行器时诚实拒绝，不假装成功 ---- */
+    {
+      const { ctx, routes } = mkCtx()
+      await P.apply(ctx, {})
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      const req = { method: 'POST', on(e, f) { if (e === 'end') f(); }, }
+      await routes.get(P.DANGER_PATH)(req, res)
+      const j = JSON.parse(res.body)
+      // 这是重点：没接执行器就必须 ok:false。
+      // 假装成功的话，人以为记忆真清了，其实什么都没发生。
+      all = line(j.ok === false, '没执行器时不假装成功', String(j.ok)) && all
+      all = line(j.code === 'not_configured', '拒绝码是 not_configured', j.code) && all
+    }
+
+    /* ---- 10 危险操作：有执行器时会转过去，且真判确认词 ---- */
+    {
+      const routes = new Map()
+      const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+      let got = null
+      const m = P.mountRoutes(
+        { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }), effect() {} },
+        {
+          getSummary: async () => ({ ok: true, data: {} }),
+          getDanger: async (body) => {
+            got = body
+            return { ok: true, done: true }
+          },
+        },
+      )
+      all = line(m.ok === true, '带执行器也能挂') && all
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      const payload = JSON.stringify({ action: 'memory.clear', typed: '确认' })
+      const req = {
+        method: 'POST',
+        on(e, f) {
+          if (e === 'data') f(Buffer.from(payload))
+          if (e === 'end') f()
+        },
+      }
+      await routes.get(P.DANGER_PATH)(req, res)
+      const j = JSON.parse(res.body)
+      all = line(j.ok === true, '执行器结果透传', res.body.slice(0, 40)) && all
+      all = line(got && got.action === 'memory.clear' && got.typed === '确认', '请求体解析正确', JSON.stringify(got)) && all
+    }
+
+    /* ---- 11 坏 JSON 不许崩 ---- */
+    {
+      const routes = new Map()
+      const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+      const m = P.mountRoutes(
+        { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }) },
+        { getSummary: async () => ({ ok: true }), getDanger: async () => ({ ok: true }) },
+      )
+      void m
+      const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
+      const req = {
+        method: 'POST',
+        on(e, f) {
+          if (e === 'data') f(Buffer.from('{不是json'))
+          if (e === 'end') f()
+        },
+      }
+      await routes.get(P.DANGER_PATH)(req, res)
+      const j = JSON.parse(res.body)
+      all = line(j.ok === false && j.code === 'bad_request', '坏 JSON 回 bad_request', j.code) && all
+    }
+
+    /* ---- 12 客户端不许再依赖那个不存在的全局 ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+      all = line(!/__DSH_IDENTITY__/.test(code), '客户端不再读 window.__DSH_IDENTITY__（跨进程够不着）') && all
+      all = line(/identity-data/.test(code), '客户端走面板路由') && all
+      all = line(/identity-danger/.test(code), '客户端走危险操作路由') && all
+      all = line(/fetch\(/.test(code), '用的是 fetch') && all
+    }
+
+    /* ---- 13 路径两边必须完全一致（改一边忘了另一边就是空面板） ---- */
+    {
+      const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+      all = line(src.includes(P.DATA_PATH), '客户端路径与服务端一致（面板）', P.DATA_PATH) && all
+      all = line(src.includes(P.DANGER_PATH), '客户端路径与服务端一致（危险操作）', P.DANGER_PATH) && all
+    }
+
+    /* ---- 14 apply 里出现异常也不许往外抛（抛了整个插件加载失败） ---- */
+    {
+      const broken = {
+        logger: { error() {}, log() {} },
+        inject() {
+          throw new Error('宿主 inject 炸了')
+        },
+        effect() {},
+      }
+      const r = await P.apply(broken, {})
+      all = line(typeof r === 'object' && r !== null, 'apply 在最坏的宿主下也返回对象而不是抛') && all
+      all = line(Array.isArray(r.problems) && r.problems.length > 0, '这种情况会有问题记录', r.problems.join('|')) && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -3066,6 +3310,8 @@ if (isMain) {
                               ? 'stage22'
                               : process.argv.includes('--stage23')
                                 ? 'stage23'
+                                : process.argv.includes('--stage24')
+                                  ? 'stage24'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -3091,6 +3337,7 @@ if (isMain) {
   if (mode === 'stage21') ok = (await stage21Test()) && ok
   if (mode === 'stage22') ok = (await stage22Test()) && ok
   if (mode === 'stage23') ok = (await stage23Test()) && ok
+  if (mode === 'stage24') ok = (await stage24Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

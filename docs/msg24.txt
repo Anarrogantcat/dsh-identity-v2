@@ -1,0 +1,42 @@
+阶段 24：插件入口 + 面板数据通道
+
+这一步挖出来的问题比「dashboardSummary 没注入」严重得多。
+
+index.js（新，插件入口）
+  之前 v2 根本没有这个文件。package.json 的 main 指向 core/mind.js，
+  而它只导出 handle/health，没有 name / inject / apply。
+  宿主拿到它什么也做不了 —— 插件压根不会被加载。
+  所以「客户端读不到数据」不是少挂一个字段，是整个插件没醒。
+
+  补齐：name / inject(['webServer','llm']) / apply(ctx) / export default
+
+两条路由
+  GET  /identity-data     → dashboardSummary，主面板的数据源
+  POST /identity-danger   → 危险操作执行器（暂时还没接，会诚实拒绝）
+
+client.js 差点又踩一个坑
+  原先读 window.__DSH_IDENTITY__，设想「服务端挂个全局」。
+  但插件跑在另一个进程里，它够不着浏览器里的 window ——
+  没有任何机制能跨进程塞全局进去。这个接口是凭空发明的，
+  所以面板永远显示「数据通道还没接上」，而且没坏可修。
+  改成 fetch 相对路径（宿主 webServer 路由，同源，不管端口）。
+
+五条不许退让的细节
+  1 dashboardSummary 自己炸了，回 200 + ok:false + 原因，不打死 500
+    500 前端只能说「取不到」，200+原因能说「数据库炸了」
+  2 没 webServer / 没 llm：各自点名报出来，互不牵连
+  3 apply 里任何异常都不往外抛
+    抛了就是整个插件加载失败，主人连侧栏图标都看不到
+  4 危险操作没有执行器时**必须 ok:false**
+    假装成功比拒绝更坏：人以为记忆真清了
+  5 客户端与服务端路径必须一致
+    改一边忘另一边 = 空面板，而且不报错
+
+改了两条旧断言
+  stage19 的「客户端读 __DSH_IDENTITY__」和「客户端调 dashboardSummary」
+  测的正是那个假接口。改成测真路由（identity-data + fetch），
+  不是改断言迁就代码，是那个接口本身被证伪了。
+
+测试
+  test/harness.js 新增 stage24Test，40 条
+  二十四套连跑全绿
