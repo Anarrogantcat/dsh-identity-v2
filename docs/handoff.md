@@ -112,7 +112,7 @@ draw.baseModel = Krea2RedMix3.0-ComfyUI-nvfp4.safetensors
 
 ## 五、下一段会话从哪开始
 
-**阶段 0~10 全部做完。管道通了，水还没通。**
+**阶段 0~12 全部做完。管道通了，水也通了。**
 
 ### 已经能跑通的
 
@@ -129,28 +129,50 @@ QQ 连接层（真 WebSocket 连 NapCat，断线重连、backlog、echo 确认�
 bootstrap（四个 tick 全接上 + 连接 + 数据源 + scheduler 启停）
 忙闲守卫（打游戏/全屏时不做重任务，PowerShell 探测，真机验过）
 配置迁移（旧 settings.json → 新 config.json，备份 + 密钥不打印）
+生图整条链（角色锁定 → 提示词 → 工作流注入 → 排队 → ComfyUI → 取文件）
+```
+
+### 生图这一段的关键决定（别改回去）
+
+```
+1  工作流按 class_type 认节点，不按节点 ID
+   旧库 JSON 是界面导出的，ID 一变替换就静默失配 → 画错人。
+2  正负提示词顺着采样器的 positive/negative 连线找，不猜
+3  模板里没有 LoRA 节点时自己插标准 LoraLoader
+   rgthree 的 Power Lora Loader 是动态节点，凭空写 lora_1 是猜内部结构，
+   猜错不报错只是不生效 —— 比报错难受得多。
+4  插 LoRA 时必须连槽位一起比（id:slot），只比 id 会把 checkpoint 的
+   vae:["1",2] 也接到 LoRA 上，ComfyUI 报类型不匹配还指不回这里。
+5  排队前问一次 ComfyUI 的 /queue
+   本地计数看不见别人在界面里出的图，也看不见上次超时中断的残留。
+   /queue 挂了默认放行（fail-open），不能让端点故障把生图整个停摆。
+6  私聊额度独立（perUserPerDayDm，默认 50 比群的 20 宽）
+   群额度用光不该连带私聊；私聊也不吃「每群每小时」那条。
 ```
 
 ### 还没做的（按优先级）
 
 ```
 1  llm.transport 真实实现         现在只有接口和假通道，没有真发 HTTP 的东西
-2  生图模块本身                    只有「能不能跑」的判断，没有 comfyui 调用
-3  从 dsh-qqbot-refine 迁真业务    绑定白名单/语音/画图队列仍在旧库
-4  迁移脚本接进 CLI                逻辑好了，没有入口命令
+2  从 dsh-qqbot-refine 迁真业务    绑定白名单/语音/画图队列仍在旧库
+3  迁移脚本接进 CLI                逻辑好了，没有入口命令
+4  QQ 指令层                       qq-commands.js 77KB 一行没动
+5  UI（阶段 8）                    零文件，方案在 refactor-plan-v9 §5.5
+6  生图接进 mind.handle            「画你」现在还被当成普通聊天
 ```
 
 ### 接手前必须先确认的
 
 ```bash
 cd "D:\AI\DeepSeek Harness Workspace\dsh-identity-v2"
-for s in --smoke --stage1 --stage2 --stage3 --stage4 --stage5 --stage6 --stage7 --stage8 --stage9 --stage10; do
+for s in --smoke --stage1 --stage2 --stage3 --stage4 --stage5 --stage6 \
+         --stage7 --stage8 --stage9 --stage10 --stage11 --stage12; do
   node test/harness.js $s
 done
 node docs/check-plan.cjs
 ```
 
-**十一套必须连跑三轮都全绿**再动手。
+**十三套必须连跑三轮都全绿**再动手（2026-12-05 实测已连跑两轮全绿）。
 taskguard 与写队列是进程级单例，早年反复出现「单独跑通、连跑挂」，
 根因是 fire-and-forget 的写盘晚于 reset 落盘，把已清的状态又写回来。
 现在 `resetGuard` 先 `await chain` 再写空状态，这个顺序不能改。

@@ -59,6 +59,51 @@ export const MAPPINGS = Object.freeze([
       c.llm.model = String(v)
     },
   },
+  /* ---- 生图：旧 draw 段 → 新 draw 段 ---- */
+  {
+    id: 'draw.enabled',
+    from: (old) => old?.draw?.enabled,
+    to: (c, v) => {
+      if (typeof v === 'boolean') c.draw.enabled = v
+    },
+  },
+  {
+    // 旧库叫 server/endpoint/baseUrl 都有，统一收
+    id: 'draw.serviceUrl',
+    from: (old) => old?.draw?.serviceUrl ?? old?.draw?.comfyUrl ?? old?.draw?.baseUrl ?? old?.comfyui?.url,
+    to: (c, v) => {
+      c.draw.serviceUrl = String(v)
+    },
+  },
+  {
+    id: 'draw.characterLoraKrea2',
+    from: (old) => old?.draw?.characterLoraKrea2 ?? old?.draw?.baseModel,
+    to: (c, v) => {
+      c.draw.characterLoraKrea2 = String(v)
+    },
+  },
+  {
+    id: 'draw.characterTrigger',
+    from: (old) => old?.draw?.characterTrigger ?? old?.draw?.trigger,
+    to: (c, v) => {
+      c.draw.characterTrigger = String(v)
+    },
+  },
+  {
+    id: 'draw.workflowFile',
+    from: (old) => old?.draw?.workflowFile ?? old?.draw?.workflowPath,
+    to: (c, v) => {
+      c.draw.workflowFile = String(v)
+    },
+  },
+  {
+    id: 'draw.timeoutMs',
+    from: (old) => old?.draw?.timeoutMs ?? old?.draw?.timeout,
+    to: (c, v) => {
+      const n = Number(v)
+      if (Number.isFinite(n) && n > 0) c.draw.timeoutMs = n
+    },
+  },
 ])
 
 /**

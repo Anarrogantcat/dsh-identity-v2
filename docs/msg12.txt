@@ -1,0 +1,24 @@
+阶段 12：工作流注入 + ComfyUI 真实队列 + 私聊生图
+
+工作流不再照搬旧库的界面导出 JSON：
+- capability/workflow.js 按 class_type 认节点，不认节点 ID
+  正负提示词顺着采样器连线找；模板缺 LoRA 时自己插标准 LoraLoader
+- rgthree 的 Power Lora Loader 是动态节点，不去猜它的 lora_N 私有槽位
+- 插 LoRA 时连槽位一起比（id:slot），否则会把 checkpoint 的
+  vae 连线也接到 LoRA 上，ComfyUI 报类型不匹配且指不回这里
+  （这条是拿 sd15_txt2img.json 真跑才暴露的）
+
+排队补上 ComfyUI 真实队列：
+- submit 前问一次 /queue，本地计数看不见别人在界面里出的图
+- /queue 挂了默认放行（fail-open），不让端点故障把生图整个停摆
+- maxRemoteBusy=0 可整体关掉远端查询
+
+私聊生图：
+- perUserPerDayDm 独立额度（默认 50，群聊 20）
+- 私聊不吃每群每小时限流
+- dmEnabled 单独开关
+
+配置补 draw 段；迁移脚本补旧 draw 字段映射
+（原来那条「生图暂不搬」的断言已随新结构一起改掉）
+
+测试：新增阶段 12 验收，13 套连跑两轮全绿

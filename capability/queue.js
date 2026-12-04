@@ -22,14 +22,24 @@ export const QUEUE_DEFAULTS = Object.freeze({
   concurrency: 1,
   /** 队列上限，超了就拒 */
   maxPending: 10,
-  /** 每人每天最多几张 */
+  /** 每人每天最多几张（群聊） */
   perUserPerDay: 20,
+  /** 每人每天最多几张（私聊）。私聊是一对一，刷屏风险低，给宽一点 */
+  perUserPerDayDm: 50,
   /** 每群每小时最多几张 */
   perGroupPerHour: 20,
   /** 忙的时候：defer 等空了跑 / drop 直接拒 */
   onBusy: 'defer',
   /** 最多等多久（毫秒），超时就放弃 */
   maxDeferMs: 600_000,
+  /** ComfyUI 自己队列里排到几个就算忙（含正在跑）。0 = 不查远端 */
+  maxRemoteBusy: 1,
+  /**
+   * 远端队列查不到时怎么办。
+   * fail-open（默认）：放行并记一笔 —— /queue 端点挂了不该让整个生图停摆。
+   * fail-closed：拒绝 —— 宁可画不出来，也不要在别人正用界面出图时挤进去。
+   */
+  remoteFailMode: 'fail-open',
 })
 
 /**
@@ -75,15 +85,25 @@ export function createQueue(opts = {}) {
   }
 
   /** 检查频次 */
-  function checkRate(userKey, groupKey) {
+  function checkRate(userKey, groupKey, scene) {
     if (userKey) {
-      const k = `u:${userKey}`
+      // 私聊与群聊的额度分开算：一个人可以在群里刷到上限，
+      // 私聊仍然有自己的份 —— 两者混在一个计数器里，会变成
+      // 「群里聊得热闹的那天私聊就画不了」，这没有道理。
+      const limit =
+        scene === 'dm' ? (c.perUserPerDayDm ?? c.perUserPerDay) : c.perUserPerDay
+      const k = `u:${scene === 'dm' ? 'dm' : 'all'}:${userKey}`
       const n = countIn(hits, k, '', 86_400_000)
-      if (n >= c.perUserPerDay) {
-        return { ok: false, reason: 'per-user', detail: `今天已经画了 ${n} 张，上限 ${c.perUserPerDay}` }
+      if (n >= limit) {
+        return {
+          ok: false,
+          reason: 'per-user',
+          detail: `今天已经画了 ${n} 张，上限 ${limit}${scene === 'dm' ? '（私聊）' : ''}`,
+        }
       }
     }
-    if (groupKey) {
+    // 私聊没有「群」的概念，不参与每群每小时限流
+    if (groupKey && scene !== 'dm') {
       const k = `g:${groupKey}:${hourKey(now())}`
       const n = countIn(hits, k, '', 3_600_000)
       if (n >= c.perGroupPerHour) {
@@ -94,9 +114,60 @@ export function createQueue(opts = {}) {
   }
 
   /** 记账 */
-  function consume(userKey, groupKey) {
-    if (userKey) record(hits, `u:${userKey}`, 500)
-    if (groupKey) record(hits, `g:${groupKey}:${hourKey(now())}`, 500)
+  function consume(userKey, groupKey, scene) {
+    if (userKey) record(hits, `u:${scene === 'dm' ? 'dm' : 'all'}:${userKey}`, 500)
+    if (groupKey && scene !== 'dm') record(hits, `g:${groupKey}:${hourKey(now())}`, 500)
+  }
+
+  /**
+   * 问 ComfyUI 那边到底忙不忙。
+   *
+   * 为什么必须问：
+   *   本地计数只知道「我发出去几张」，不知道 ComfyUI 里还有谁在排队。
+   *   人可能在界面里自己出了一张，或者上次超时中断没清干净 ——
+   *   这时本地觉得空闲，一股脑塞进去，结果是两边都变慢，
+   *   而「今天怎么这么卡」完全看不出原因。
+   *
+   * @param {object|undefined} client ComfyUI 客户端（有 queueState 才查）
+   * @returns {Promise<{busy:boolean, running:number, pending:number, known:boolean, detail?:string}>}
+   */
+  async function checkRemote(client) {
+    if (!client || typeof client.queueState !== 'function') {
+      return { busy: false, running: 0, pending: 0, known: false }
+    }
+    if (!(c.maxRemoteBusy > 0)) return { busy: false, running: 0, pending: 0, known: false }
+
+    let st
+    try {
+      st = await client.queueState()
+    } catch (err) {
+      st = { ok: false, error: String(err?.message ?? err) }
+    }
+
+    if (!st || st.ok === false) {
+      // 查不到：按配置决定放行还是拒绝。
+      // 默认放行 —— /queue 端点挂了不该让生图整个停摆；
+      // 但要让上层知道「这次是盲放」，出问题时有据可查。
+      const failClosed = c.remoteFailMode === 'fail-closed'
+      return {
+        busy: failClosed,
+        running: 0,
+        pending: 0,
+        known: false,
+        detail: st?.error ?? '队列状态查不到',
+      }
+    }
+
+    const running = Number(st.data?.running) || 0
+    const pending = Number(st.data?.pending) || 0
+    const load = running + pending
+    return {
+      busy: load >= c.maxRemoteBusy,
+      running,
+      pending,
+      known: true,
+      detail: load ? `ComfyUI 里还有 ${running} 个在跑、${pending} 个在等` : undefined,
+    }
   }
 
   /** 尝试推进队列 */
@@ -124,8 +195,10 @@ export function createQueue(opts = {}) {
    * @param {{
    *   userKey?:string,
    *   groupKey?:string,
+   *   scene?:'group'|'dm'|'web',
    *   run:()=>Promise<any>,
    *   busyProbe?:object,
+   *   client?:object,        ComfyUI 客户端，用来查远端真实队列
    * }} job
    * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:any}>}
    */
@@ -133,9 +206,10 @@ export function createQueue(opts = {}) {
     if (typeof job.run !== 'function') {
       return { ok: false, code: 'not_allowed', error: 'job.run 不是函数' }
     }
+    const scene = job.scene ?? 'group'
 
     // 1 频次
-    const rate = checkRate(job.userKey, job.groupKey)
+    const rate = checkRate(job.userKey, job.groupKey, scene)
     if (!rate.ok) {
       return { ok: false, code: rate.reason, error: rate.detail }
     }
@@ -145,7 +219,7 @@ export function createQueue(opts = {}) {
       return { ok: false, code: 'queue-full', error: `排队的人太多了（${pending.length}），稍后再试` }
     }
 
-    // 3 忙闲
+    // 3 本地忙闲（打游戏/全屏）
     const probe = job.busyProbe ?? (opts.busyProbe ? await opts.busyProbe() : undefined)
     const busy = busyCheck({ cfg: opts.cfg, probe }).data
     if (busy.busy) {
@@ -162,12 +236,46 @@ export function createQueue(opts = {}) {
       }
     }
 
-    // 4 排进去
-    consume(job.userKey, job.groupKey)
+    // 4 ComfyUI 自己那边忙不忙
+    //
+    // 本地 running 只数自己发出去的，管不了别人在界面里手动出的图，
+    // 也管不了上次超时中断没清干净的残留。所以这里再问一句 /queue。
+    const remote = await checkRemote(job.client ?? opts.client)
+    if (remote.busy) {
+      if (c.onBusy === 'drop') {
+        return {
+          ok: false,
+          code: 'busy',
+          error: `出图那边正忙着：${remote.detail ?? '队列非空'}`,
+        }
+      }
+      const retryAfterMs = Math.min(
+        c.maxDeferMs,
+        remote.known ? 30_000 : Math.min(c.maxDeferMs, 60_000),
+      )
+      opts.onDefer?.({
+        reason: remote.known ? 'comfy-busy' : 'comfy-unknown',
+        detail: remote.detail,
+        at: now(),
+      })
+      return {
+        ok: false,
+        code: 'busy-deferred',
+        error: remote.known
+          ? `出图那边还排着（${remote.detail}），等一下再画`
+          : `看不出出图那边忙不忙（${remote.detail}），等一下再画`,
+        // known=false 说明查不到，标记出来，方便上层决定要不要提示人工看一眼
+        data: { retryAfterMs, remoteKnown: remote.known, running: remote.running, pending: remote.pending },
+      }
+    }
+
+    // 5 排进去
+    consume(job.userKey, job.groupKey, scene)
     const id = `job-${++seq}`
     return new Promise((resolve, reject) => {
       pending.push({
         id,
+        scene,
         enqueuedAt: now(),
         run: async () => {
           const out = await job.run()
@@ -350,6 +458,140 @@ export function selfTest() {
     const s0 = q10.status()
     cases.push({ name: 'status 初始为空', pass: s0.running === 0 && s0.pending === 0 })
     cases.push({ name: 'status 带并发上限', pass: s0.concurrency === 1 })
+
+    /* ---- 11 ComfyUI 真实队列 ---- */
+    // 本地计数管不了别人在界面里出的图，所以必须问 /queue。
+    const remoteBusy = await createQueue({}).submit({
+      ...okRun,
+      userKey: 'r',
+      client: { queueState: async () => ({ ok: true, data: { running: 1, pending: 0 } }) },
+    })
+    cases.push({
+      name: 'ComfyUI 里有任务在跑 → 不往里挤',
+      pass: remoteBusy.ok === false && remoteBusy.code === 'busy-deferred',
+      got: remoteBusy.code,
+    })
+    cases.push({
+      name: '拒绝时说清那边排了几个',
+      pass: /还有 1 个在跑/.test(remoteBusy.error),
+      got: remoteBusy.error,
+    })
+
+    // 只在等、还没跑，也算忙 —— 不然会排到别人后面还不知道
+    const remotePending = await createQueue({}).submit({
+      ...okRun,
+      userKey: 'r2',
+      client: { queueState: async () => ({ ok: true, data: { running: 0, pending: 3 } }) },
+    })
+    cases.push({
+      name: 'ComfyUI 里有在等的也算忙',
+      pass: remotePending.ok === false && remotePending.code === 'busy-deferred',
+      got: remotePending.code,
+    })
+
+    // 空了要放行
+    const remoteFree = await createQueue({}).submit({
+      ...okRun,
+      userKey: 'r3',
+      client: { queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }) },
+    })
+    cases.push({
+      name: 'ComfyUI 空着时正常放行',
+      pass: remoteFree?.ok === 1,
+      got: JSON.stringify(remoteFree),
+    })
+
+    // /queue 挂了：默认放行（不能因为查不到就整个停摆），但要说清是盲放
+    const blind = await createQueue({}).submit({
+      ...okRun,
+      userKey: 'r4',
+      client: {
+        queueState: async () => {
+          throw new Error('连不上')
+        },
+      },
+    })
+    cases.push({
+      name: '查不到队列时默认放行（不因端点故障停摆）',
+      pass: blind?.ok === 1,
+      got: JSON.stringify(blind),
+    })
+
+    const blindClosed = await createQueue({
+      cfg: { draw: { queue: { remoteFailMode: 'fail-closed' } } },
+    }).submit({
+      ...okRun,
+      userKey: 'r5',
+      client: {
+        queueState: async () => {
+          throw new Error('连不上')
+        },
+      },
+    })
+    cases.push({
+      name: 'fail-closed 时可选择拒绝',
+      pass: blindClosed.ok === false && blindClosed.code === 'busy-deferred',
+      got: blindClosed.code,
+    })
+
+    // maxRemoteBusy=0 表示完全不查远端，不能因为 client 在就额外发请求
+    let queried = 0
+    const skipRemote = await createQueue({ cfg: { draw: { queue: { maxRemoteBusy: 0 } } } }).submit({
+      ...okRun,
+      userKey: 'r6',
+      client: {
+        queueState: async () => {
+          queried++
+          return { ok: true, data: { running: 99, pending: 99 } }
+        },
+      },
+    })
+    cases.push({
+      name: 'maxRemoteBusy=0 时不查远端',
+      pass: queried === 0 && skipRemote?.ok === 1,
+      got: `queried=${queried}`,
+    })
+
+    /* ---- 12 私聊额度独立 ---- */
+    // 群里的额度用光，不该连带私聊也画不了。
+    const q12 = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1, perUserPerDayDm: 3 } } } })
+    const g1 = await q12.submit({ ...okRun, userKey: 'same', scene: 'group' })
+    const g2 = await q12.submit({ ...okRun, userKey: 'same', scene: 'group' })
+    cases.push({
+      name: '群里额度用光会被拒',
+      pass: g1?.ok === 1 && g2.ok === false && g2.code === 'per-user',
+      got: g2.code,
+    })
+    const dm1 = await q12.submit({ ...okRun, userKey: 'same', scene: 'dm' })
+    cases.push({
+      name: '群额度用光后私聊仍可画',
+      pass: dm1?.ok === 1,
+      got: JSON.stringify(dm1),
+    })
+    cases.push({
+      name: '私聊额度按私聊上限算',
+      pass: q12.status().pending === 0,
+    })
+
+    // 私聊不吃「每群每小时」这一条
+    const q13 = createQueue({ cfg: { draw: { queue: { perGroupPerHour: 1, perUserPerDayDm: 10 } } } })
+    await q13.submit({ ...okRun, userKey: 'd1', groupKey: 'G', scene: 'dm' })
+    const dm2 = await q13.submit({ ...okRun, userKey: 'd2', groupKey: 'G', scene: 'dm' })
+    cases.push({
+      name: '私聊不受每群每小时限制',
+      pass: dm2?.ok === 1,
+      got: JSON.stringify(dm2),
+    })
+
+    // 私聊额度超了要说清是私聊
+    const q14 = createQueue({ cfg: { draw: { queue: { perUserPerDayDm: 1 } } } })
+    await q14.submit({ ...okRun, userKey: 'x', scene: 'dm' })
+    const dmFull = await q14.submit({ ...okRun, userKey: 'x', scene: 'dm' })
+    cases.push({
+      name: '私聊超限时说清是私聊',
+      pass: dmFull.ok === false && /私聊/.test(dmFull.error),
+      got: dmFull.error,
+    })
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()

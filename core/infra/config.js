@@ -105,6 +105,50 @@ export const DEFAULTS = Object.freeze({
     onBusy: 'defer', // defer | drop
     maxDeferMs: 600000, // 最多延后 10 分钟，超了就放弃并说明
   },
+  // 生图
+  draw: {
+    enabled: true,
+    // 私聊里画不画。私聊是一对一，刷屏风险低，单独开关
+    dmEnabled: true,
+    // ComfyUI 地址，例：http://127.0.0.1:8188
+    serviceUrl: '',
+    /**
+     * 工作流模板（API 格式，就是提交给 /prompt 的那种，不是界面导出的完整图）。
+     * 直接写对象，或用 workflowFile 指一个 JSON 文件；两者都空 → 生图时明确报没配。
+     */
+    workflow: null,
+    workflowFile: '',
+    // 架构：决定用哪个角色 LoRA 字段
+    arch: 'krea2', // sd15 | krea2 | zimage
+    // 角色 LoRA。按架构分开配，避免三个架构互相覆盖
+    characterLora: '', // sd15
+    characterLoraKrea2: '', // krea2
+    characterLoraZimage: '', // zimage
+    characterTrigger: '', // 触发词，必须跟 LoRA 配套
+    characterStrength: 0.85,
+    // 提示词
+    maxTokens: 225,
+    quality: [],
+    styleWords: [],
+    negative: [],
+    filenamePrefix: 'her',
+    // 单张最多等多久（毫秒）。ComfyUI 高分辨率精修很慢，默认给 8 分钟
+    timeoutMs: 480000,
+    // 排队
+    queue: {
+      concurrency: 1,
+      maxPending: 10,
+      perUserPerDay: 20,
+      perUserPerDayDm: 50,
+      perGroupPerHour: 20,
+      onBusy: 'defer',
+      maxDeferMs: 600000,
+      // ComfyUI 里排到几个就算忙。0 = 不查远端队列
+      maxRemoteBusy: 1,
+      // 远端队列查不到时：fail-open 放行 / fail-closed 拒绝
+      remoteFailMode: 'fail-open',
+    },
+  },
 })
 
 /** 把 a 深合并到 base 上（只合并 plain object） */
