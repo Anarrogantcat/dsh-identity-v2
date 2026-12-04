@@ -281,8 +281,11 @@ export async function apply(ctx, config = {}) {
     const m = mountRoutes(ctx, { logger, getDanger: runDanger })
     if (m.ok) {
       started.push('routes')
-      // 卸载：宿主回收插件时要真的摘掉，不然路由还挂着但模块已经乱套
-      ctx?.effect?.(() => () => m.dispose?.(), 'identity:routes')
+      // 卸载：宿主回收插件时要真的摘掉，不然路由还挂着但模块已经乱套。
+      // 注意 effect() 只收一个回调 —— 多传第二个参数宿主直接抛
+      // 「TypeError: Invalid effect」，而且是在启用那一刻抛，
+      // 表现是插件列表里写着启用成功、面板却什么都没有。踩过。
+      ctx?.effect?.(() => () => m.dispose?.())
     } else {
       problems.push(m.error)
     }
@@ -297,7 +300,8 @@ export async function apply(ctx, config = {}) {
     const b = await bootstrap({ logger })
     if (b.started?.length) started.push(...b.started)
     if (b.problems?.length) problems.push(...b.problems)
-    ctx?.effect?.(() => () => b.stop?.(), 'identity:boot')
+    // 同上：effect 只收一个回调
+    ctx?.effect?.(() => () => b.stop?.())
   } catch (err) {
     problems.push(`boot 失败：${err?.message ?? err}`)
   }
