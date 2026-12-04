@@ -47,6 +47,10 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 设置项读写。不登记就是「改了配置但查不到是谁改的」
   'settings.save': 'state-change',
   'settings.reject': 'decision',
+  // 语音
+  'voice.synth': 'noise',
+  'voice.fail': 'decision',
+  'voice.send': 'state-change',
   // 插件启动与生图链路（阶段 21~24 新增的调用点）
   'plugin.boot': 'decision',
   'boot': 'decision',
