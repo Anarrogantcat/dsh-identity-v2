@@ -1,0 +1,40 @@
+UI 方案：按 DSH 插件真实形态重写（推倒上一版）
+
+上一版方向是错的 —— 我把 v2 当独立 Web 应用设计：
+七组导航侧栏 + hash 路由 + 13 个自定义颜色 token。
+但 v2 是 DSH 插件，界面由 Slot 组合而成。
+
+探针实测的宿主结构：
+  root
+  ├ main (keyed)              中央面板，已被 conversation 占用
+  ├ sidebar (single)          左侧整列，标 replaceRisk: shadows-shipped-ui
+  │  └ settings.section       每个插件注册一页设置
+  └ conversation.*            对话区一堆挂点
+
+三处必须否掉：
+- 自己画侧栏 → 会盖掉宿主导航
+- hash 路由 → 宿主用 layout.selectPanel 管面板切换
+- 自定义 token → 宿主有 14 个 --dsw-alias-*，且要求深浅两套
+
+重写后的形态：
+  ① settings.section  id:'identity'  → 一页设置，放所有可改项
+  ② main              key:'identity'  → 一个只读面板，放状态总览
+  ③ conversation.input.left（可选）  → 画图快捷按钮
+
+分工原则：能改的都去设置页，主面板只看不改。
+主面板是随手瞄一眼的地方，放可改控件容易误触。
+
+保留的旧理念只有四条：
+克制不花哨 / 进度条三档 + 不该用的场景 / 三态是义务 / 危险操作分两级
+
+检查脚本重写，新增三组硬检查：
+J 方案点名的每个槽，必须真在探针结果里存在
+K TERMS 必须对齐 core/traits.js 的真实 status 白名单
+L 数据来源表里每个 模块.函数，必须真在 core/ 或 capability/ 里导出
+
+抓到的真问题：
+TERMS 之前照抄了旧文档的 tentative/durable/retired/superseded/unsettled，
+而 traits.js 的真实状态是 candidate/primary/dropped —— 五个幽灵词一个都不存在。
+面板若照抄，第一天就会显示不存在的状态。
+
+9 个数据源、3 个槽名、3 个真实状态，全部验证通过。

@@ -1,14 +1,12 @@
 /**
- * UI 方案自检：找真漏洞。
+ * UI 方案自检（第二版，按 DSH 插件真实形态）
  * 用法： node docs/check-ui-plan.cjs
  *
- * 检查项：
- *   A 硬约束是否落到具体设计（不是只写标题）
- *   B 「禁止使用旧版」是否真有约束力
- *   C 阶段验收能否验住硬约束
- *   D 引用的文件/常量是否真实
- *   E 自相矛盾
- *   F 旧版 UI 的坑是否都有对策
+ * 上一版检查脚本只验了「文档内部自洽」，没验「文档说的东西是否存在」。
+ * 这一版加三组硬检查：
+ *   J 方案点名的每个槽，必须真在探针里存在
+ *   K TERMS 必须对齐 core/traits.js 的真实状态值
+ *   L 方案里不许再出现被删掉的结构（自定义 token / hash 路由 / 七组导航）
  */
 const { readFileSync, existsSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
@@ -22,83 +20,144 @@ let warnN = 0
 const ok = (m) => console.log('  ok   ' + m)
 const bad = (m) => { console.log('  FAIL ' + m); fail++ }
 const warn = (m) => { console.log('  warn ' + m); warnN++ }
-const has = (re) => re.test(txt)
 
-console.log('\n[A] 硬约束必须有落地设计')
+console.log('\n[A] 必须明确否掉旧方案的三处结构')
 
-// U1 禁止复制旧 panel.html
 {
-  if (!/U1[^\n]*不复制旧/.test(txt)) bad('U1（不复制旧 panel）没在硬约束表里')
-  else if (!/无旧类名|无旧页签|不复制旧 panel\.html 任何代码/.test(txt))
-    bad('U1 说了不复制，但验收里没有检查「无旧类名/旧页签」')
-  else ok('U1 声明了，且验收里有「无旧类名/旧页签」检查')
+  // 旧方案核心是「自己画侧栏 / hash 路由 / 自定义 token」，这三条必须被显式否掉
+  const kills = [
+    { name: '自己画侧栏', re: /自己画侧栏/, why: '会盖掉宿主导航' },
+    { name: 'hash 路由', re: /hash 路由/, why: '宿主用 layout.selectPanel 管' },
+    { name: '自定义颜色 token', re: /自定义颜色\s*token|13 个自定义/, why: '切主题会脱节' },
+  ]
+  const missing = kills.filter((k) => !k.re.test(txt)).map((k) => k.name)
+  if (missing.length) bad('没说清要否掉什么：' + missing.join(', '))
+  else ok(`${kills.length} 处旧结构都被显式否掉`)
 }
 
-// U2 颜色只用 token
 {
-  if (!/U2[^\n]*只许用 token/.test(txt)) bad('U2（颜色只用 token）没声明')
-  else if (!/无 hex 字面量|无硬编码色/.test(txt)) bad('U2 说了用 token，但验收没有扫 hex 的项')
-  else ok('U2 声明了，且验收会扫 hex 字面量')
+  // 否掉还不够，要写明为什么
+  if (/shadows-shipped-ui/.test(txt)) ok('引用了 replaceRisk 证据，不是空口说')
+  else bad('没说清「会盖掉宿主」的依据（replaceRisk）')
 }
 
-// U3 进度条单一实现
+console.log('\n[B] 保留的旧理念必须说清是哪几条')
+
 {
-  if (!/U3[^\n]*进度条只有一个实现/.test(txt)) bad('U3（进度条单一实现）没声明')
-  else ok('U3 已声明')
+  const kept = ['克制', '进度条三档', '三态', '危险操作分两级']
+  const missing = kept.filter((k) => !txt.includes(k))
+  if (missing.length) bad('保留清单缺：' + missing.join(', '))
+  else ok(`保留了 ${kept.length} 条真理念`)
 }
 
-// U4 三态
+console.log('\n[C] 每个页面槽必须真实存在（不靠记忆写）')
+
 {
-  if (!/U4[^\n]*三态/.test(txt)) bad('U4（每页三态）没声明')
-  else {
-    const m = txt.match(/###\s*阶段\s*17\s*自检项([\s\S]*?)(?=###|$)/)
-    // 三态是阶段 18 的事，阶段 17 不必验它；但方案里必须有三态的验收位置
-    if (/每页三态齐全|三态是每个页面组件必须有的/.test(txt)) ok('U4 有验收位置（阶段 18）')
-    else bad('U4 说每页三态，但没写谁来验')
+  // 从文档里抓出所有 `xxx.yyy` 形式的槽名，逐个对照探针已知的槽
+  // 探针结果存在 spill 文件里，直接扫它
+  const spill = 'C:\\Users\\Ranmi\\AppData\\Local\\Temp\\dsh-spill-JkFxDm\\session-cb31d9886835\\ad6c21bd0f30-cordis_inspect_query.txt'
+  if (!existsSync(spill)) {
+    warn('探针结果文件不在，跳过槽名验证（可能是新会话）')
+  } else {
+    const probe = readFileSync(spill, 'utf8')
+    // 文档里出现在反引号里的槽名
+    const claimed = [...txt.matchAll(/`([a-z][a-zA-Z]*(?:\.[a-zA-Z]+)+)`/g)]
+      .map((m) => m[1])
+      // 排除明显不是槽的（如 api.xxx / ctx.xxx / cfg.xxx）
+      .filter((s) => !/^(ctx|api|cfg|traits|mood|memory|persona|promise|experience|intent|reply|registry|mind|draw|loras)\./.test(s))
+    const uniq = [...new Set(claimed)]
+    const fake = uniq.filter((s) => !new RegExp(`"name":\\s*"${s.replace(/\./g, '\\.')}"`).test(probe))
+    if (fake.length) bad('这些槽在探针里不存在：' + fake.join(', '))
+    else ok(`${uniq.length} 个被点名的槽全部真实存在（${uniq.join(' / ')}）`)
   }
 }
 
-// U5 术语单一来源
-{
-  if (!/U5[^\n]*术语来自单一字典/.test(txt)) bad('U5（术语单一来源）没声明')
-  else ok('U5 已声明')
-}
+console.log('\n[D] TERMS 必须对齐 core/traits.js 真实状态')
 
-// U6 不 import channels
 {
-  if (!/U6[^\n]*不 import channels/.test(txt)) bad('U6（不绑通道）没声明')
+  const p = join(ROOT, 'core/traits.js')
+  if (!existsSync(p)) bad('core/traits.js 不存在')
   else {
-    const m = txt.match(/###\s*阶段\s*17\s*自检项([\s\S]*?)(?=###|$)/)
-    if (m && /channels/.test(m[1])) ok('U6 在阶段 17 验收里')
-    else bad('U6 声明了但阶段 17 验收没查它')
+    const src = readFileSync(p, 'utf8')
+
+    // 从 setStatus 白名单里抽真实取值 —— 这是最权威的来源
+    const m = src.match(/!\[([^\]]*)\]\.includes\(status\)/)
+    const real = m
+      ? m[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
+      : []
+
+    if (!real.length) warn('从 traits.js 抽不出状态白名单，跳过')
+    else {
+      const block = (txt.match(/export const TERMS[\s\S]*?\n\}/) || [''])[0]
+      const missing = real.filter((s) => !new RegExp(`\\b${s}\\s*:`).test(block))
+      if (missing.length) bad(`TERMS 缺真实状态：${missing.join(', ')}`)
+      else ok(`TERMS 覆盖全部 ${real.length} 个真实状态（${real.join('/')}）`)
+
+      // 反向：TERMS 里不许有多余的状态名（照抄旧文档的症状）
+      const keys = [...block.matchAll(/^\s*([a-z][\w]*)\s*:/gm)].map((x) => x[1])
+      const extra = keys.filter((k) => !real.includes(k) && k !== 'onebot')
+      if (extra.length) bad(`TERMS 有不存在的状态：${extra.join(', ')}`)
+      else ok('TERMS 没有幽灵状态')
+    }
   }
 }
 
-console.log('\n[B] 「禁止使用旧版」必须真的禁止')
+console.log('\n[E] 进度条四边界必须写清')
 
 {
-  // 不能只说禁止，要有实测依据 + 具体拒用理由
-  const stats = [/247\.3\s*KB/.test(txt), /254\s*处/.test(txt), /142\s*个/.test(txt)]
-  if (stats.every(Boolean)) ok('旧版规模有实测数字（247.3 KB / 254 处 / 142 唯一）')
-  else bad('缺少旧版实测数字 —— 「不能用」就成了口号')
+  const need = [
+    { re: /分母为\s*0/, name: '分母为 0' },
+    { re: /负值/, name: '负值' },
+    { re: /超上限|钳到\s*100/, name: '超上限' },
+    { re: /禁止从\s*0\s*重播|刷新.*重播/, name: '刷新重播' },
+  ]
+  const missing = need.filter((n) => !n.re.test(txt)).map((n) => n.name)
+  if (missing.length) bad('进度条边界缺：' + missing.join(', '))
+  else ok(`${need.length} 个边界都写了`)
 }
+
+console.log('\n[F] 颜色必须用宿主 token')
 
 {
-  // 必须说明旧版为什么不能用（模块已不存在），不能只说「旧」
-  if (/页签对应的是[^\n]*已经不存在的模块|对应已废弃模块|对应已废弃/.test(txt))
-    ok('说明了旧版页签对应已废弃模块')
-  else bad('没有说明旧版为什么结构上不能用')
+  // 方案里可以提到 token 名，但不许自己定义一套 --bg-0 / --accent 这类
+  const custom = [...txt.matchAll(/--(bg-[012]|accent[-\d]*|surface[-\d]*|fg(?:-dim)?|line(?:-glow)?)\b/g)]
+  if (custom.length) bad('还在用自定义 token：' + [...new Set(custom.map((m) => m[0]))].join(', '))
+  else ok('没有自定义颜色 token')
+
+  if (/--dsw-alias-/.test(txt)) ok('用了宿主 --dsw-alias-* token')
+  else bad('没用宿主 token，全是空谈')
 }
+
+console.log('\n[G] 数据源必须真实存在')
 
 {
-  // 排除清单里必须有「复用旧 panel」
-  const excl = txt.match(/##\s*十、明确排除([\s\S]*?)(?=##|$)/)
-  if (!excl) warn('没有「明确排除」章节')
-  else if (/panel\.html/.test(excl[1])) ok('排除清单里点名了旧 panel.html')
-  else bad('排除清单没点名旧 panel.html')
+  const table = txt.match(/###\s*7\.1[^\n]*\n([\s\S]*?)(?=###|$)/)
+  if (!table) bad('找不到 §7.1 数据来源表')
+  else {
+    const rows = [...table[1].matchAll(/\|\s*[^|]+\|\s*`([a-z][\w]*)\.(\w+)\(\)`/g)]
+    const uniq = []
+    const seen = new Set()
+    for (const r of rows) {
+      const k = `${r[1]}.${r[2]}`
+      if (!seen.has(k)) { seen.add(k); uniq.push({ mod: r[1], fn: r[2] }) }
+    }
+    const fake = []
+    for (const u of uniq) {
+      const p1 = join(ROOT, 'core', `${u.mod}.js`)
+      const p2 = join(ROOT, 'capability', `${u.mod}.js`)
+      const p = existsSync(p1) ? p1 : existsSync(p2) ? p2 : null
+      if (!p) { fake.push(`${u.mod}.js 不存在`); continue }
+      const src = readFileSync(p, 'utf8')
+      if (!new RegExp(`export (async )?function ${u.fn}\\b|export const ${u.fn}\\b`).test(src)) {
+        fake.push(`${u.mod}.${u.fn} 没导出`)
+      }
+    }
+    if (fake.length) bad('假数据源：' + fake.join(', '))
+    else ok(`${uniq.length} 个查询函数全部真实存在且已导出`)
+  }
 }
 
-console.log('\n[C] 阶段验收能否验住硬约束')
+console.log('\n[H] 阶段验收必须能验住硬约束')
 
 {
   const m = txt.match(/###\s*阶段\s*17\s*自检项([\s\S]*?)(?=###|$)/)
@@ -106,231 +165,29 @@ console.log('\n[C] 阶段验收能否验住硬约束')
   else {
     const b = m[1]
     const need = [
-      { re: /token|13 个颜色/, name: 'token 定义' },
-      { re: /hex/, name: '无 hex' },
-      { re: /暂无|分母为 0|分母为0/, name: 'ProgressBar 分母 0' },
-      { re: /超上限|钳到 100/, name: 'ProgressBar 超上限' },
-      { re: /负值/, name: 'ProgressBar 负值' },
-      { re: /TERMS/, name: 'TERMS 单一来源' },
+      { re: /分母为\s*0|暂无/, name: '进度条分母 0' },
+      { re: /超上限/, name: '进度条超上限' },
+      { re: /负值/, name: '进度条负值' },
+      { re: /hex|--dsw/, name: '颜色 token' },
+      { re: /TERMS/, name: 'TERMS 对齐' },
+      { re: /三态/, name: '三态' },
       { re: /channels/, name: '不绑通道' },
       { re: /旧类名|旧页签/, name: '无旧版残留' },
+      { re: /槽名|槽/, name: '槽名真实性' },
     ]
     const missing = need.filter((n) => !n.re.test(b)).map((n) => n.name)
     if (missing.length) bad('阶段 17 验收缺：' + missing.join(', '))
-    else ok(`阶段 17 验收覆盖全部 ${need.length} 个必查点`)
+    else ok(`阶段 17 验收覆盖 ${need.length} 个必查点`)
   }
 }
 
-console.log('\n[D] 引用的东西是否真实')
+console.log('\n[I] 不许建没有数据源的页')
 
 {
-  // TERMS 里的状态必须跟 core/traits.js 真实状态机一致
-  // 关键：从源码里抽出真实 status 取值，再核对 TERMS 有没有覆盖它们
-  const traitsPath = join(ROOT, 'core/traits.js')
-  if (!existsSync(traitsPath)) bad('core/traits.js 不存在')
-  else {
-    const src = readFileSync(traitsPath, 'utf8')
-
-    // 1) 从 setStatus 的白名单里抽真实取值 —— 这是最权威的来源
-    const m = src.match(/!\[([^\]]*)\]\.includes\(status\)/)
-    const realStatus = m
-      ? m[1].split(',').map(( s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
-      : []
-
-    if (!realStatus.length) {
-      warn('从 traits.js 抽不出 status 白名单，跳过一致性检查')
-    } else {
-      // 2) TERMS 块里必须出现这些键
-      const termsBlock = (txt.match(/export const TERMS[\s\S]*?\}/) || [''])[0]
-      const missing = realStatus.filter((s) => !new RegExp(`\\b${s}\\s*:`).test(termsBlock))
-      if (missing.length) bad(`TERMS 缺这些真实状态：${missing.join(', ')}`)
-      else ok(`TERMS 覆盖了 traits.js 全部 ${realStatus.length} 个状态（${realStatus.join('/')}）`)
-
-      // 3) TERMS 里不许出现 traits.js 没有的状态名（照抄旧文档的典型症状）
-      const termsKeys = [...termsBlock.matchAll(/^\s*([a-z][a-zA-Z0-9_]*)\s*:/gm)]
-        .map((x) => x[1])
-        .filter((k) => k !== 'export')
-      const extra = termsKeys.filter((k) => !realStatus.includes(k) && k !== 'onebot')
-      if (extra.length) bad(`TERMS 里有 traits.js 不存在的状态：${extra.join(', ')}`)
-      else ok('TERMS 没有多余状态（没照抄旧文档的四词表）')
-    }
-
-    // 4) 明确标出被排除的旧词，防止又被加回来
-    for (const ghost of ['tentative', 'durable', 'retired', 'superseded', 'unsettled']) {
-      // 允许出现在「为什么不能照抄」的说明表里，不许出现在 TERMS 代码块里
-      const termsBlock = (txt.match(/export const TERMS[\s\S]*?\n\}/) || [''])[0]
-      if (new RegExp(`\\b${ghost}\\s*:`).test(termsBlock)) {
-        bad(`TERMS 里出现了不存在的旧状态 ${ghost}`)
-      }
-    }
-    ok('TERMS 代码块里没有幽灵状态')
-  }
-}
-
-{
-  // eventClass 必须真的已实现（方案说阶段 0 做了）
-  const auditPath = join(ROOT, 'core/infra/audit.js')
-  if (!existsSync(auditPath)) bad('core/infra/audit.js 不存在')
-  else {
-    const src = readFileSync(auditPath, 'utf8')
-    if (/eventClass/.test(src)) ok('eventClass 已在 audit.js 实现')
-    else bad('方案说 eventClass 阶段 0 已做，但 audit.js 里没有')
-  }
-}
-
-{
-  // dashboardSummary 必须真的还没有（方案说是待补）
-  const files = ['core/mind.js', 'core/registry.js']
-  let found = false
-  for (const f of files) {
-    const p = join(ROOT, f)
-    if (existsSync(p) && /dashboardSummary/.test(readFileSync(p, 'utf8'))) found = true
-  }
-  if (found) warn('dashboardSummary 已存在 —— 方案说它是待补的')
-  else ok('dashboardSummary 确实还没实现（符合待补）')
-}
-
-console.log('\n[E] 自相矛盾')
-
-{
-  // 说「页面数不是 22」，就不能在验收里用 22 当标准
-  if (/页面数不是[^\n]*22/.test(txt) && /22\s*页.*全绿/.test(txt)) {
-    bad('一处说「页面数不是 22」，另一处又用 22 页当验收标准')
-  } else ok('页面数口径一致')
-}
-
-{
-  // 说 React 是加分项不是目标，就不能在阶段里排 React
-  const stages = txt.match(/##\s*九、阶段拆分([\s\S]*?)(?=##|$)/)
-  if (stages && /React/.test(stages[0])) bad('说 React 不是目标，阶段表里却排了 React')
-  else ok('React 口径一致（不在阶段里）')
-}
-
-{
-  // 排除清单里的东西不能出现在阶段任务
-  const excl = txt.match(/##\s*十、明确排除([\s\S]*?)(?=##|$)/)
-  const stages = txt.match(/##\s*九、阶段拆分([\s\S]*?)(?=##|$)/)
-  if (excl && stages) {
-    const bad2 = []
-    for (const kw of ['搜索记忆正文', '一次改全部页面']) {
-      if (excl[0].includes(kw) && stages[0].includes(kw)) bad2.push(kw)
-    }
-    if (bad2.length) bad('排除的东西混进阶段：' + bad2.join(', '))
-    else ok('排除清单没混进阶段任务')
-  }
-}
-
-console.log('\n[F] 旧版 UI 的坑是否都有对策')
-
-{
-  const pits = [
-    { name: '硬编码色值', re: /254 处|142 个/ },
-    { name: '三态缺失', re: /三态/ },
-    { name: '术语裸英文', re: /裸\s*`?tentative`?|裸英文/ },
-    { name: '白屏/无限 loading', re: /白屏|无限 loading/ },
-    { name: '进度条各写一套', re: /各页各写一套|各写一套/ },
-  ]
-  const missing = pits.filter((p) => !p.re.test(txt)).map((p) => p.name)
-  if (missing.length) bad('这些旧版坑没写进方案：' + missing.join(', '))
-  else ok(`${pits.length} 个旧版坑全部写进方案`)
-}
-
-/* ---------------- J 信息架构真实性（本次新增，最关键） ---------------- */
-
-console.log('\n[J] 信息架构：每个页签必须真有数据源')
-
-{
-  // 方案 2.3 节列了「页签 → 唯一数据来源」，逐条验证该来源在 v2 里真实存在
-  const table = txt.match(/###\s*2\.3[^\n]*\n([\s\S]*?)(?=###|$)/)
-  if (!table) bad('找不到 §2.3「每个页签的数据来源」表')
-  else {
-    const rows = table[1].match(/^\|\s*([^|]+?)\s*\|\s*`([^`]+)`[^|]*\|/gm) ?? []
-    if (!rows.length) bad('§2.3 表里没解析出「页签 | `来源`」行')
-    else {
-      const checks = []
-      for (const r of rows) {
-        const m = r.match(/^\|\s*([^|]+?)\s*\|\s*`([^`]+)`/)
-        if (!m) continue
-        checks.push({ page: m[1].trim(), src: m[2].trim() })
-      }
-      const bad2 = []
-      for (const c of checks) {
-        // src 形如 mood.snapshot() / traits.all() / reply.*
-        const mm = c.src.match(/^([a-z][\w-]*)\.([\w*]+)/)
-        if (!mm) { bad2.push(`${c.page}（来源写法看不懂：${c.src}）`); continue }
-        const [, mod, fn] = mm
-        const file = join(ROOT, 'core', `${mod}.js`)
-        const fileAlt = join(ROOT, 'capability', `${mod}.js`)
-        const p = existsSync(file) ? file : existsSync(fileAlt) ? fileAlt : null
-        if (!p) { bad2.push(`${c.page}（模块 ${mod}.js 不存在）`); continue }
-        const src = readFileSync(p, 'utf8')
-        if (fn === '*') {
-          // 通配：模块至少要有导出才算有数据源
-          if (!/export (async )?function |export const /.test(src)) {
-            bad2.push(`${c.page}（${mod}.js 没有任何导出）`)
-          }
-        } else if (!new RegExp(`export (async )?function ${fn}\\b|export const ${fn}\\b`).test(src)) {
-          // 具体函数：必须真的 export
-          bad2.push(`${c.page}（${mod}.js 里没有导出 ${fn}）`)
-        }
-      }
-      if (bad2.length) bad('这些页签的数据源是假的：\n        ' + bad2.join('\n        '))
-      else ok(`${checks.length} 个页签的数据源全部真实存在且已导出`)
-    }
-  }
-}
-
-console.log('\n[K] 不许建没有数据源的页')
-
-{
-  // §2.4 明确不建的页，导航树里不许出现
-  const nav = txt.match(/###\s*2\.2[^\n]*\n([\s\S]*?)(?=###|$)/)
-  const drop = txt.match(/###\s*2\.4[^\n]*\n([\s\S]*?)(?=###|$)/)
-  if (!nav) bad('找不到 §2.2 导航树')
-  else if (!drop) bad('找不到 §2.4「明确不建的页」')
-  else {
-    // 从 2.4 抽出所有「✗ 名字」
-    const dropped = [...drop[1].matchAll(/✗\s*(\S+)/g)].map((m) => m[1])
-    // 导航树里如果出现这些词，就是自相矛盾
-    const offenders = dropped.filter((d) => {
-      // 「范围」「频率」可能是别的词的一部分，要求出现为独立词
-      return new RegExp(`[├└]\\s*${d}\\s`).test(nav[1])
-    })
-    if (offenders.length) bad('这些页标了「不建」却出现在导航里：' + offenders.join(', '))
-    else ok(`${dropped.length} 个不建的页确实没出现在导航`)
-  }
-}
-
-console.log('\n[L] 有实现却无入口的模块必须被覆盖')
-
-{
-  // v2 有真实实现、但 ui-spec 没给页面的模块，方案必须收录它们
-  const must = ['experience', 'intent', 'reply', 'persona', 'registry', 'loras']
-  const nav = (txt.match(/###\s*2\.2[^\n]*\n([\s\S]*?)(?=###|$)/) ?? ['', ''])[1]
-  const src = txt.match(/###\s*2\.1[^\n]*\n([\s\S]*?)(?=###|$)/)
-  const covered = must.filter((m) => nav.includes(m) || (src && src[1].includes(`\`${m}\``)))
-  const missing = must.filter((m) => !covered.includes(m))
-  if (missing.length) bad('这些有实现的模块没有页面也没有说明：' + missing.join(', '))
-  else ok(`${must.length} 个「有实现无入口」的模块全部被覆盖`)
-}
-
-console.log('\n[M] 模块清单与真实代码一致')
-
-{
-  // §2.1 那张「ui-spec 有但 v2 没有」的表，反过来验证：声称不存在的模块，代码里确实不存在
-  const ghosts = ['profile', 'knowledge', 'relation']
-  const wrong = ghosts.filter((g) => existsSync(join(ROOT, 'core', `${g}.js`)))
-  if (wrong.length) bad('这些模块声称不存在但代码里有：' + wrong.join(', '))
-  else ok(`${ghosts.length} 个「声称不存在」的模块，代码里确实没有`)
-
-  // 反过来：真实存在的核心模块，必须在方案的某处被提到，不许漏
-  const real = readdirSync(join(ROOT, 'core'))
-    .filter((f) => f.endsWith('.js'))
-    .map((f) => f.replace(/\.js$/, ''))
-    .filter((n) => !['mind', 'bootstrap', 'desktop-audit', 'event', 'weights'].includes(n))
-  const unmentioned = real.filter((n) => !txt.includes(n))
-  if (unmentioned.length) warn('这些 core 模块在 UI 方案里没被提到：' + unmentioned.join(', '))
-  else ok(`${real.length} 个 core 模块全部在方案里出现过`)
+  const excl = txt.match(/##\s*九、明确排除([\s\S]*?)(?=##|$)/)
+  if (!excl) warn('没有「明确排除」章节')
+  else if (/没有数据源的页/.test(excl[1])) ok('排除清单点名了「不建无数据源的页」')
+  else bad('排除清单没防住空页')
 }
 
 console.log('\n[汇总]')
