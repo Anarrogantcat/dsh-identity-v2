@@ -545,6 +545,72 @@ registerCapability(entry)    // 能力
 grep 'core/' 里出现 channels 或 sources 的 import → 零条
 ```
 
+## 3.8 完整文件清单（动手前必须对着这张表）
+
+**之前只零散提了 18 个文件名，没有完整清单。** 补上，第 0 阶段就按这张表建。
+
+```
+项目根/
+├─ package.json
+├─ README.md
+│
+├─ core/
+│  ├─ mind.js            入口：handle(event) → Reply
+│  ├─ event.js           Event / Reply 模型 + 构造与校验
+│  ├─ registry.js        registerChannel / registerSource / registerCapability
+│  ├─ weights.js         权重公式 + base 表（参数集中在这）
+│  │
+│  ├─ mood.js            情绪（七维 + 衰减）
+│  ├─ memory.js          记忆（归属 + 衰减 + 分域）
+│  ├─ traits.js          人格（提取校验 + 晋升降级 + 回看）
+│  ├─ promise.js         承诺（三要素 + 执行链）
+│  ├─ experience.js      经历归一（各源 → Event）
+│  ├─ intent.js          要不要回、什么意图
+│  ├─ reply.js           组装回复（防复读、半句）
+│  │
+│  └─ infra/
+│     ├─ store.js        读写 + version + 损坏兜底
+│     ├─ config.js       配置 + 热加载
+│     ├─ writequeue.js   按路径串行 + 原子写
+│     ├─ audit.js        审计落盘 + 保留
+│     └─ redact.js       三类脱敏
+│
+├─ channels/
+│  ├─ base.js            通道接口约定（无实现，仅文档 + 校验）
+│  ├─ fake.js            测试用假通道
+│  └─ qq.js              第 6 阶段才写
+│
+├─ sources/
+│  └─ README.md          数据源接口约定（第 6 阶段后再加具体源）
+│
+├─ capability/
+│  ├─ base.js            能力接口约定
+│  └─ README.md
+│
+├─ llm/
+│  ├─ index.js           callModel / chatWithTools / chatJson
+│  └─ effort.js          思考强度分档表
+│
+└─ test/
+   ├─ harness.js         假通道 + mock 模型，脱离真实通道跑
+   └─ *.test.mjs
+```
+
+### 3.8.1 各阶段要建哪些文件
+
+| 阶段 | 新建 | 数量 |
+|---|---|---|
+| 0 | `package.json` + `core/mind.js` `event.js` `registry.js` + `core/infra/` 五个 + `channels/base.js` `fake.js` + `test/harness.js` | 13 |
+| 1 | `core/mood.js` `weights.js` | 2 |
+| 2 | `core/memory.js` | 1 |
+| 3 | `core/traits.js` | 1 |
+| 4 | `core/promise.js` | 1 |
+| 5 | `core/experience.js` `intent.js` `reply.js` | 3 |
+| 6 | `channels/qq.js` + `sources/` 具体源 + `capability/` 具体能力 | 按需 |
+| 7 | `llm/index.js` `llm/effort.js` | 2 |
+
+**阶段 0 是 13 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
+
 ---
 
 # 四、核心模块规格
