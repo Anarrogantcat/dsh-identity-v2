@@ -944,6 +944,28 @@ durable trait 出现在身份段里（现在一次都没有）
 换掉 config.persona.base，注入文本整体换掉，代码不动
 ```
 
+### 4.0.3 三套名字必须对齐（原方案混着用，写着写着就会错）
+
+旧库和新方案里有三套相关但不同的名字，之前混用，动手时必错。定死：
+
+| 概念 | 取值 | 谁用 | 例子 |
+|---|---|---|---|
+| `channel` | `qq-group` `qq-dm` `web` `bili`… | 通道标识，Event 上带着 | `qq-dm` |
+| `scope` | `group:<id>` `dm:<id>` `web:<id>` | **分域键**，记忆/隔离用 | `dm:456` |
+| `scene` | `group` `c2c` `web` | **人设场景**，只决定语气 | `c2c` |
+
+**三者关系**：`channel` 由适配器给 → 适配器同时算出 `scope` → 核心从 `scope` 前缀推出 `scene`。
+
+```
+qq-group → scope=group:X → scene=group
+qq-dm    → scope=dm:X    → scene=c2c
+web      → scope=web:X   → scene=web
+```
+
+**`scene` 取 `c2c` 不改，保持旧库叫法**，因为 `SCENE_RULES` 的键就是 `c2c`，改了要连带改所有引用，没必要。
+
+**不许把这三个混用。** 尤其不许拿 `channel` 当分域键——那是 §4.2 已经踩过的坑。
+
 ## 4.1 情绪 `core/mood.js`
 
 **问题**：两套并存 + 衰减零调用。
@@ -1379,13 +1401,37 @@ bondBoost = relation 档位系数                // owner 1.0 / familiar 0.8 / s
 
 **改法**：第一个 delta 到了就通知上层（可先发信号或先发第一段），不改变「想完再发」的总体策略，但减少等待感。
 
-### 4.8.9 验收
+### 4.8.9 失败路径（原方案只写了「重试」，没写重试完还不行怎么办）
+
+模型层不是只有成功路径。旧库踩过的坑要写进来：
+
+| 情况 | 表现 | 处理 |
+|---|---|---|
+| **余额不足** | `ACCOUNT_QUOTA Insufficient Balance` | **不重试**（重试也是白花），直接 `code: 'quota'`，切换备用 provider；这次回复降级成一句「我这会儿接不上，等下再说」 |
+| **空输出** | `finish.reason=max-tokens` 但正文空 | 思考吃光预算 → 自动把 `maxTokens` 翻倍再试一次（已在旧 vision 验证有效） |
+| **拒答** | 模型回「我不能…」 | 不重写、不换提示词硬推，原样转达，记 `reply.blocked` |
+| **连续失败** | 5 次内失败 ≥3 | 熔断 10 分钟，期间不调模型，直接给降级回复（`speak.js` 已有这套，搬过来） |
+| **超时** | 见 3.6.6.1 的 15s 预算 | 重试一次仍超 → `code: 'timeout'` |
+| **400 参数错** | 工具循环缺 `reasoning_content` | 这条是 bug 不是失败，修 4.8.6，不许当运行时异常吞掉 |
+
+**`finish.reason` 是对象不是字符串**（旧库踩过：直接 `String()` 得到 `[object Object]`，导致 busy 重试和 effort 校验全失效）。取值必须写成：
+
+```
+reason.kind        正常结束 / max-tokens / tool-call / stop
+reason.failure.code / reason.failure.message
+```
+
+### 4.8.10 验收
 
 ```
 工具循环连跑 3 轮不 400
 日志里 effort 值正确（off/low/high/max）
 日志里有 purpose 区分
 sessionId 命中缓存（看 usage 里 cache hit）
+模拟余额不足 → 不重试、切备用、给一句人话
+模拟空输出 → maxTokens 翻倍后成功
+模拟连续 3 次失败 → 熔断生效，10 分钟内不再调模型
+finish.reason 日志里是 kind 字符串，不是 [object Object]
 ```
 
 ## 4.9 模型内建工具（页内搜索/读链接）
