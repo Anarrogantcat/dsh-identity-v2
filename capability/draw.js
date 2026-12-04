@@ -9,9 +9,18 @@
  *   怎么拼提示词 → prompt.js
  *   谁先画、忙不忙 → queue.js
  *   怎么跟 ComfyUI 说话 → comfy.js
+ *   失败了到底为什么 → diagnose.js
  *
  * 每一个失败点都要能说清是哪一环：
  *   「画不出来」这四个字对排查毫无用处。
+ *
+ * 失败信息的三个层次，缺一个都不行：
+ *   stage  —— 哪一段（workflow / client / comfy / run）
+ *   error  —— 原始报错文本（给会看的人）
+ *   diag   —— 原因 + 怎么改（给不会看的人），由 diagnose.js 认
+ *
+ * 包一层而不是在每个 return 里手写 diag：失败分支有十来处，
+ * 手写必然漏，漏的那处恰好是没人测的分支 —— 这就是「静默丢字段」的常见来源。
  */
 
 import { resolveCharacter } from './character.js'
@@ -20,6 +29,7 @@ import { createClient } from './comfy.js'
 import { createQueue } from './queue.js'
 import { createBuilder, randomSeed } from './workflow.js'
 import { merge as mergeLoras } from './loras.js'
+import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 
 /**
@@ -155,7 +165,7 @@ export async function loadWorkflow(input, cfg) {
  * }} input
  * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:object, stage?:string}>}
  */
-export async function draw(input = {}) {
+async function drawOnce(input = {}) {
   const text = String(input.text ?? '').trim()
   if (!text) return { ok: false, stage: 'input', code: 'not_allowed', error: '没说要画什么' }
 
@@ -349,12 +359,25 @@ export async function draw(input = {}) {
 
   // 7 取文件
   let bytes = null
+  let fileError = null
   try {
     const f = await client.fetchFile(result.data.primary)
     if (f.ok) bytes = f.data.bytes
-  } catch {
-    // 拿不到文件不算整体失败：任务本身是成功的，文件可以重取
+    else fileError = String(f.error ?? '取文件失败')
+  } catch (err) {
+    // 拿不到文件不算整体失败：任务本身是成功的，文件可以重取。
+    // 但要留一条痕迹 —— 旧库这里直接 catch 掉，于是「图画好了但没发出去」
+    // 看起来跟「画好了」一模一样。
+    fileError = String(err?.message ?? err)
   }
+
+  // 8 质量提示：只提示，不拦。
+  // 尺寸优先用工作流的，其次用请求的画布 —— 两者都可能缺，缺了就不下结论。
+  const hint = qualityHint(
+    bytes?.length ?? 0,
+    Number(result.data.width) || canvas.width,
+    Number(result.data.height) || canvas.height,
+  )
 
   return {
     ok: true,
@@ -370,14 +393,38 @@ export async function draw(input = {}) {
       files: result.data.files,
       primary: result.data.primary,
       bytes,
+      // 取不到文件时把原因带出去（能发就能查）
+      fileError,
       ms: result.data.ms,
       // 裁过提示词要带出去
       warn: built.data.warn,
+      // 出图偏糊的提示。空串 = 没问题或算不出来
+      qualityHint: hint,
       // 工作流注入了什么、跳过了什么，一起带出去给审计看。
       // 「画出来不像她」这种问题全靠这个查。
       inject,
     },
   }
+}
+
+/**
+ * 公开入口：跑一次，失败时补上诊断。
+ *
+ * 为什么包一层：
+ *   drawOnce 里有十来处失败返回，每处都要带 diag 的话必然漏一处，
+ *   而漏掉的那处通常就是没人测的分支。集中在一处补，漏不掉。
+ *
+ * 不带 diag 的情况只有一种：入参就是空的（「没说要画什么」），
+ * 那不是故障，不需要诊断。
+ */
+export async function draw(input = {}) {
+  const r = await drawOnce(input)
+  if (r?.ok) return r
+  // 已经带了 diag 就不重复算
+  if (r?.diag) return r
+  // 「没说要画什么」属于正常的追问，不判成故障
+  if (r?.stage === 'input' && r?.code === 'not_allowed') return r
+  return { ...r, diag: diagnose(r, { stage: r?.stage }) }
 }
 
 /* ---------------- 自检 ---------------- */

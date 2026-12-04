@@ -2691,6 +2691,155 @@ export async function stage21Test() {
   return all
 }
 
+/* ---------------- 阶段 22：生图失败诊断 ---------------- */
+export async function stage22Test() {
+  console.log('\n[阶段 22 验收：生图失败诊断]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const D = await import('../capability/diagnose.js')
+    const drawMod = await import('../capability/draw.js')
+
+    /* ---- 1 诊断模块自检 ---- */
+    const u = D.selfTest()
+    all = line(u.ok, `诊断 ${u.cases.length} 条自检`) && all
+
+    /* ---- 2 旧库那六类一个不能丢 ---- */
+    {
+      const legacy = [
+        ['dependency_cycle', 'workflow'],
+        ['value_not_in_list: ckpt_name', 'workflow'],
+        ['mat1 and mat2 shapes cannot be multiplied', 'arch'],
+        ['CUDA out of memory', 'oom'],
+        ['出图超时（480s）', 'timeout'],
+        ['ECONNREFUSED 127.0.0.1:8188', 'client'],
+        ['下载图片失败', 'fetch'],
+      ]
+      const missed = legacy.filter(([t, k]) => D.diagnose(t).kind !== k).map(([t]) => t)
+      all = line(missed.length === 0, '旧库的六类诊断全部保留', missed.join('|')) && all
+    }
+
+    /* ---- 3 draw 失败一定带 diag ---- */
+    {
+      const cases = [
+        [{ text: '', cfg: {} }, '空输入不算故障，不该带 diag'],
+        [{ text: '画你', cfg: { draw: { enabled: false } } }, '开关关着'],
+        [{ text: '画你', cfg: { draw: { enabled: true, workflowFile: 'Z:/nope.json' } } }, '工作流文件读不到'],
+      ]
+      const empty = await drawMod.draw(cases[0][0])
+      all = line(empty.ok === false && empty.diag === undefined, '「没说要画什么」不判成故障（正常追问）') && all
+
+      for (const [input, name] of cases.slice(1)) {
+        const r = await drawMod.draw({ ...input, client: { baseUrl: 'http://x', fetchFile: async () => ({ ok: false }) }, queue: { submit: async (j) => j.run() } })
+        all = line(r.ok === false && r.diag && r.diag.kind && r.diag.fix, `${name}：失败都带诊断`, r.diag?.kind) && all
+        all = line(r.diag?.stage === r.stage, `${name}：诊断带上了失败阶段`, `${r.diag?.stage}/${r.stage}`) && all
+      }
+    }
+
+    /* ---- 4 诊断不许让原本的报错消失 ---- */
+    {
+      const r = await drawMod.draw({
+        text: '画你',
+        cfg: { draw: { enabled: true, workflowFile: 'Z:/nope.json' } },
+        client: { baseUrl: 'http://x' },
+        queue: { submit: async (j) => j.run() },
+      })
+      all = line(Boolean(r.error) && r.error.length > 4, '原始 error 仍然保留（诊断是补充不是替换）', r.error) && all
+    }
+
+    /* ---- 5 认不出来时不能编原因 ---- */
+    {
+      const d = D.diagnose('某些从没见过的错误')
+      all = line(d.kind === 'unknown', '没见过的报错归 unknown', d.kind) && all
+      all = line(!/显存|架构|超时/.test(d.cause), 'unknown 时不许硬猜一个具体原因', d.cause) && all
+    }
+
+    /* ---- 6 成功路径的质量提示真的接上了 ---- */
+    {
+      const tpl = {
+        3: { class_type: 'KSampler', inputs: { seed: 1, positive: ['6', 0], negative: ['7', 0], model: ['1', 0] } },
+        6: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['1', 1] } },
+        7: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['1', 1] } },
+        1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'm.safetensors' } },
+        8: { class_type: 'SaveImage', inputs: { images: ['3', 0], filename_prefix: 'x' } },
+      }
+      const mk = (bytesLen) => ({
+        baseUrl: 'http://x',
+        async ping() {
+          return { ok: true }
+        },
+        async run() {
+          return {
+            ok: true,
+            data: {
+              promptId: 'p',
+              files: [{ filename: 'a.png' }],
+              primary: { filename: 'a.png' },
+              width: 1024,
+              height: 1024,
+              ms: 10,
+            },
+          }
+        },
+        async fetchFile() {
+          return { ok: true, data: { bytes: Buffer.alloc(bytesLen) } }
+        },
+        async queueState() {
+          return { pending: 0, running: 0 }
+        },
+      })
+      const base = {
+        text: '画你',
+        cfg: { draw: { enabled: true, loras: { defaults: [] } } },
+        workflowTemplate: tpl,
+        queue: { submit: async (j) => j.run() },
+        seed: 7,
+      }
+      const blurry = await drawMod.draw({ ...base, client: mk(20000) })
+      all = line(blurry.ok === true && Boolean(blurry.data.qualityHint), '字节偏少时给出糊的提示', blurry.data?.qualityHint) && all
+
+      const sharp = await drawMod.draw({ ...base, client: mk(4_000_000) })
+      all = line(sharp.ok === true && sharp.data.qualityHint === '', '字节充足时不唠叨', sharp.data?.qualityHint) && all
+
+      // 取不到文件：任务成功，但要留痕迹
+      const noBytes = await drawMod.draw({
+        ...base,
+        client: {
+          ...mk(0),
+          async fetchFile() {
+            return { ok: false, error: '取文件失败 404' }
+          },
+        },
+      })
+      all = line(noBytes.ok === true, '取不到文件仍算出图成功') && all
+      all = line(Boolean(noBytes.data?.fileError), '但要把取不到的原因记下来', noBytes.data?.fileError) && all
+      all = line(!noBytes.data?.bytes, '没有字节时不给空 Buffer 冒充有图') && all
+    }
+
+    /* ---- 7 出图糊/取不到，回复里要说出来 ---- */
+    {
+      const { readFile } = await import('node:fs/promises')
+      const src = await readFile(new URL('../core/mind.js', import.meta.url), 'utf8')
+      all = line(/d\.qualityHint/.test(src), 'mind 把质量提示写进回复') && all
+      all = line(/d\.fileError/.test(src), 'mind 把「图没取回来」写进回复') && all
+      all = line(/diag\?\.kind/.test(src), '失败审计里记了诊断分类') && all
+      all = line(/diag: r\?\.diag/.test(src), '失败时把诊断带给上层') && all
+    }
+
+    /* ---- 8 没字节时不发空图（避免发一张 0 字节的破图） ---- */
+    {
+      const { readFile } = await import('node:fs/promises')
+      const src = await readFile(new URL('../core/mind.js', import.meta.url), 'utf8')
+      all = line(/d\.bytes\s*\n?\s*\?\s*\[/.test(src) || /d\.primary\?\.filename\s*&&\s*d\.bytes/.test(src), 'media 只在真有字节时才带图') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2741,6 +2890,8 @@ if (isMain) {
                           ? 'stage20'
                           : process.argv.includes('--stage21')
                             ? 'stage21'
+                            : process.argv.includes('--stage22')
+                              ? 'stage22'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -2764,6 +2915,7 @@ if (isMain) {
   if (mode === 'stage19') ok = (await stage19Test()) && ok
   if (mode === 'stage20') ok = (await stage20Test()) && ok
   if (mode === 'stage21') ok = (await stage21Test()) && ok
+  if (mode === 'stage22') ok = (await stage22Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
