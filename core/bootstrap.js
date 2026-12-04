@@ -1,0 +1,254 @@
+/**
+ * 启动装配：把所有该活起来的东西接上。
+ *
+ * 为什么单独一个文件：
+ *   mind.js 只管「一条消息怎么走完」，不管「进程起来时要做什么」。
+ *   把 bootstrap 塞进 mind 会让核心模块同时管两件事，测试也难分开。
+ *
+ * 这里只做装配，不做决策：
+ *   · 起 scheduler，把四个模块的 tick 全接上
+ *   · 按配置决定要不要连 QQ
+ *   · 把 busyguard 注册成数据源
+ *
+ * 一条铁律：任何一项失败都不许整个进程起不来。
+ * 报错要说清楚哪一项没起来，但其余的照常跑。
+ * 静默吞掉和全体崩溃都是错的。
+ */
+import { loadConfig } from './infra/config.js'
+import * as schedulerMod from './infra/scheduler.js'
+import { audit } from './infra/audit.js'
+import * as mood from './mood.js'
+import * as memory from './memory.js'
+import * as traits from './traits.js'
+import * as promise from './promise.js'
+import { registerSource } from './registry.js'
+
+/** 有 tick 的模块。顺序即注册顺序，方便日志对照。 */
+export const TICK_MODULES = Object.freeze([
+  ['mood', mood],
+  ['memory', memory],
+  ['traits', traits],
+  ['promise', promise],
+])
+
+/**
+ * 把所有模块的 tick 接到 scheduler 上。
+ *
+ * 注意：scheduler 是**模块级单例**（导出的是 registerTick / startScheduler 函数），
+ * 不是工厂。早先按 createScheduler() 写，运行时直接 undefined。
+ * 这里接受一个「长得像 scheduler 的对象」，方便测试注入。
+ *
+ * @param {object} scheduler  默认用真 scheduler 模块
+ * @returns {{ok:boolean, data?:{registered:string[], failed:{id:string,error:string}[]}}}
+ */
+export function bindTicks(scheduler = schedulerMod) {
+  if (!scheduler || typeof scheduler.registerTick !== 'function') {
+    return { ok: false, code: 'not_allowed', error: 'bindTicks 需要一个有 registerTick 的 scheduler' }
+  }
+
+  const registered = []
+  const failed = []
+
+  for (const [name, mod] of TICK_MODULES) {
+    if (typeof mod.registerTicks !== 'function') {
+      failed.push({ id: name, error: '模块没有 registerTicks' })
+      continue
+    }
+    try {
+      const r = mod.registerTicks(scheduler)
+      // registerTick 可能返回 {ok:false}
+      if (r && r.ok === false) {
+        failed.push({ id: name, error: r.error ?? '注册被拒' })
+      } else {
+        registered.push(name)
+      }
+    } catch (err) {
+      failed.push({ id: name, error: String(err?.message ?? err) })
+    }
+  }
+
+  return { ok: failed.length === 0, data: { registered, failed } }
+}
+
+/**
+ * 启动。返回一个可 stop 的句柄。
+ *
+ * @param {{
+ *   cfg?:object,
+ *   scheduler?:object,
+ *   connectQq?:boolean,          显式覆盖：false 就不连
+ *   qqLinkFactory?:(opts:object)=>object,
+ *   onEvent?:(ev:object)=>void,
+ *   busyProbe?:()=>Promise<object>,
+ *   logger?:object,
+ *   now?:number,
+ * }} opts
+ */
+export async function bootstrap(opts = {}) {
+  const logger = opts.logger ?? console
+  const cfg = opts.cfg ?? (await loadConfig())
+  const started = []
+  const problems = []
+
+  // ---- 1 scheduler + tick ----
+  // scheduler 是模块级单例：注册与启停都是模块导出函数，没有实例对象。
+  const sched = opts.scheduler ?? schedulerMod
+  const bound = bindTicks(sched)
+  if (bound.ok) {
+    started.push(`tick:${bound.data.registered.join(',')}`)
+  } else {
+    // 部分成功也是成功：把起来的列出来，挂掉的报出来
+    if (bound.data.registered.length) started.push(`tick:${bound.data.registered.join(',')}`)
+    for (const f of bound.data.failed) problems.push(`tick ${f.id} 未注册：${f.error}`)
+  }
+
+  // ---- 2 busyguard 数据源 ----
+  try {
+    const { createSource } = await import('../sources/busyguard.js')
+    const src = createSource({ probe: opts.busyProbe, cfg })
+    const r = registerSource(src)
+    if (r.ok) started.push('source:busyguard')
+    else problems.push(`busyguard 未注册：${r.error}`)
+  } catch (err) {
+    problems.push(`busyguard 加载失败：${String(err?.message ?? err)}`)
+  }
+
+  // ---- 3 QQ 连接 ----
+  // 配了 url 且没被显式关掉才连。没配就是「不连」，不是错误。
+  const qq = cfg?.transport?.qq ?? {}
+  const wantQq = opts.connectQq ?? Boolean(String(qq.url ?? '').trim())
+  let link = null
+
+  if (wantQq) {
+    if (!String(qq.url ?? '').trim()) {
+      problems.push('要连 QQ 但没配 transport.qq.url')
+    } else {
+      try {
+        const factory =
+          opts.qqLinkFactory ?? (await import('../channels/qq-link.js')).createLink
+        link = factory({
+          url: qq.url,
+          accessToken: qq.accessToken,
+          selfId: qq.selfId,
+          reconnectMs: qq.reconnectMs,
+          heartbeatMs: qq.heartbeatMs,
+          maxBacklog: qq.maxBacklog,
+          onEvent: opts.onEvent ?? (() => {}),
+          onStatus: (s) => {
+            // 状态变化记审计，但失败不影响连接
+            void audit('transport.status', { ...s, eventClass: 'noise' })
+          },
+          logger,
+        })
+        const r = await link.start()
+        if (r.ok) started.push('transport:qq')
+        else problems.push(`QQ 连接失败：${r.error}`)
+      } catch (err) {
+        problems.push(`QQ 连接层加载失败：${String(err?.message ?? err)}`)
+      }
+    }
+  } else {
+    started.push('transport:qq(未配置，跳过)')
+  }
+
+  // ---- 4 起 scheduler ----
+  try {
+    if (typeof sched.startScheduler === 'function') {
+      await sched.startScheduler({ cfg })
+      started.push('scheduler:running')
+    } else {
+      problems.push('scheduler 没有 startScheduler')
+    }
+  } catch (err) {
+    problems.push(`scheduler 启动失败：${String(err?.message ?? err)}`)
+  }
+
+  void audit('boot', {
+    ok: problems.length === 0,
+    started,
+    problems,
+    eventClass: 'decision',
+  })
+
+  for (const p of problems) logger.error?.('[boot]', p)
+
+  return {
+    ok: problems.length === 0,
+    scheduler: sched,
+    link,
+    started,
+    problems,
+    async stop() {
+      try {
+        link?.stop?.()
+      } catch {
+        /* 停不下来也没别的办法 */
+      }
+      try {
+        if (typeof sched.stopScheduler === 'function') await sched.stopScheduler()
+      } catch {
+        /* 同上 */
+      }
+      return { ok: true }
+    },
+  }
+}
+
+/** 自检 */
+export function selfTest() {
+  const cases = []
+
+  // 没有 scheduler 要明确报错
+  const bare = bindTicks(null)
+  cases.push({
+    name: '没有 scheduler 时明确报错',
+    pass: bare.ok === false && /scheduler/.test(bare.error),
+  })
+
+  // 用假 scheduler 验四个 tick 都接上
+  const seen = []
+  const fake = {
+    registerTick(t) {
+      seen.push(t.id)
+      return { ok: true }
+    },
+  }
+  const b = bindTicks(fake)
+  cases.push({ name: '四个模块的 tick 全接上', pass: b.ok && seen.length === 4, got: seen.join(',') })
+  cases.push({
+    name: 'tick id 与模块对应',
+    pass:
+      seen.includes('mood.decay') &&
+      seen.includes('memory.sweep') &&
+      seen.includes('traits.review') &&
+      seen.includes('promise.sweep'),
+    got: seen.join(','),
+  })
+
+  // 某个模块抛错时，其余仍要接上（不许一个坏全死）
+  const seen2 = []
+  const fake2 = {
+    registerTick(t) {
+      if (t.id === 'mood.decay') throw new Error('boom')
+      seen2.push(t.id)
+      return { ok: true }
+    },
+  }
+  const b2 = bindTicks(fake2)
+  cases.push({
+    name: '一个 tick 炸了其余照常接',
+    pass: b2.ok === false && seen2.length === 3 && b2.data.failed.length === 1,
+    got: `接了 ${seen2.length}`,
+  })
+
+  // 注册被拒也要被记下来
+  const fake3 = { registerTick: () => ({ ok: false, error: '名额满了' }) }
+  const b3 = bindTicks(fake3)
+  cases.push({
+    name: '注册被拒要报出来',
+    pass: b3.ok === false && b3.data.failed.length === 4,
+    got: b3.data.failed[0]?.error,
+  })
+
+  return { ok: cases.every((c) => c.pass), cases }
+}

@@ -217,6 +217,10 @@ export async function drainGuard() {
 
 /** 清闸门状态（测试隔离） */
 export async function resetGuard() {
+  // 顺序很关键：必须先等队列落定，再写空状态。
+  // 反过来的话，先前某个 fire-and-forget 的 saveState 会在清空之后才落盘，
+  // 把已清的状态又写回来 —— 表现就是「单独跑通过、连跑挂」，查了半天。
+  await chain.catch(() => {})
   await writeJsonNow(statePath(), { version: 1, tasks: {} })
   chain = Promise.resolve()
 }
