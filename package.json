@@ -1,9 +1,8 @@
 {
-  "name": "dsh-identity",
-  "version": "2.0.0-dev.0",
-  "private": true,
+  "name": "dsh-identity-v2",
+  "version": "2.0.0",
   "type": "module",
-  "description": "大肥鱼：有灵魂的 AI 鲸鱼娘。core/ 不认识任何通道，channels/ 只做翻译。",
+  "description": "大肥鱼 v2：有灵魂的 AI 鲸鱼娘。core/ 不认识任何通道，channels/ 只做翻译。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
@@ -21,7 +20,7 @@
     "dsh": ">=0.4.0"
   },
   "dsh": {
-    "id": "dsh-identity",
+    "id": "dsh-identity-v2",
     "name": "大肥鱼",
     "displayName": "大肥鱼",
     "minHostVersion": "0.4.0",
@@ -35,7 +34,8 @@
         "@deepseek-ai/dsh-client-runtime",
         "@deepseek-ai/dsh-client-ui-slots"
       ]
-    }
+    },
+    "repo": "Anarrogantcat/dsh-identity-v2"
   },
   "files": [
     "index.js",
@@ -52,5 +52,9 @@
   "dependencies": {
     "sherpa-onnx-node": "^2.0.3",
     "silk-wasm": "^3.7.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Anarrogantcat/dsh-identity-v2.git"
   }
 }
