@@ -32,7 +32,7 @@ import { putJson } from './core/infra/writequeue.js'
  */
 function describeWs(ws) {
   if (!ws) return { has: false }
-  const out = { has: true, keys: null, origin: null, originError: null }
+  const out = { has: true, keys: null, origin: null, originError: null, prefixes: null, exact: null, hit: null }
   try {
     out.keys = Object.keys(ws).slice(0, 40)
   } catch {
@@ -41,8 +41,19 @@ function describeWs(ws) {
   try {
     out.origin = typeof ws.getOrigin === 'function' ? ws.getOrigin() : '没有 getOrigin'
   } catch (err) {
-    // 这条最有说明力：「还没 listen 绑端口」= 挂到了别的实例
     out.originError = String(err?.message ?? err)
+  }
+  // 决定性证据：注册完之后，这个实例自己认不认我们这条路由
+  try {
+    out.prefixes = ws.prefixes instanceof Map ? ws.prefixes.size : typeof ws.prefixes
+    out.exact = ws.exact instanceof Map ? ws.exact.size : typeof ws.exact
+  } catch {
+    /* 读不到就算了 */
+  }
+  try {
+    if (typeof ws.match === 'function') out.hit = ws.match('/identity-data') ? 'hit' : 'miss'
+  } catch (err) {
+    out.hit = 'match-threw: ' + String(err?.message ?? err)
   }
   return out
 }
@@ -170,7 +181,7 @@ function softGet(ctx, name) {
  *   两个 getter 都可以换掉，测试就不用起真模块
  * @returns {{ok:boolean, code?:string, error?:string, dispose?:Function}}
  */
-export async function mountRoutes(ctx, opts = {}) {
+export function mountRoutes(ctx, opts = {}) {
   const logger = opts.logger ?? console
 
   // 先把三个路由「排进队列」，等拿到 webServer 再真的注册。
@@ -194,8 +205,8 @@ export async function mountRoutes(ctx, opts = {}) {
 
   // 出口统一在这里收尾：每个 return 都把现场写进 routes-diag.json。
   // 放在 flush 之前，因为挂载抛错的 catch 也要用它 —— 放后面会踩 TDZ。
-  const finish = async (r) => {
-    await writeRoutesDiag({
+  const finish = (r) => {
+    void writeRoutesDiag({
       result: r,
       paths: pending.map((p) => p.path),
       attempts,
@@ -494,7 +505,7 @@ export async function apply(ctx, config = {}) {
   // 危险操作执行器一起接（core/danger-run.js），否则面板能确认但后端不动。
   try {
     const { run: runDanger } = await import('./core/danger-run.js')
-    const m = await mountRoutes(ctx, { logger, getDanger: runDanger })
+    const m = mountRoutes(ctx, { logger, getDanger: runDanger })
     if (m.ok) {
       started.push(`routes:${m.via ?? '?'}`)
       // 卸载：宿主回收插件时要真的摘掉，不然路由还挂着但模块已经乱套。
