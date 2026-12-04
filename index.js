@@ -422,6 +422,20 @@ export function mountRoutes(ctx, opts = {}) {
   let syncOk = false
   let syncErr = ''
 
+  /** 5 秒后复查路由还在不在：这一条能直接定性「注册后被撤销」 */
+  const scheduleRecheck = () => {
+    const t = setTimeout(() => {
+      try {
+        const ws = lastWs
+        const hit = ws && typeof ws.match === 'function' ? (ws.match('/identity-data') ? 'hit' : 'miss') : 'no-ws'
+        void writeRoutesDiag({ phase: 'recheck', hit, ws: describeWs(ws) })
+      } catch (err) {
+        void writeRoutesDiag({ phase: 'recheck', error: String(err?.message ?? err) })
+      }
+    }, 5000)
+    t.unref?.()
+  }
+
   const registerVia = (sub) => {
     let ws
     try {
@@ -435,8 +449,24 @@ export function mountRoutes(ctx, opts = {}) {
     const cleanup = mountAll(ws)
     if (cleanup) {
       syncOk = true
-      void writeRoutesDiag({ result: { ok: true, via: 'inject' }, paths: pending.map((p) => p.path), attempts, ws: describeWs(lastWs) })
-      return cleanup
+      // **不 return cleanup，改成交给 ctx.effect 持有。**
+      //
+      // 真机上量到的证据：注册当下 ws.match('/identity-data') 是 hit、
+      // prefixes 里有它，但紧接着 HTTP 就是裸 404，而同一台服务器上的
+      // /ig5-diag 是 200。也就是「注册成功、随即被撤销」。
+      // 原因是把 cleanup 当作 inject 回调的返回值交出去时，Cordis 会在
+      // 那个回调作用域结束时立刻执行它 —— 路由当场被摘掉。
+      // 官方写法是 register inside apply **with ctx.effect**：
+      // 资源归属插件自己的 ctx，只有插件卸载才回收。
+      try {
+        ctx.effect?.(() => () => cleanup())
+      } catch (err) {
+        attempts.push({ at: 'effect', ok: false, error: String(err?.message ?? err) })
+      }
+      void writeRoutesDiag({ result: { ok: true, via: 'inject+effect' }, paths: pending.map((p) => p.path), attempts, ws: describeWs(lastWs) })
+      // 5 秒后再验一次：如果那时 match 变成 miss，就是被回收了
+      scheduleRecheck()
+      return undefined
     }
     syncErr = '回调里拿不到可用的 webServer'
     attempts.push({ at: 'inject', ok: false, error: syncErr })
@@ -508,11 +538,10 @@ export async function apply(ctx, config = {}) {
     const m = mountRoutes(ctx, { logger, getDanger: runDanger })
     if (m.ok) {
       started.push(`routes:${m.via ?? '?'}`)
-      // 卸载：宿主回收插件时要真的摘掉，不然路由还挂着但模块已经乱套。
-      // 注意 effect() 只收一个回调 —— 多传第二个参数宿主直接抛
-      // 「TypeError: Invalid effect」，而且是在启用那一刻抛，
-      // 表现是插件列表里写着启用成功、面板却什么都没有。踩过。
-      ctx?.effect?.(() => () => m.dispose?.())
+      // **不要在这里再 ctx.effect(() => () => m.dispose())**。
+      // 路由的 disposer 已经由 mountRoutes 内部的 ctx.effect 持有；
+      // 再包一层等于给同一批 disposer 两个所有者，
+      // 任何一个作用域结束都会把路由摘掉 —— 这正是「注册成功却 404」的来源之一。
     } else {
       problems.push(m.error)
     }
