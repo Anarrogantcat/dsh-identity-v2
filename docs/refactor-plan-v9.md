@@ -250,11 +250,39 @@ lib/channel-qq/gate.js                1,704 行   挂  8 个 setInterval
 | 模块 | 处置 | 说明 |
 |---|---|---|
 | `moodv2.js` | 改 | 七情主体，接进 `core/mood.js` |
-| `moodlocal.js` | **弃** | 九维本地引擎，跟 v2 量纲不同，两套并存是缺陷 2 |
+| `moodlocal.js` | **改（不是弃）** | 见下方更正 |
 | `moodllm.js` | 留 | 模型评估心情，但要挂预算闸 |
 | `pace.js` | 改 | 精力是状态不是上限 → 进 `core/mood.js` 的 needs |
 | `lifeparams.js` | 改 | 30 个旋钮 → 进 `core/weights.js`，可热调 |
 | `growth.js` | 留 | 成长只看不写，进面板 |
+
+> **重大更正：`moodlocal.js` 不能弃。上一版把它列进「弃掉的这两个」，是错的。**
+>
+> 实测它的引用方**有 6 个文件**，而且都不是边角：
+>
+> | 引用方 | 用了什么 | 弃掉的后果 |
+> |---|---|---|
+> | `mood.js:12` | `readLocalMood` | **`readMood()` 直接断**，表情包情绪词、接话倍率、语音风格、语气建议全没了 |
+> | `moodllm.js:13` | `applyDimDelta` / `readLocalMood` | 模型评估心情的结果无处落 |
+> | `qq-commands.js:35` | `noteLocalMood` / `appraise` | **群聊信号驱动的关键词打分全断** |
+> | `index.js:36` | `readLocalMood` | 面板与提示词取不到情绪 |
+> | `mgmt.js:17` | `resetLocalMood` | 重置情绪失效 |
+>
+> 它导出 7 个函数：`scoreOf / appraise / noteLocalMood / applyDimDelta / localScore / readLocalMood / resetLocalMood`。其中 **`appraise(text)` 是唯一的「从群聊文本里抽情绪信号」实现**——正则匹配「谢谢/可爱/笨蛋/烦死」这类词加扣分（`moodlocal.js:62-64` 那一整段规则）。`moodv2` 的 `note()` 是**另一条路**，它不吃原始文本打分。
+>
+> **所以「两套并存要合并」这个判断本身没错，错在处置方式。** 正确的合并方式是：
+>
+> ```
+> moodv2 的七维 + 衰减     ← 保留为主状态机
+> moodlocal 的 appraise()  ← 保留为「文本 → 原始刺激」的抽取器
+>                            （它的 9 维只是中间量，不必保留 9 维，
+>                             但关键词规则必须搬过来，那是数据和经验，不是架构噪音）
+> moodlocal 的 localScore() ← 保留：0~100 的综合分，接话倍率在用
+> ```
+>
+> **换句话说：弃的是「9 维各存一份状态文件」，不是「关键词打分逻辑」。** 把逻辑搬进 `core/mood.js` 作为 `appraise(text) → { dim, delta }`，喂给七维即可。这样 `mood.js` / `moodllm.js` / `qq-commands.js` 三个引用方都有替代实现，不会断。
+>
+> **这一条是本轮最危险的一处**：按原方案照做，阶段 1 一动手，`readMood()` 立刻失效，表情包、接话概率、语音风格四样一起哑掉，而测试未必覆盖到——因为测试也走 harness，根本没接真实通道。
 
 ### 2.5.3 记忆与关系（全改）
 
@@ -381,14 +409,30 @@ lib/channel-qq/gate.js                1,704 行   挂  8 个 setInterval
 >
 > **3. 热加载不属于 store，属于 config。** 上一版把两者写在一行（「`store.js` / `config.js` 改，加 version + 热加载」），动手时会搞混职责。**version 归 store，mtime 热加载归 config。**
 
-### 2.5.9 明确弃掉的（就这两个）
+### 2.5.9 明确弃掉的（一个都没有）
 
-| 模块 | 为什么弃 |
+| 模块 | 结论 |
 |---|---|
-| `moodlocal.js` | 跟 moodv2 两套并存，量纲不同，是缺陷 2 的根源 |
-| `lib/gate.js`（2 行） | 只写了 `export * from './channel-qq/gate.js'`，纯转发壳，实现在 `channel-qq/gate.js` |
+| `lib/gate.js`（2 行） | **不是「弃」，是「改 import 路径」**——见下方更正 |
 
-> **更正**：上一版把 `precheck.js` 也列进「弃」，说「内容已并进 guard.js 的硬拦截」——**这是错的**。`precheck.js` 是 8 行的 `safetyPrecheck()`（命令/自己/@别人/媒体 四道不可谈判拦截），被 `gate.js:14` 实际引用；而 `guard.js` 干的是另一件事（收集真实凭据用于回显兜底，60 秒刷新）。两者不相干，`precheck` 不能弃，已改回「留」。
+> **更正一：`lib/gate.js` 不能直接删。** 它虽然只有两行（`export * from './channel-qq/gate.js'`），但 **`index.js:20` 真在用**：
+>
+> ```js
+> import { createGate, startJobs } from './lib/gate.js'
+> ```
+>
+> 而且用的不是冷门接口：`index.js:712` 的 `createGate({...})` 是**整个 QQ 通道的构造入口**，`index.js:1142` 的 `startJobs(...)` 是**启动全部定时任务的地方**（还返回 `stopJobs` 用于卸载）。
+>
+> **所以正确的处置是**：把 `index.js` 那行 import 改成 `'./channel-qq/gate.js'`，**然后**才能删 `lib/gate.js`。少了「改 import」这一步直接删，`index.js` 立刻加载失败——整个插件起不来。
+>
+> **更正二：原方案说「弃掉的两个都要在删除前确认没有别的模块依赖（grep 一遍 import）」，但当时没真做。** 现在做了，结果是：
+>
+> ```
+> lib/gate.js       被 index.js:20 引用（createGate / startJobs）—— 必须先改 import 再删
+> moodlocal.js      被 6 个文件引用 —— 根本不是弃，已改回「改」（见 2.5.2）
+> ```
+>
+> **也就是说：旧库 120 个模块里，真正「原样不要」的一个都没有。** 「弃」这个类别实际是空的，只有一处「改 import 后清理转发壳」。**这不是坏事，是说明这个库没有明显死代码**——方案里原本写「只有 2 个弃」反而显得是为了显得克制。现在照实写 0。
 
 **弃掉的两个都要在删除前确认没有别的模块依赖**（`grep` 一遍 import）。
 
@@ -397,10 +441,12 @@ lib/channel-qq/gate.js                1,704 行   挂  8 个 setInterval
 ```
 旧库 120 个 js 文件 → 表里逐个点名，一个不少
 每个都标了 留/改/并/弃
-标「弃」的只有 2 个，且给得出理由
+标「弃」的：实测为 0 个（见 2.5.9 更正）
 标「并」的都写明了并到哪
 新项目建完后反过来查：表里标「留/改/并」的功能，新库里都有对应实现
 ```
+
+> **注意口径**：这 120 个是「lib 非递归 118 + index.js + client.js」，**不含 `lib/channel-qq/gate.js`**（见 §2.1 的口径说明）。所以实际要搬的模块数是 **121 个**：120 + 那个 1,704 行的 gate。盘点表在 §2.5.7 单独处理它。
 
 **这张表就是阶段 6 的核对清单。** 没有它，拆 `gate.js` 时必然会漏功能，而且漏了没人知道。
 

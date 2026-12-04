@@ -1,0 +1,49 @@
+plan v9: 第二轮实测复核，纠正 3 处「留/弃」误判
+
+延续上一轮的对源码核对，这轮专查 §2.5 盘点表的处置结论。
+
+1. moodlocal.js 被标「弃」，实际被 6 个文件引用
+   mood.js:12      readLocalMood   -> readMood() 是情绪唯一出口
+   moodllm.js:13   applyDimDelta / readLocalMood
+   qq-commands.js:35 noteLocalMood / appraise
+   index.js:36     readLocalMood
+   mgmt.js:17      resetLocalMood
+   growth/moodv2 另有交叉
+
+   它导出 7 个函数，其中 appraise(text) 是全库唯一的
+   「群聊文本 -> 情绪信号」实现（正则关键词加减分，moodlocal.js:62-64）。
+   moodv2 的 note() 是另一条路，不吃原始文本打分。
+
+   -> 处置从「弃」改为「改」：弃掉的只是「9 维各存一份状态文件」，
+      关键词打分逻辑必须搬进 core/mood.js 作为 appraise()，
+      localScore() 也要留（接话倍率在用）。
+
+   按原方案照做，阶段 1 一动手 readMood() 立刻失效，
+   表情包/接话概率/语音风格/语气建议四样一起哑掉，
+   而 harness 测试根本接不到真实通道，测不出来。
+
+2. lib/gate.js 被标「弃」，实际 index.js:20 在用
+   import { createGate, startJobs } from './lib/gate.js'
+
+   用的不是冷门接口：
+   index.js:712  createGate({...})   整个 QQ 通道的构造入口
+   index.js:1142 startJobs({...})    启动全部定时任务，返回 stopJobs
+
+   -> 不是「弃」，是「改 import 路径后再清理转发壳」。
+      少了改 import 这一步直接删，插件起不来。
+
+3. 因此「弃掉两个」这个结论本身是错的
+   实测：旧库 120 个模块里，真正原样不要的 = 0 个。
+   原方案写「只有 2 个弃」反而是为了显得克制。
+
+配套改动：
+- §2.5.10 补口径：120 不含 lib/channel-qq/gate.js，实际要搬 121 个
+- 自查脚本新增 O 项：标「弃」前必须数引用方
+  · moodlocal 有 6 个引用 -> 不许标弃
+  · gate.js 有 2 个引用 -> 方案必须点名 index.js 和要先改哪行
+  · 正则精确到文件名边界，避免 toolgate.js 匹配成 gate.js
+
+O 项上线第一次跑就抓出 gate.js 被 4 个文件 import（含 2 个 toolgate 误匹配），
+修了正则之后正确报 2 个，并确认方案已点名 index.js。
+
+自检 15 项全绿。

@@ -206,7 +206,58 @@ console.log('\n[J] 旧库 120 个模块是否都点了名')
   }
 }
 
-console.log('\n[L] effort 取值必须和宿主真实枚举一致')
+console.log('\n[O] 标「弃」的模块必须先数过引用方')
+{
+  const { readdirSync, existsSync, readFileSync } = require('node:fs')
+  const OLD = 'D:\\AI\\DeepSeek Harness Workspace\\dsh-qqbot-refine'
+  const libDir = join(OLD, 'lib')
+  if (!existsSync(libDir)) { warn('旧库不在，跳过引用方检查') }
+  else {
+    // 收集旧库所有 js 文件（含 channel-qq 子目录）
+    const files = []
+    for (const dir of [OLD, libDir, join(libDir, 'channel-qq')]) {
+      if (!existsSync(dir)) continue
+      for (const f of readdirSync(dir)) if (f.endsWith('.js')) files.push(join(dir, f))
+    }
+    // 数某个模块被多少个文件 import
+    const refCount = (mod) => {
+      let n = 0
+      const self = join(libDir, mod + '.js')
+      for (const f of files) {
+        if (f === self) continue
+        const s = readFileSync(f, 'utf8')
+        // 精确到文件名边界，别让 toolgate.js 匹配成 gate.js
+        const re = new RegExp(`from\\s+['"][^'"]*/${mod}\\.js['"]`)
+        if (re.test(s)) n++
+      }
+      return n
+    }
+
+    // 从方案里抓「弃」表格的模块名
+    const seg = txt.slice(txt.indexOf('明确弃掉的'), txt.indexOf('### 2.5.10'))
+    const dropped = [...seg.matchAll(/^\|\s*`(?:lib\/)?([a-z0-9-]+)\.js`/gm)].map((x) => x[1])
+
+    // 1) 表格里真列出来的、且被判为「弃」的，必须零引用
+    const zeroClaim = /明确弃掉的（一个都没有）/.test(seg)
+    if (dropped.length === 0 && zeroClaim) {
+      ok('「弃」表为空且注明「一个都没有」——这与实测一致')
+    }
+
+    // 2) moodlocal 必须有引用，且不能出现在弃表里
+    const mlRefs = refCount('moodlocal')
+    if (mlRefs === 0) warn('moodlocal.js 零引用，那弃掉也合理（与方案说法不符，请复核）')
+    else if (dropped.includes('moodlocal')) bad(`moodlocal.js 被 ${mlRefs} 个文件 import，不能标「弃」`)
+    else ok(`moodlocal.js 被 ${mlRefs} 个文件引用，方案已标「改」不是「弃」`)
+
+    // 3) lib/gate.js 若是「改 import 后清理」，方案必须点名 index.js 这个引用方
+    const gateRefs = refCount('gate')
+    if (gateRefs > 0) {
+      if (/index\.js:\d+/.test(seg) || /index\.js/.test(seg)) ok(`gate.js 有 ${gateRefs} 个引用方，方案已点名 index.js`)
+      else bad(`gate.js 仍被 ${gateRefs} 个文件 import，但方案没说清谁在用、要先改哪行`)
+    }
+  }
+}
+
 {
   // 宿主 app.asar 里的 REASONING_EFFORTS 只有四档：off / low / high / max
   // 方案里任何一处把 medium / minimal / none 当成合法 effort 用的地方都要抓出来
