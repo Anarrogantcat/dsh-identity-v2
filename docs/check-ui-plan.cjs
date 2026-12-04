@@ -54,21 +54,48 @@ console.log('\n[C] 每个页面槽必须真实存在（不靠记忆写）')
 
 {
   // 从文档里抓出所有 `xxx.yyy` 形式的槽名，逐个对照探针已知的槽
-  // 探针结果存在 spill 文件里，直接扫它
   const spill = 'C:\\Users\\Ranmi\\AppData\\Local\\Temp\\dsh-spill-JkFxDm\\session-cb31d9886835\\ad6c21bd0f30-cordis_inspect_query.txt'
   if (!existsSync(spill)) {
     warn('探针结果文件不在，跳过槽名验证（可能是新会话）')
   } else {
     const probe = readFileSync(spill, 'utf8')
-    // 文档里出现在反引号里的槽名
     const claimed = [...txt.matchAll(/`([a-z][a-zA-Z]*(?:\.[a-zA-Z]+)+)`/g)]
       .map((m) => m[1])
-      // 排除明显不是槽的（如 api.xxx / ctx.xxx / cfg.xxx）
       .filter((s) => !/^(ctx|api|cfg|traits|mood|memory|persona|promise|experience|intent|reply|registry|mind|draw|loras)\./.test(s))
     const uniq = [...new Set(claimed)]
     const fake = uniq.filter((s) => !new RegExp(`"name":\\s*"${s.replace(/\./g, '\\.')}"`).test(probe))
     if (fake.length) bad('这些槽在探针里不存在：' + fake.join(', '))
     else ok(`${uniq.length} 个被点名的槽全部真实存在（${uniq.join(' / ')}）`)
+  }
+}
+
+console.log('\n[C2] 侧栏入口必须是 sidebar.panellist')
+
+{
+  // 这条是实测更正：上一版误以为注册 main 就有侧栏入口，
+  // 实际侧栏图标一排是 sidebar.panellist。截图里的「大肥鱼」就在那。
+  if (!/sidebar\.panellist/.test(txt)) {
+    bad('没写 sidebar.panellist —— 侧栏入口注册不到，用户看不到这个面板')
+  } else {
+    ok('用了 sidebar.panellist 注册侧栏入口')
+
+    // 必须说清它跟 main 是配对的，不能只注册一个
+    if (/main[\s\S]{0,200}sidebar\.panellist|sidebar\.panellist[\s\S]{0,200}main/.test(txt)) {
+      ok('说清了 panellist（入口）与 main（内容）的配对关系')
+    } else {
+      bad('没写清 panellist 与 main 的配对 —— 只注册一个会是空壳或无入口')
+    }
+
+    // replaceRisk 必须是 none，否则会盖掉宿主
+    const spill2 = 'C:\\Users\\Ranmi\\AppData\\Local\\Temp\\dsh-spill-JkFxDm\\session-cb31d9886835\\ad6c21bd0f30-cordis_inspect_query.txt'
+    if (existsSync(spill2)) {
+      const p = readFileSync(spill2, 'utf8')
+      const i = p.indexOf('"name": "sidebar.panellist"')
+      const seg = i >= 0 ? p.slice(i, i + 400) : ''
+      if (/"replaceRisk":\s*"none"/.test(seg)) ok('sidebar.panellist 的 replaceRisk 是 none（安全）')
+      else if (!seg) warn('探针里找不到 sidebar.panellist 片段')
+      else bad('sidebar.panellist 的 replaceRisk 不是 none —— 可能会盖掉宿主')
+    }
   }
 }
 

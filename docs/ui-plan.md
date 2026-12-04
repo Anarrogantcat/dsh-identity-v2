@@ -68,11 +68,43 @@ root
                            → 放一个「画图」快捷按钮
 ```
 
-### 1.2 为什么主面板用 `main`
+### 1.2 为什么主面板用 `sidebar.panellist`
 
-`main` 是 keyed 槽，已占用 key 是 `conversation`。我们注册 `identity` 作为**第二个面板**——侧栏多一个入口，点开是状态总览，不影响对话。
+**这条是实测更正。** 我上一轮说「注册 `main` 的一个 key」，但查到的真正挂点是 `sidebar.panellist`：
 
-**这比自己画侧栏的安全得多**：不动 `sidebar`，就不会盖掉宿主导航。
+```json
+"name": "sidebar.panellist",
+"kind": "list",
+"purpose": "Global panel icons.",
+"replaceRisk": "none",          ← 安全，不会盖掉宿主导航
+"registration": [{ id, order?, label? }]
+```
+
+界面上现在的「插件 / 插件市场 / 自动化任务 / 大肥鱼 / IG5」那一排，就是这个槽的成员。
+
+**注意：其中「大肥鱼」那一项是旧版插件注册的，不是 v2 的。** v2 要自己注册一个 `identity`，不复用那一项 —— 两者是不同的插件、不同的包名，注册 key 不能共用。
+
+上线方式：**v2 做完后本地直接把旧版替换掉**（卸载旧包、装 v2），届时旧版那一项消失，换成 v2 的。
+
+`main` 是**内容区**（keyed，已被 `conversation` 占用）；`sidebar.panellist` 是**侧栏入口**。两者配对使用：
+
+```
+sidebar.panellist 注册图标项（侧栏可见）
+  ↓ 点击
+layout.selectPanel(id) 切到该面板
+  ↓ 内容渲染在
+main（按同一个 id 取）
+```
+
+**结论：注册点从 1 个变成 2 个。**
+
+```
+① sidebar.panellist   id:'identity'  label:'鲸鱼娘'   ← 侧栏入口（截图那个位置）
+② main                key:'identity'                   ← 点开后的内容
+③ settings.section    id:'identity'  label:'鲸鱼娘'   ← 设置页
+```
+
+三个用的是同一个 id，这样点击侧栏图标能正确切到对应内容。
 
 ### 1.3 设置页 vs 主面板的分工
 
