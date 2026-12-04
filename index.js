@@ -26,7 +26,15 @@ import { audit } from './core/infra/audit.js'
 import { loadConfig, saveConfig } from './core/infra/config.js'
 import { grouped, validate, toPatch, describe } from './core/settings.js'
 
-export const name = 'dsh-identity'
+/**
+ * 插件 id。
+ *
+ * 注意这里是 **dsh-identity-v2**，不是 dsh-identity。
+ * 旧版（v1.10.6）已装在同一台机器上、id 也叫 dsh-identity —— 撞 id 会让两份
+ * 抢同一个 loader 位置，起来谁算谁的。v2 换新 id，两个插件各占一个位置，
+ * 想留旧版继续跑也不会被顶掉。
+ */
+export const name = 'dsh-identity-v2'
 
 /** 宿主服务：webServer 用来挂面板数据接口；llm 用来接模型通道 */
 export const inject = ['webServer', 'llm']

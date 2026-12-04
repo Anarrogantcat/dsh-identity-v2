@@ -1,13 +1,14 @@
-# dsh-identity v2 —— 宿主半边的加载声明。
+# dsh-identity-v2 —— 宿主半边的加载声明。
 #
 # 这个文件是**必须的**，不是可选装饰：
 #   没有它，宿主不会把本插件插进 loader，main 里的 apply() 永远不跑；
 #   apply() 不跑 → webServer 路由不挂 → 面板空；
 #   同时 dsh.client 声明的浏览器半边也不会被加载 → 侧栏没有入口。
-#   表现是「装好了，但右边/左边什么都没多」。
+#   表现是「装好了，但左边什么都没多」。
 #
-# 三个已装的插件（dsh-identity v1、dsh-infinite-gen-4/5）都有这一份，
-# v2 直到 2026-12-05 才发现没有 —— 属于「看起来齐了其实差一环」。
+# 为什么 id 是 dsh-identity-v2 而不是 dsh-identity：
+#   旧版 v1.10.6 也叫 dsh-identity，两个用同一个 id 会抢同一个 loader 位置。
+#   换新 id 之后两份可以共存，旧版想留着继续跑也不受影响。
 #
 # 装载关系（三段缺一不可）：
 #   1 本文件     → 宿主把 main (./index.js) 当 Cordis 插件加载，apply() 被调用
@@ -16,7 +17,7 @@
 #
 # 想手动装（不走 bundle）就在 profile 的 cordis.patch.yml 里插同一行。
 - insert:
-    - id: dsh-identity
-      name: dsh-identity
+    - id: dsh-identity-v2
+      name: dsh-identity-v2
       config:
         enabled: true
