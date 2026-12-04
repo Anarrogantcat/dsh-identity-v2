@@ -316,6 +316,82 @@ window.__ModuleLoader__.load({
           : null)
     }
 
+    /* ---------------- 危险操作（两级确认） ---------------- */
+
+    /**
+     * 可逆的单击生效；不可逆的必须打「确认」二字。
+     *
+     * 关键：**输入框不预填**。预填等于把两步变一步，手滑照样删。
+     */
+    const DANGER_ACTIONS = [
+      { action: 'memory.clear', label: '清空全部记忆', hint: '记忆文件会被清空，无法恢复', undoable: false },
+      { action: 'traits.reset', label: '重置性格', hint: '所有 traits 回到观察中，已固化的会丢', undoable: false },
+      { action: 'audit.purge', label: '删除审计日志', hint: '历史记录清空，事后无法追溯', undoable: false },
+      { action: 'promise.cancelAll', label: '取消全部承诺', hint: '未完成的承诺全部作废', undoable: false },
+      { action: 'autonomy.pause', label: '暂停主动开口', hint: '随时可以再打开', undoable: true },
+      { action: 'draw.toggle', label: '关掉生图', hint: '随时可以再打开', undoable: true },
+    ]
+    const CONFIRM_WORD = '确认'
+
+    function DangerRow(props) {
+      const it = props.item
+      const [armed, setArmed] = React.useState(false)
+      const [typed, setTyped] = React.useState('')
+      const [done, setDone] = React.useState('')
+
+      const run = () => {
+        const api = typeof window !== 'undefined' ? window.__DSH_IDENTITY__ : null
+        if (!api || typeof api.danger !== 'function') {
+          setDone('危险操作通道还没接上')
+          return
+        }
+        Promise.resolve(api.danger({ action: it.action, typed }))
+          .then((r) => setDone(r && r.ok ? '已执行' : ((r && r.error) || '没执行')))
+          .catch((e) => setDone(String((e && e.message) || e)))
+      }
+
+      // 可逆：一个按钮点完就完了
+      if (it.undoable) {
+        return h('div', { className: 'idn2-kv' },
+          h('span', null, it.label),
+          h('button', { type: 'button', className: 'idn2-btn', style: { marginTop: 0 }, onClick: run },
+            done || '执行'))
+      }
+
+      // 不可逆：两步
+      return h('div', { style: { padding: '8px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
+        h('div', { className: 'idn2-kv' },
+          h('span', null, it.label),
+          h('button', {
+            type: 'button', className: 'idn2-btn', style: { marginTop: 0 },
+            onClick: () => { setArmed(!armed); setDone(''); setTyped('') },
+          }, armed ? '取消' : '执行')),
+        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, it.hint),
+        armed
+          ? h('div', { style: { marginTop: 8 } },
+              h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-state-warn-primary)', marginBottom: 6 } },
+                `要输入「${CONFIRM_WORD}」才能执行`),
+              h('input', {
+                type: 'text',
+                // 故意不预填：预填等于没有第二步
+                value: typed,
+                placeholder: CONFIRM_WORD,
+                onChange: (e) => setTyped(e.target.value),
+                style: {
+                  font: '12.5px/1 inherit', padding: '5px 8px', borderRadius: 6, width: 120,
+                  border: '1px solid var(--dsw-alias-border-l1)',
+                  background: 'var(--dsw-alias-bg-layer-2)',
+                  color: 'var(--dsw-alias-label-primary)',
+                },
+              }),
+              h('button', {
+                type: 'button', className: 'idn2-btn', style: { marginLeft: 8, marginTop: 0 },
+                onClick: run,
+              }, '确定执行'))
+          : null,
+        done ? h('div', { style: { fontSize: 12, marginTop: 6 } }, done) : null)
+    }
+
     /* ---------------- 设置页 ---------------- */
 
     const SETTINGS_GROUPS = [
@@ -324,7 +400,6 @@ window.__ModuleLoader__.load({
       { id: 'memory', label: '记忆', hint: '分域、上限、清扫周期' },
       { id: 'persona', label: '人设', hint: '性格上限、优先级' },
       { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连' },
-      { id: 'danger', label: '危险操作', hint: '清空记忆、重置性格、删审计' },
     ]
 
     function IdentitySettings() {
@@ -333,17 +408,22 @@ window.__ModuleLoader__.load({
         h('h1', { className: 'idn2-h1' }, LABEL + ' · 设置'),
         h('p', { className: 'idn2-sub' }, '能改的都在这里；主面板只看不改'),
 
-        h(Empty, {
-          title: '设置项还没接',
-          hint: '宿主配置在本机 config.json；下一步把这些项逐个接上表单',
-        }),
-
         h('div', { className: 'idn2-card' },
           h('div', { className: 'idn2-card-h' }, h('span', null, '分组')),
           SETTINGS_GROUPS.map((g) =>
             h('div', { key: g.id, className: 'idn2-kv' },
               h('span', null, g.label),
-              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, g.hint)))))
+              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, g.hint))),
+          h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginTop: 10 } },
+            '表单接上后每个设置项都会带「默认值 + 一句话说明 + 当前值」')),
+
+        h('div', { className: 'idn2-card' },
+          h('div', { className: 'idn2-card-h' },
+            h('span', { className: 'idn2-dot bad' }),
+            h('span', null, '危险操作')),
+          h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 8 } },
+            '不可逆的要输入「确认」二字；可逆的单击生效'),
+          DANGER_ACTIONS.map((it) => h(DangerRow, { key: it.action, item: it }))))
     }
 
     /* ---------------- 注册 ---------------- */
