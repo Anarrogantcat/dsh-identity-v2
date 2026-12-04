@@ -178,6 +178,8 @@ async function runDraw(ev, opts = {}) {
     void audit('draw.fail', {
       stage,
       code: r?.code ?? '',
+      // 诊断分类一起记：面板问「最近老出什么问题」时靠它统计
+      kind: r?.diag?.kind ?? '',
       error: String(r?.error ?? '').slice(0, 120),
       eventClass: 'decision',
     })
@@ -188,8 +190,12 @@ async function runDraw(ev, opts = {}) {
       error: r?.error ?? '出图失败',
       data: {
         stage,
-        // 给用户看的那句
+        // 给用户看的那句：一句人话，说哪段坏了
         say: DRAW_FAIL_LINE[stage] ?? '出图没成。',
+        // 给要排查的人的那句：原因 + 怎么改。
+        // 两句分开是有意的 —— 用户不需要知道 dependency_cycle 是什么，
+        // 但主人需要知道该去动哪个文件。
+        diag: r?.diag ?? null,
       },
     }
   }
@@ -222,10 +228,16 @@ async function runDraw(ev, opts = {}) {
 
   // Reply 的媒体字段叫 media（不是 image）—— makeReply 只认 media，
   // 传错名字它不会报错，只会静默丢掉这张图。这条踩过一次，记在这。
+  //
+  // 文字那段：出图糊了、或者图画好了但文件没取回来，都要说出来。
+  // 尤其是「没取回来」——不说的话，群里看到「画好了」却没有图，最像鬼故事。
+  const tail = []
+  if (d.qualityHint) tail.push(d.qualityHint)
+  if (d.fileError) tail.push('图倒是出来了，但没取回来（再发一次多半就好）。')
   const replyObj = makeReply({
-    text: d.warn ? `画好了。${d.warn}` : '画好了。',
-    media: d.primary?.filename
-      ? [{ kind: 'image', path: d.primary.filename, bytes: d.bytes ?? null, meta: { seed: d.seed } }]
+    text: `画好了。${tail.join('')}${d.warn ? d.warn : ''}`,
+    media: d.primary?.filename && d.bytes
+      ? [{ kind: 'image', path: d.primary.filename, bytes: d.bytes, meta: { seed: d.seed } }]
       : [],
   })
 

@@ -1,0 +1,31 @@
+阶段 22：生图失败诊断
+
+capability/diagnose.js（新，约 340 行，29 条自检）
+  RULES 11 条 + UNKNOWN，diagnose / stageOf / qualityHint / toLine / summarize
+
+旧库的六类全保留并补齐
+  dependency_cycle / value_not_in_list / 架构不符 / 显存 / 超时 / 连不上
+  新增：取文件失败 / 提交被拒 / 结构不对 / 中断 / 地址解析不到
+
+比旧库多做的三件事
+  1 认不出来就归 unknown，绝不硬猜一个原因
+     （猜错比不猜更坏，用户会照着错的提示去改配置）
+  2 每条结论必须带「怎么改」，且规则表里校验长度
+  3 auto 只标「重发一次就可能好」的情况
+     旧库把它当「已自动处理」，其实什么都没做 —— 属于撒谎
+
+接入方式
+  draw.js 拆成 drawOnce + 公开的 draw()
+  失败分支十来处，集中在一处补 diag，不逐个手写（手写必然漏）
+  capability/draw.js 失败返回一律带 {stage, error, diag}
+  core/mind.js 失败审计多记 diag.kind，并把 diag 交给上层
+  core/mind.js 成功路径接上 qualityHint
+
+顺手补的两个漏洞
+  1 取文件失败原先被 catch 吞掉：「画好了」但群里没图，不报错
+     现在带 fileError 出去，回复里也说一句
+  2 没有字节时不再带一张空图（原来会发 0 字节的 media）
+
+测试
+  test/harness.js 新增 stage22Test，21 条
+  二十一套变二十二套，连跑全绿
