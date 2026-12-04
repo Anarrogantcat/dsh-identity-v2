@@ -51,6 +51,11 @@ export const REGISTERED_EVENTS = Object.freeze({
   'voice.synth': 'noise',
   'voice.fail': 'decision',
   'voice.send': 'state-change',
+  // 白名单 / 认主 / 绑定
+  'gate.claimOwner': 'state-change',
+  'gate.issueCode': 'decision',
+  'gate.bind': 'state-change',
+  'gate.blocked': 'decision',
   // 插件启动与生图链路（阶段 21~24 新增的调用点）
   'plugin.boot': 'decision',
   'boot': 'decision',

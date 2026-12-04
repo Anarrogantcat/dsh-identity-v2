@@ -96,6 +96,17 @@ export const DEFAULTS = Object.freeze({
   roles: {
     owners: [], // 主人 id 白名单，只能人填，不许模型猜
   },
+  // 谁能让她说话。默认**开着**：名单空 = 谁都不理。
+  // 关掉（enforce:false）等于回到旧库那种「谁都能触发」的状态，只建议调试时用。
+  scope: {
+    enforce: true,
+    groups: [], // 群白名单（group:<id> 里的那个 id）
+    dmUsers: [], // 私聊白名单（dm:<id> 里的那个 id）
+    // owners 还是空的时候，第一个私聊她的人认成主人。
+    // 有意的：否则装完就是死的，人会以为插件坏了。
+    // 代价是「上线到认主」这个窗口里谁先私聊谁就是主人。
+    firstDmClaimsOwnership: true,
+  },
   scheduler: {
     catchUpEnabled: true,
     maxCatchUpPerTick: 1,

@@ -10,8 +10,9 @@
  * 本文件只认 Event 结构，不认「消息从 QQ 来还是从 web 来」。
  */
 import { makeEvent, makeReply, validateEvent, validateReply, sceneOf } from './event.js'
-import { loadConfig } from './infra/config.js'
+import { loadConfig, saveConfig } from './infra/config.js'
 import { auditSync, audit } from './infra/audit.js'
+import { check as gateCheck, claimOwner } from './gate.js'
 import { buildPersona } from './persona.js'
 import { redactOutbound } from './infra/redact.js'
 import * as mood from './mood.js'
@@ -286,6 +287,33 @@ export async function handle(raw, opts = {}) {
 
   const cfg = opts.cfg ?? (await loadConfig())
   const at = Number(opts.now) || ev.at || Date.now()
+
+  // 1.5) 白名单。放在这儿是因为它是**谁能让她说话**的规则，
+  //      必须早于一切副作用（情绪写入、记忆写入、模型调用、画图排队）。
+  //      放在后面的话，没被允许的人光是说句话就已经改了她的状态。
+  try {
+    const g = gateCheck({ ev, cfg })
+    if (!g.ok) {
+      void audit('gate.blocked', {
+        scope: ev.scope,
+        code: g.code,
+        reason: g.reason,
+        eventClass: 'decision',
+      })
+      // 静默：不在名单的人不该知道她在这儿。
+      // 不是「拒绝」而回一句 —— 那等于告诉她被打中了。
+      return { ok: true, data: null }
+    }
+    if (g.claim) {
+      // 首次认主：owners 还是空的，第一个私聊的人当主人。
+      await claimOwner({ ev, cfg, save: saveConfig })
+    }
+  } catch (err) {
+    // 白名单自己坏了：**拦住**并大声记一笔。
+    // 放行是更舒服的选择，但那意味着「守卫崩了 = 全开放」，是最坏的一种失败。
+    void audit('gate.blocked', { reason: `白名单异常：${err?.message ?? err}`, eventClass: 'decision' })
+    return { ok: true, data: null }
+  }
 
   // 2) 情绪回落：每次 handle 前必调（旧库缺的就是这一步）
   try {

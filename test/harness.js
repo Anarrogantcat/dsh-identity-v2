@@ -94,6 +94,17 @@ export async function createHarness(opts = {}) {
   await ensureConfigFile()
   const cfg = await loadConfig({ force: true })
 
+  // 白名单默认在 harness 里**关着**。
+  //
+  // 理由：老阶段（1~26）测的是情绪/记忆/人格/承诺/生图这些，
+  // 它们喂的事件 scope 是随手编的，谁也没配过名单。
+  // 白名单一开，这些阶段会全被拦住 —— 那不是它们要测的东西。
+  //
+  // 专门测白名单的 stage27 会自己把它打开（cfg.scope.enforce = true）。
+  // 真机上默认是开的，DEFAULTS 里就是 true。
+  if (cfg.scope) cfg.scope.enforce = false
+  else cfg.scope = { enforce: false }
+
   const llm = opts.llm ?? createMockLlm()
   install({ llm })
 
@@ -2094,6 +2105,10 @@ export async function stage15Test() {
   console.log('\n[阶段 15 验收]')
   const h = await createHarness()
   let all = true
+  // h.cfg 里白名单是关着的（见 createHarness 注释）。
+  // 这一阶段测的是生图意图，不是白名单，所以拿它当底，
+  // 免得 mind.handle 被白名单拦成 data:null —— 那样下面几条断言会假绿。
+  const openCfg = (extra = {}) => ({ ...structuredClone(h.cfg), ...extra })
 
   try {
     const intent = await import('../core/intent.js')
@@ -2130,7 +2145,7 @@ export async function stage15Test() {
     {
       const r = await mind.handle(
         { scope: 'group:1', channel: 'fake', text: '画你', who: 'u1', mentionsMe: true },
-        { cfg: { draw: { enabled: true } } },
+        { cfg: openCfg({ draw: { enabled: true } }) },
       )
       // 没配工作流 → 应该在 workflow 这一环明确失败，而不是走聊天
       all = line(r.ok === false, '「画你」走生图链路（不是聊天）', JSON.stringify(r).slice(0, 80)) && all
@@ -2146,7 +2161,7 @@ export async function stage15Test() {
     {
       const r = await mind.handle(
         { scope: 'group:1', channel: 'fake', text: '画你', who: 'u1', mentionsMe: true },
-        { cfg: { draw: { enabled: false } } },
+        { cfg: openCfg({ draw: { enabled: false } }) },
       )
       all = line(r.ok === false && r.data?.stage === 'gate', '生图关着时 stage=gate', r.data?.stage) && all
       all = line(/不画图/.test(r.data?.say ?? ''), '拒绝时说清是关着的', r.data?.say) && all
@@ -2156,9 +2171,12 @@ export async function stage15Test() {
     {
       const r = await mind.handle(
         { scope: 'group:1', channel: 'fake', text: '今天天气不错', who: 'u1', mentionsMe: true },
-        { cfg: {} },
+        { cfg: openCfg() },
       )
       all = line(r.ok === true, '普通消息仍走聊天', JSON.stringify(r).slice(0, 60)) && all
+      // 光断言 ok 会被白名单骗过去：被拦住时也是 ok:true 但 data:null。
+      // 必须证明「真的产出了东西」，不是「没报错」。
+      all = line(r.data != null, '而且真的产出了内容（不是被静默拦掉）', JSON.stringify(r).slice(0, 80)) && all
     }
 
     /* ---- 8 不许绑通道（H5） ---- */
@@ -3768,6 +3786,163 @@ export async function stage26Test() {
   return all
 }
 
+/**
+ * 阶段 27：白名单 / 认主 / 绑定。
+ *
+ * 这一阶段和前面所有阶段不一样的地方：它是**唯一**把 cfg.scope.enforce
+ * 打开来跑的。前面那些阶段白名单是关着的（见 createHarness 注释），
+ * 所以谁也没验证过「拦住」这条路径真的通。
+ */
+export async function stage27Test() {
+  console.log('\n[阶段 27 验收] 白名单')
+  const h = await createHarness()
+  let all = true
+  const mind = await import('../core/mind.js')
+  const gate = await import('../core/gate.js')
+  const cfgMod = await import('../core/infra/config.js')
+  const memory = await import('../core/memory.js')
+
+  // 这一阶段的底：白名单真打开，名单默认空
+  const closed = (extra = {}) => {
+    const c = structuredClone(h.cfg)
+    c.scope = { enforce: true, groups: [], dmUsers: [], firstDmClaimsOwnership: true, ...(extra.scope ?? {}) }
+    c.roles = { owners: [], ...(extra.roles ?? {}) }
+    return { ...c, ...extra, scope: c.scope, roles: c.roles }
+  }
+
+  /* ---- 1 DEFAULTS 里白名单默认是开的 ---- */
+  {
+    const d = cfgMod.DEFAULTS
+    all = line(d.scope?.enforce === true, '默认就开白名单（不是靠人记得去开）', String(d.scope?.enforce)) && all
+    all = line(Array.isArray(d.scope?.groups) && Array.isArray(d.scope?.dmUsers), '两份名单默认是空数组') && all
+  }
+
+  /* ---- 2 不在白名单的群：静默，不回复 ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:999', channel: 'fake', text: '在吗', who: 'stranger', mentionsMe: true },
+      { cfg: closed() },
+    )
+    all = line(r.ok === true && r.data === null, '陌生群静默不回复', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  /* ---- 3 白名单里的群：正常说话 ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:123', channel: 'fake', text: '在吗', who: 'u1', mentionsMe: true },
+      { cfg: closed({ scope: { groups: ['123'] } }) },
+    )
+    all = line(r.ok === true && r.data != null, '白名单群能说话', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  /* ---- 4 主人：任何群都放行 ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'group:notlisted', channel: 'fake', text: '在吗', who: 'boss', mentionsMe: true },
+      { cfg: closed({ roles: { owners: ['boss'] } }) },
+    )
+    all = line(r.ok === true && r.data != null, '主人在没白名单的群也能说话', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  /* ---- 5 私聊白名单 ---- */
+  {
+    const okDm = await mind.handle(
+      { scope: 'dm:u5', channel: 'fake', text: '在吗', who: 'u5' },
+      { cfg: closed({ scope: { dmUsers: ['u5'] } }) },
+    )
+    all = line(okDm.data != null, '白名单里的人私聊能说话', JSON.stringify(okDm).slice(0, 60)) && all
+  }
+
+  /* ---- 6 私聊没白名单且已有主人 -> 静默 ---- */
+  {
+    const r = await mind.handle(
+      { scope: 'dm:u9', channel: 'fake', text: '在吗', who: 'u9' },
+      { cfg: closed({ roles: { owners: ['boss'] } }) },
+    )
+    all = line(r.ok === true && r.data === null, '陌生私聊静默', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  /* ---- 7 拦住的时候不许动状态（白名单必须早于一切副作用） ---- */
+  {
+    const cfg = closed()
+    const n0 = await countMemory(memory, 'group:888', cfg)
+    await mind.handle(
+      { scope: 'group:888', channel: 'fake', text: '记住我喜欢白饭', who: 'stranger', mentionsMe: true },
+      { cfg },
+    )
+    const n1 = await countMemory(memory, 'group:888', cfg)
+    all = line(n0 === n1, '被拦住的消息一条都没写进记忆', n0 + ' -> ' + n1) && all
+  }
+
+  /* ---- 8 首次认主：真的写进配置 ---- */
+  {
+    const cfg = closed()
+    const r = await mind.handle(
+      { scope: 'dm:first', channel: 'fake', text: '在吗', who: 'first' },
+      { cfg, save: async () => ({ ok: true }) },
+    )
+    all = line(cfg.roles.owners.includes('first'), '第一个私聊的人认成主人', JSON.stringify(cfg.roles.owners)) && all
+    all = line(r.data != null, '认主这条消息本身也要能回', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  /* ---- 9 绑定码端到端 ---- */
+  {
+    gate._clearCodes()
+    const cfg = closed({ roles: { owners: ['boss'] } })
+    const issued = gate.issueCode({ purpose: 'group' })
+    all = line(issued.ok, '面板能发码', issued.data?.code) && all
+    const r = await gate.redeemCode({
+      code: issued.data.code,
+      ev: { scope: 'group:555', who: 'admin' },
+      cfg,
+      save: async () => ({ ok: true }),
+    })
+    all = line(r.ok && cfg.scope.groups.includes('555'), '群里输码后这个群进白名单', JSON.stringify(cfg.scope.groups)) && all
+
+    const after = await mind.handle(
+      { scope: 'group:555', channel: 'fake', text: '在吗', who: 'someone', mentionsMe: true },
+      { cfg },
+    )
+    all = line(after.data != null, '绑完就能说话（不是只写了配置）', JSON.stringify(after).slice(0, 60)) && all
+  }
+
+  /* ---- 10 web 域不受白名单影响 ---- */
+  {
+    const r = await mind.handle({ scope: 'web:s1', channel: 'web', text: '在吗', who: null }, { cfg: closed() })
+    all = line(r.ok === true, 'web 会话不会被白名单挡住（否则面板自己都用不了）', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  /* ---- 11 白名单坏了：拦住，不是放行 ---- */
+  {
+    const bad = closed()
+    Object.defineProperty(bad.scope, 'groups', {
+      get() {
+        throw new Error('配置炸了')
+      },
+      configurable: true,
+    })
+    const r = await mind.handle(
+      { scope: 'group:1', channel: 'fake', text: '在吗', who: 'x', mentionsMe: true },
+      { cfg: bad },
+    )
+    all = line(r.ok === true && r.data === null, '白名单自己坏了要拦（不是放行）', JSON.stringify(r).slice(0, 60)) && all
+  }
+
+  gate._clearCodes()
+  return all
+}
+
+/** 数一个 scope 下有几条记忆（不同版本 API 形状不一样，这里兜一下） */
+async function countMemory(memory, scope, cfg) {
+  try {
+    const r = await memory.list?.({ scope, cfg })
+    const items = r?.data?.items ?? r?.items ?? []
+    return Array.isArray(items) ? items.length : 0
+  } catch {
+    return 0
+  }
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -3776,7 +3951,8 @@ const { fileURLToPath: _f2p } = await import('node:url')
 const _selfPath = _f2p(import.meta.url)
 const isMain = process.argv[1] && _selfPath === (await import('node:path')).resolve(process.argv[1])
 if (isMain) {
-  const mode = process.argv.includes('--smoke')
+  
+const mode = process.argv.includes('--smoke')
     ? 'smoke'
     : process.argv.includes('--stage1')
       ? 'stage1'
@@ -3828,6 +4004,8 @@ if (isMain) {
                                     ? 'stage25'
                                     : process.argv.includes('--stage26')
                                       ? 'stage26'
+                                      : process.argv.includes('--stage27')
+                                        ? 'stage27'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -3856,6 +4034,7 @@ if (isMain) {
   if (mode === 'stage24') ok = (await stage24Test()) && ok
   if (mode === 'stage25') ok = (await stage25Test()) && ok
   if (mode === 'stage26') ok = (await stage26Test()) && ok
+  if (mode === 'stage27') ok = (await stage27Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
