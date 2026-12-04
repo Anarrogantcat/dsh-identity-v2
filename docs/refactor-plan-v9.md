@@ -68,7 +68,7 @@
 |---|---|---|
 | A1 | 不能绑死通道 | **未做到**：核心与 QQ 深度耦合 |
 | A2 | 加渠道不改核心 | 未实现 |
-| A3 | 留接口 | 部分：能力注册表有，但未规划渠道扩展 |
+| A3 | 留接口 | 部分：能力注册表有；渠道/数据源/来源扩展规格已补（3.7），代码未写 |
 
 ## 0.7 过程要求（对我）
 
@@ -446,6 +446,104 @@ redact.js      三类脱敏
 ```
 
 **这五个不写完，上面的模块写了也是悬空的。**
+
+## 3.7 扩展接口（预留，不许做成死的）
+
+**基线 A3「留接口」的具体规格。** 之前只有一句话，现在写死。
+
+### 3.7.1 三个注册表
+
+```js
+// core/registry.js
+registerChannel(adapter)     // 消息通道
+registerSource(source)       // 数据源
+registerCapability(entry)    // 能力
+```
+
+**注册即生效，不用改任何已有文件。** 加东西 = 新建一个文件 + 调一次注册。
+
+| 注册什么 | 需要实现 | 例子 |
+|---|---|---|
+| 通道 | `inbound(raw) → Event` + `outbound(reply)` | 微信、Discord、邮件 |
+| 数据源 | `fetch(query) → Result` | 知乎、微博、RSS、本地文档 |
+| 能力 | `run({cfg, params, logger, llm}) → Result` | 画图、语音、OCR |
+
+### 3.7.2 加一个新渠道的完整步骤
+
+以加「Telegram」为例：
+
+```
+1  新建 channels/telegram.js
+2  实现 { id, inbound, outbound, capabilities }
+3  core/registry.js 里 registerChannel(...)
+4  配置里加 transport.enabled = ['qq', 'telegram']
+```
+
+**核心层一行不改。** 事件模型、情绪、记忆、人格全部自动适配。
+
+### 3.7.3 加一个新数据源的步骤
+
+以加「知乎」为例：
+
+```
+1  新建 sources/zhihu.js
+2  实现 { id, fetch(query) → [{title, url, snippet, at}] }
+3  注册
+```
+
+**数据源不碰核心状态**。它只回答「我查到了什么」，要不要记、记成什么，由核心决定。
+
+### 3.7.4 加新能力的步骤
+
+```
+1  新建 capability/ocr.js
+2  实现 { id, provider, policyKey, cost, timeoutMs, run }
+3  注册
+```
+
+策略、审计、超时、失败码自动生效。
+
+### 3.7.5 加新「经历来源」的步骤
+
+以后接了看书、看视频、社交平台，都走这条路：
+
+```
+1  source 产出原始数据
+2  core/experience.js 归一成 Event（source 字段标明来源）
+3  走同一条管道：权重 → 提取 → 记忆/人格
+```
+
+**核心不需要知道数据从哪来，只需要知道 Event 长什么样。**
+
+### 3.7.6 预留但暂不实现的（写在方案里防止以后返工）
+
+| 位置 | 预留什么 | 为什么 |
+|---|---|---|
+| `core/experience.js` | `source` 枚举留扩展位（read/watch/social） | 以后接读书看视频 |
+| `core/memory.js` | `channel` 字段是字符串不是枚举 | 新渠道不用改类型 |
+| `core/traits.js` | 权重公式的 `base` 表可加项 | 新来源给新权重 |
+| `core/reply.js` | `Reply` 里 `voice/sticker/media` 全可选 | 新通道缺能力时不报错 |
+| `core/infra/store.js` | 每个文件带 `version` | 以后能迁移 |
+| `channels/*` | `capabilities` 声明支持什么 | 通道弱能力时优雅降级 |
+
+### 3.7.7 不许做的事
+
+```
+✗ 在 core/ 里写 if (channel === 'qq')
+✗ 在 core/ 里 import 任何 channels/ 或 sources/
+✗ 把某个渠道特有的概念（群号、@、引用）带进 Event 的必有字段
+✓ 渠道特有信息放 Event.raw，核心不读
+```
+
+**最后一条最关键。** `raw` 是逃生口：通道放什么都行，核心永远不看。这样加渠道时不用改 Event 结构。
+
+### 3.7.8 验收
+
+```
+写一个假通道（test 用），注册进去，不发一行代码改核心就能收事件、发回复
+新增一个 capability 文件，不改 core/ 就能被调到
+grep 'core/' 里出现 channels 或 sources 的 import → 零条
+```
 
 ---
 
@@ -994,7 +1092,7 @@ moodlocal 废弃，hits/events 留作统计
 | 3 | 人格重写（校验、权重、回看、升降级）+ 清洗 | S1 S3 |
 | 4 | 承诺重写（三要素、执行链）+ 废弃 | R4 PR1 PR2 |
 | 5 | 意图 + 经历 + 回复（去模板、半句、防复读） | T1 T2 T3 T4 |
-| 6 | gate.js 拆成 channels/qq.js | P1 P2 A1 A2 A3 |
+| 6 | gate.js 拆成 channels/qq.js + 注册表落地 | P1 P2 A1 A2 A3 |
 | 7 | 模型层（effort、reasoning_content、sessionId、purpose、内建搜索 4.9） | M1 M2 M3 M4 M5 |
 | 8 | UI（roadmap v2 + 回复健康卡） | 承载 R1 R2 的可观测性 |
 | 生图 | P0~P3 优化 | 能力可用性 |
@@ -1106,7 +1204,7 @@ test/harness.js
 | 3 | durable 8~15 条，内容是人话，≥1 条降级 |
 | 4 | 答应 → 真查 → 回来说结果 |
 | 5 | 连问 10 次同类，句式不重复 |
-| 6 | 群里能回，25 秒内有可见结果 |
+| 6 | 群里能回，25 秒内有可见结果；假通道不改核心就能注册 |
 | 7 | 工具循环 3 轮不 400；日志 effort/purpose/cache 正确；内建搜索有 server_tool_use 块 |
 | 生图 | 说啥画啥，跳过有说明 |
 
