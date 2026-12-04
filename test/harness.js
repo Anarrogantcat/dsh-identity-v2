@@ -907,6 +907,91 @@ export async function stage5Test() {
   return all
 }
 
+/** 阶段 6 验收：QQ 通道只做协议转换，业务不进来 */
+export async function stage6Test() {
+  console.log('\n[阶段 6 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const qq = await import('../channels/qq.js')
+    const { validateAdapter } = await import('../channels/base.js')
+
+    const unit = qq.selfTest()
+    all = line(unit.ok, 'QQ 通道 7 条单元自检') && all
+
+    // 1 适配器契约
+    const v = validateAdapter(qq.adapter)
+    all = line(v.ok, 'QQ 适配器符合通道契约', v.error ?? 'ok') && all
+
+    // 2 群消息 → scope 是 group:<群号>
+    const g = qq.toChannelEvent({
+      message_type: 'group',
+      group_id: 12345,
+      user_id: 678,
+      message: [{ type: 'text', data: { text: '大肥鱼在吗' } }],
+    })
+    all = line(g.ok && g.data.scope === 'group:12345', '群消息 scope = group:12345', g.data?.scope) && all
+    all = line(g.ok && g.data.scene === 'group', 'scene 由 scope 推出', g.data?.scene) && all
+
+    // 3 私聊 → dm:<用户号>
+    const d = qq.toChannelEvent({ message_type: 'private', user_id: 678, message: '你好' })
+    all = line(d.ok && d.data.scope === 'dm:678', '私聊 scope = dm:678', d.data?.scope) && all
+
+    // 4 @ 她能识出来
+    const at = qq.toChannelEvent({
+      message_type: 'group',
+      group_id: 1,
+      user_id: 2,
+      self_id: 999,
+      message: [{ type: 'at', data: { qq: '999' } }, { type: 'text', data: { text: ' 在吗' } }],
+    })
+    all = line(at.ok && at.data.mentionsMe === true, '@ 她被标记为 mentionsMe', String(at.data?.mentionsMe)) && all
+    all = line(at.ok && at.data.text.trim() === '在吗', '@ 段不混进正文', JSON.stringify(at.data?.text)) && all
+
+    // 5 没 @ 就不标记
+    const noAt = qq.toChannelEvent({
+      message_type: 'group',
+      group_id: 1,
+      user_id: 2,
+      self_id: 999,
+      message: '随便说说',
+    })
+    all = line(noAt.ok && noAt.data.mentionsMe === false, '没 @ 不标记', String(noAt.data?.mentionsMe)) && all
+
+    // 6 空消息、通知事件都不进核心
+    const empty = qq.toChannelEvent({ message_type: 'group', group_id: 1, user_id: 2, message: '   ' })
+    all = line(empty.ok === false, '空消息不进核心', empty.error) && all
+    const notice = qq.toChannelEvent({ post_type: 'notice', notice_type: 'group_increase' })
+    all = line(notice.ok === false, '通知事件不当成消息', notice.error) && all
+
+    // 7 outbound 只要目标，不管怎么发
+    const out = qq.outbound({ text: '在的', parts: ['在的'] }, { groupId: '12345' })
+    all = line(out.ok && out.data.target.type === 'group', '群回复目标正确', JSON.stringify(out.data?.target)) && all
+    const outDm = qq.outbound({ text: '私聊' }, { userId: '678' })
+    all = line(outDm.ok && outDm.data.target.type === 'private', '私聊回复目标正确') && all
+    all = line(qq.outbound({ text: '' }, { groupId: '1' }).ok === false, '空回复不发送') && all
+
+    // 8 通道里不许有业务状态：文件里不该出现 mood/memory/intent
+    const { readFile } = await import('node:fs/promises')
+    const src = await readFile(new URL('../channels/qq.js', import.meta.url), 'utf8')
+    const leaks = ['mood', 'memory', 'intent', 'promise', 'persona'].filter((k) =>
+      new RegExp(`from '\\.\\./core/${k}`).test(src),
+    )
+    all = line(leaks.length === 0, '通道不 import 业务模块', leaks.join(',') || 'none') && all
+
+    // 9 通道可以被 registry 注册
+    const { registerChannel, selfTest: registrySelfTest } = await import('../core/registry.js')
+    const r = registerChannel(qq.adapter)
+    all = line(r.ok, 'QQ 适配器能注册进 registry', r.error ?? 'ok') && all
+    all = line(registrySelfTest().ok, 'registry 自检仍通过') && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -927,6 +1012,8 @@ if (isMain) {
           ? 'stage4'
         : process.argv.includes('--stage5')
           ? 'stage5'
+        : process.argv.includes('--stage6')
+          ? 'stage6'
           : 'unit'
   let ok = unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -935,9 +1022,11 @@ if (isMain) {
   if (mode === 'stage3') ok = (await stage3Test()) && ok
   if (mode === 'stage4') ok = (await stage4Test()) && ok
   if (mode === 'stage5') ok = (await stage5Test()) && ok
+  if (mode === 'stage6') ok = (await stage6Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
 
 
 
