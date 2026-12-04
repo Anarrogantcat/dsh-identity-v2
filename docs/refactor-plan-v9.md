@@ -142,7 +142,9 @@
 ```
 代码     22,464 行 / 118 个 js 文件
 gate.js   1,704 行    依赖 70 个模块   挂 8 个定时器
+index.js  1,287 行                    挂 10 个定时器
 测试      221 项
+定时器合计 18 个，全部 setInterval，没有一处 stop / clear
 ```
 
 ## 2.2 运行状态
@@ -176,6 +178,7 @@ gate.js   1,704 行    依赖 70 个模块   挂 8 个定时器
 | 10 | 生图 LoRA 抢位 | 空壳 krea2filterbypass3 占位；6 条上限挤掉用户指定 |
 | 11 | 架构静默跳过 | sd15 LoRA 挂 krea2 时不报，用户不知道 |
 | 12 | 通道耦合 | 核心逻辑全在 `gate.js`，离开 QQ 无法运行 |
+| 13 | 定时器全靠 `setInterval` 散挂 | 18 个，散在 index.js 和 gate.js，没有一个能停 |
 
 ## 2.4 已修（本轮）
 
@@ -284,6 +287,7 @@ Event = {
   id, at,
   source:   'chat' | 'read' | 'watch' | 'think' | 'act',
   channel:  'qq-group' | 'qq-dm' | 'web' | 'bili' | ...,
+  scope,                        // 分域键，必有（group:123 / dm:456 / web:abc）
   who,                          // 谁说的；读书时为 null
   relation: 'owner' | 'familiar' | 'stranger',
   text,                         // 原话
@@ -294,6 +298,17 @@ Event = {
 ```
 
 `channel` 只是字符串。加通道 = 加新字符串，核心零改动。
+
+**`scope` 由通道适配器算好再交上来，核心不自己拼。** 这是「核心不认识通道」的一部分：核心只知道「这是哪个域」，不知道「域」背后是群号还是频道 id。
+
+```
+qq-group  →  scope = 'group:' + 群号
+qq-dm     →  scope = 'dm:' + 用户号
+web       →  scope = 'web:' + 会话id
+bili      →  scope = 'bili:' + 内容id（以后接视频时）
+```
+
+**`scope` 缺失 → 适配器直接报错，不许进核心。** 宁可这条消息丢了，也不要它污染到别的域。
 
 ## 3.5 统一回复
 
@@ -379,7 +394,7 @@ audit('mood.change', { peer, from, to })
 |---|---|
 | 落盘 | `data/logs/audit.jsonl`，一行一条 |
 | 隐私 | **先过 `redact()` 再落盘**（见 3.6.5） |
-| 保留 | 默认 7 天，启动时清理（可配） |
+| 保留 | 默认 7 天，由 `audit.purge` tick 每天 04:30 清理（可配） |
 | 失败 | 记不上不影响主流程，吞掉 |
 | 断电 | 不 fsync，可能丢最后几条，可接受 |
 
@@ -393,14 +408,21 @@ memory.drop      记忆淘汰（id/原因）
 trait.observe    人格提取（quote/trait/confidence）
 trait.promote    晋升（证据数）
 trait.demote     降级
+trait.review     回看结论（agree/disagree/unsure）
 promise.add      承诺记下
 promise.done     兑现
 promise.failed   没办成
 reply.out        回复发出（len/拆几条）
 reply.blocked    没回（原因）
+persona.build    人设拼装（字数/砍了哪些段）
+tick.fail        定时任务失败
+tick.catchup     补跑
+health.alert     存活告警（R1/R2 的出口）
 desktop.act      桌面动作（已有 desktop-audit.js）
 store.corrupt    文件损坏
 ```
+
+**这份清单是「必须有一条」的下限，不是上限。** 新增事件类型必须登记进这张表，否则 `audit()` 拒绝写入（防止随手记垃圾）。
 
 ### 3.6.5 隐私脱敏 `core/infra/redact.js`
 
@@ -433,7 +455,25 @@ quota           配额/余额不足
 not_allowed     策略拒绝
 not_found       找不到
 empty           结果为空
+busy            上一条还没处理完
 ```
+
+### 3.6.6.1 超时预算（验收里出现「25 秒」，但原方案没定义预算）
+
+**一个事件从进来到发出，总预算 25 秒。** 不是每个环节都给 25 秒，是加总。
+
+| 环节 | 预算 | 超了怎么办 |
+|---|---|---|
+| 意图判定 | 3s | 超了按「半信号」处理（倾向回），不许卡住 |
+| 组装上下文（情绪/记忆/人格/人设） | 1s | 全是本地读，超了就是 bug，记审计 |
+| 模型调用（聊天，effort=high） | 15s | 超时重试一次（换 low 不换目标），仍超 → `reply.blocked` 带 `timeout` |
+| 能力调用（画图等） | 独立预算，见下 | 不走这 25 秒 |
+| 发送 | 2s | 失败记 `reply.blocked` |
+| 余量 | 4s | 留给写队列落盘 |
+
+**画图这类长任务不许占这 25 秒**：先回一句「我去画」，任务转后台，画完再补发。这是「25 秒内有可见结果」的真正含义——**先有回应，不是先有结果**。
+
+**验收**：把模型 mock 成永远不返回 → 15 秒后必须有一条 `reply.blocked`，且群里收到「这句我没接住」这类回应，不是静默。
 
 ### 3.6.7 阶段 0 需要先写的基础设施
 
@@ -443,9 +483,58 @@ config.js      配置 + 热加载
 writequeue.js  串行 + 原子写
 audit.js       落盘 + 保留
 redact.js      三类脱敏
+scheduler.js   定时任务集中表 + catchUp + 可拨表   ← 见 3.6.8
 ```
 
-**这五个不写完，上面的模块写了也是悬空的。**
+**这六个不写完，上面的模块写了也是悬空的。**
+
+### 3.6.8 调度与时间 `core/infra/scheduler.js`
+
+**这是原方案完全漏掉的第六个基础设施。** 没有它，下面这些全是空话：
+
+| 方案里的原话 | 谁去触发 | 原方案 |
+|---|---|---|
+| 「每天跑一次」隔天回看 | 没人 | 空 |
+| 「到点 → 调能力层真做」（承诺） | 没人 | 空 |
+| 「半衰 12h / 24h」情绪衰减 | 每次 handle 前顺手调 | 只能在有人说话时衰减 |
+| 「7 天清理审计」 | 启动时 | 半空 |
+| 心情随时间变（凌晨该困） | 没人 | 空 |
+
+**旧项目其实是有的**——`index.js` 10 个 + `gate.js` 8 个，共 **18 个 `setInterval`**。重构把它们全砍了，却没在建的地方补上。这是实打实的功能回退。
+
+```js
+// core/infra/scheduler.js
+registerTick({ id, everyMs, run, catchUp })
+startScheduler()   // 插件启动时调一次
+stopScheduler()    // 卸载时全部清掉
+```
+
+| 规则 | 说明 |
+|---|---|
+| 集中注册 | 所有定时任务在**一张表**里，看得见全貌；不许谁想挂就挂 |
+| 单例 | `startScheduler` 幂等，重复调不重复起 |
+| 补跑 | 进程停了 3 天再起来，`catchUp: true` 的任务补跑一次（不是补跑 N 次） |
+| 单个失败不影响别的 | 每个 tick 包 try/catch，记审计 `tick.fail` |
+| 卸载干净 | `stopScheduler` 清掉全部 timer，不许泄漏（旧项目 18 个 timer 从来没清过） |
+| 时间可注入 | `now()` 从 infra 拿，测试能拨表，不用真等 12 小时 |
+
+**必须注册的 tick（阶段表里写死）**
+
+```
+mood.decay       每 30 分钟   情绪回落（不再依赖「有人说话」）
+traits.review    每天 03:00   隔天回看
+promise.due      每 5 分钟    到点的承诺去执行
+memory.sweep     每天 04:00   衰减 + 淘汰 + dormant 标记
+audit.purge      每天 04:30   清 7 天前审计
+```
+
+**验收**
+
+```
+把 now 拨快 13 小时 → 跑一次 tick → 情绪确实回落（不用等真人说话）
+停 3 天再启动 → catchUp 的任务各跑一次，不重复跑
+stopScheduler 后 process._getActiveHandles() 里没有残留 timer
+```
 
 ## 3.7 扩展接口（预留，不许做成死的）
 
@@ -520,7 +609,7 @@ registerCapability(entry)    // 能力
 | 位置 | 预留什么 | 为什么 |
 |---|---|---|
 | `core/experience.js` | `source` 枚举留扩展位（read/watch/social） | 以后接读书看视频 |
-| `core/memory.js` | `channel` 字段是字符串不是枚举 | 新渠道不用改类型 |
+| `core/memory.js` | `channel` 和 `scope` 都是字符串不是枚举 | 新渠道不用改类型 |
 | `core/traits.js` | 权重公式的 `base` 表可加项 | 新来源给新权重 |
 | `core/reply.js` | `Reply` 里 `voice/sticker/media` 全可选 | 新通道缺能力时不报错 |
 | `core/infra/store.js` | 每个文件带 `version` | 以后能迁移 |
@@ -574,7 +663,8 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 │     ├─ config.js       配置 + 热加载
 │     ├─ writequeue.js   按路径串行 + 原子写
 │     ├─ audit.js        审计落盘 + 保留
-│     └─ redact.js       三类脱敏
+│     ├─ redact.js       三类脱敏
+│     └─ scheduler.js    定时任务集中表 + catchUp + 可拨表
 │
 ├─ channels/
 │  ├─ base.js            通道接口约定（无实现，仅文档 + 校验）
@@ -601,7 +691,7 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 
 | 阶段 | 新建 | 数量 |
 |---|---|---|
-| 0 | `package.json` + `core/mind.js` `event.js` `registry.js` `persona.js` + `core/infra/` 五个 + `channels/base.js` `fake.js` + `test/harness.js` | 14 |
+| 0 | `package.json` + `core/mind.js` `event.js` `registry.js` `persona.js` + `core/infra/` 六个 + `channels/base.js` `fake.js` + `test/harness.js` | 15 |
 | 1 | `core/mood.js` `weights.js` | 2 |
 | 2 | `core/memory.js` | 1 |
 | 3 | `core/traits.js` | 1 |
@@ -610,7 +700,7 @@ grep 'core/' 里出现 channels 或 sources 的 import → 零条
 | 6 | `channels/qq.js` + `sources/` 具体源 + `capability/` 具体能力 | 按需 |
 | 7 | `llm/index.js` `llm/effort.js` | 2 |
 
-**阶段 0 是 14 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
+**阶段 0 是 15 个文件，不是"骨架随便搭"。** 这个数量写死了，避免动手时漏。
 
 ---
 
@@ -711,7 +801,8 @@ needs: { social, rest, curiosity }                          // 需求驱动
   id, text,
   about,                     // 关于谁（必有）
   who,                       // 谁说的
-  channel,                   // 来源通道（分域用）
+  channel,                   // 来源通道（qq-group / qq-dm / web）
+  scope,                     // 分域键（必有，见下）
   emotion,                   // 情绪标记
   importance,                // 0~1
   confidence,                // 0~1
@@ -722,15 +813,28 @@ needs: { social, rest, curiosity }                          // 需求驱动
 }
 ```
 
-**分域规则**
+**分域键 `scope` 是原方案漏掉的必填字段。**
 
-| 来源 | 可被谁取到 |
-|---|---|
-| 群聊 A | 只在群 A |
-| 私聊 | 只在该私聊 |
-| web 会话 | 只在 web |
+原方案只写了「群聊 A 只在群 A」，但字段里只有 `channel`。`channel` 是 `'qq-group'`，**所有群都是同一个值**——拿它做分域，等于所有群的记忆混在一起。这正是旧库里「分不清谁说的」的根因之一。
 
-**人格不分域**，记忆分域。
+```
+scope 取值：
+  group:<群号>      群聊
+  dm:<用户号>       私聊
+  web:<会话id>      web
+
+取用规则：query.scope 与 memory.scope 必须完全相等，不许前缀匹配、不许模糊
+```
+
+| 来源 | scope | 可被谁取到 |
+|---|---|---|
+| 群聊 A | `group:A` | 只在群 A |
+| 私聊 X | `dm:X` | 只在该私聊 |
+| web 会话 W | `web:W` | 只在 web |
+
+**人格不分域**（traits 没有 scope），**记忆分域**。
+
+**跨域例外（写死，不许运行时放宽）**：`pinned` 且 `relation='owner'` 的记忆可以跨域——主人自己说过的话，在任何地方都算数。除此之外没有例外。
 
 **衰减与淘汰**
 
@@ -742,6 +846,33 @@ needs: { social, rest, curiosity }                          // 需求驱动
 上限 1200 条 → 按加权分淘汰低分的
 不淘汰：pinned / 有 about 且 importance>0.8 / 30 天内新增
 ```
+
+**「加权分」原方案没定义，等于淘汰时不认识谁该走。补上：**
+
+```
+score = importance × 0.5
+      + recency  × 0.3      recency = 0.5^(days / halfLife)
+      + hitsBoost × 0.2     hitsBoost = min(1, log2(1+hits)/3)
+
+importance 怎么来（0~1，不许模型随口给）：
+  基准 0.4
+  +0.2  带情绪（emotion 非空）
+  +0.2  关于主人（relation=owner）
+  +0.1  含明确事实（时间/数字/专名）
+  +0.1  被别人回应过（后续有人接着这条说）
+  夹到 0~1
+```
+
+**决策顺序（写死，避免运行时拍脑袋）**
+
+```
+1  先标 dormant：90 天未取用
+2  还超 1200 → 算 score，从低到高删到 1100（留 100 缓冲，别每次都贴着上限抖）
+3  删的时候跳过 pinned / importance>0.8 且有 about / 30 天内新增
+4  全被跳过还超 → 只记 audit，不硬删（宁可超，不可错杀）
+```
+
+**谁跑这套**：`memory.sweep` tick，每天 04:00 一次。不是每次写记忆时顺手扫——扫描是 O(n)，写在热路径上会拖慢回复。
 
 **验收**：A 说的事，问 B 时取不出来；跑一周不超 1200。
 
@@ -779,6 +910,20 @@ base:   think 0.7 | act 0.8 | chat 0.5 | read 0.4 | watch 0.3
 时间:   回看时 0.9^天数，下限 0.3
 ```
 
+**`valence` 原方案没定义，等于权重公式缺一个因子。补上：**
+
+```
+valence = (正向四维之和 − 负向三维之和) / 4
+正向：joy love desire（+）curiosity 归 desire
+负向：anger sorrow fear disgust
+夹到 -1 ~ +1
+
+例：joy 0.9 / anger 0.1 → valence ≈ +0.2 → 情绪系数 1.2
+    joy 0.2 / anger 0.9 → valence ≈ -0.175 → 情绪系数 1.175
+```
+
+注意 `|valence|` 取绝对值：**大悲和大喜一样重**，只是方向不同。这符合「记住别人对她好与坏」——坏的要记，好的也要记。
+
 陌生人单次 `0.5×1×0.25×1×1 = 0.125` → 低于 0.15 → 丢弃。
 同一人五次 `0.5×1×0.25×2.0×1 = 0.25` → 过关，可积累。
 
@@ -810,22 +955,30 @@ durable 条件：
 **隔天回看（关键，现在完全没有）**
 
 ```
-每天跑一次
+scheduler tick traits.review（每天 03:00）
   ↓
-挑 24~72h 前的 3~5 条
+挑 24~72h 前的 3~5 条（tentative 优先，按权重从高到低）
   ↓
-问：当时你觉得 X，现在还这么想吗？
+问模型：当时你觉得 X，现在还这么想吗？（只回 agree / disagree / unsure）
   ↓
-两次回看结论一致 → 计入证据
-两次都不认同     → superseded，降级
-一认同一否定     → unsettled，7 天后再看
+写回该条 review 记录：{ at, verdict }
+  ↓
+判定（需要连续两次，不许单次定生死）：
+  连续 2 次 agree     → 计入证据（hits+1，可推动晋升）
+  连续 2 次 disagree  → superseded，降级
+  一次 agree 一次 disagree（或含 unsure） → unsettled，7 天后重看
+  只回过一次          → 继续等下一次，不下结论
 ```
+
+**每次只回一个词，不许它长篇解释。** 回看的目的是校准，不是让她把旧事重说一遍。
+
+**回看也必须走 scheduler**——没有 tick，这段逻辑和现在的 `decay()` 一样，写了等于没写。
 
 **降级**
 
 ```
-被推翻 ≥2 次 → 退回 tentative
-再 ≥2 次     → retired
+被推翻 ≥2 次（即 verdict=disagree 累计 2 次，且这 2 次是连续的）→ 退回 tentative
+退回 tentative 后再被连续推翻 2 次 → retired
 ```
 
 **注入**
@@ -873,10 +1026,15 @@ tentative  → 挑 3~5 条跟话题相关的，犹豫语气「我好像……还
 **执行链**
 
 ```
-到点 → 调能力层真做
+到点（scheduler tick promise.due）→ 调能力层真做
 成功 → 主动说结果 → done
 失败 → 老实说没弄成 → failed
+超时没结果 → 也走 failed，附原因（不许一直挂着 open）
 ```
+
+**原方案这里只写了「到点」，没写谁看着表。** 补上：`promise.due` 每 5 分钟跑一次（见 3.6.8），扫 `status='open' && due <= now` 的，转 `doing` 执行。**没人 tick，承诺就是死数据**——这正是旧库 85 条里 75 条 dropped 的真实原因。
+
+**幂等**：同一条承诺同时只允许一个执行实例，用 `doing` 状态占位；进程重启后 `doing` 超过 2× 超时的，退回 `open` 重试一次，再失败转 `failed`。
 
 **验收**：说"帮我查 X"，她答应 → 真查 → 回来说结果。
 
@@ -902,11 +1060,39 @@ tentative  → 挑 3~5 条跟话题相关的，犹豫语气「我好像……还
 无信号（明显在跟别人说）→ 不回
 ```
 
+**「概率插（心情×亲密度）」原方案没给数，等于运行时现拍。补上：**
+
+```
+P(插话) = clamp(0, 0.5, moodBoost × bondBoost)
+
+moodBoost = 0.5 + 0.5 × (desire + joy)/2      // 心情好才爱插，0.5~1.0
+bondBoost = relation 档位系数                // owner 1.0 / familiar 0.8 / stranger 0.4
+
+封顶 0.5：软信号最多一半机会插话，不许变成刷屏机
+冷却：同一 peer 插话后 120 秒内不再软信号插
+```
+
+**R1「叫她必须应」的落实点在这里**：硬信号是**必回**，不是概率。硬信号判定失败的审计记 `reply.blocked`，带原因。这条链路没通，R1 就是口号。
+
+**R2「不能装死」的落实点**：`reply.blocked` 超过阈值（1 小时内硬信号全没回）→ 记 `health.alert`，面板红点。**告警本身要能被看见，不然还是装死。**
+
 ## 4.7 回复 `core/reply.js`
 
 **禁止模板**。指令反馈（绑定码、白名单）保留；聊天场景全部模型生成。
 
 **防复读**：跟最近 20 条自说比较，太像重生成一次，还像就换角度或不说。
+
+**「太像」得有算法，不能凭感觉。** 原方案只写了「太像」，等于没写。
+
+```
+相似度 = 字符二元组 Jaccard 系数
+太像 = 相似度 ≥ 0.75，或者 开头 8 个字完全相同
+比较对象 = 本 peer 最近 20 条自己说的话（不只是上一条）
+重生成 = 带上前 3 条她刚说过的话，明确说「换个说法，别跟这些重复」
+还像 = 换角度（换个切入点）再试一次；第三次仍像 → 这次不说
+```
+
+**验收**：连问 10 次「在吗」→ 10 条回复里没有两条相似度 ≥0.75。
 
 **允许半句**：内容短只搭半句。
 
@@ -1178,10 +1364,22 @@ P3  构图控制
 
 **记忆**
 ```
-补 about/who/channel/weight
+补 about/who/scope/channel/weight
+  scope 从旧文件名推（实测 58 个文件，命名是固定的三种）：
+    g_<hash>.json            → group:<hash>
+    u_<hash>.json            → dm:<hash>
+    web_<sessionid>.json     → web:<sessionid>
+    *.full.jsonl / *.bak-*   → 辅助文件，不迁移
+  推不出来的 → 标 scope='unknown'，dormant，不参与取用
+  hash 是旧库的 peerKey，不是真实群号 → 迁移时写成 group:legacy:<hash>，
+  跑一周确认能对上之后再改名（对不上就永远留着 legacy 前缀，不影响隔离）
 低分标 dormant，不删
 旧文件改名 .legacy
 ```
+
+**`scope` 推不出来的记忆一律置 dormant 保留，不许猜。** 猜错比丢掉更糟——猜错会让群 B 看见群 A 的事。
+
+**`legacy:` 前缀是刻意留的保险。** 旧库存的是 peerKey 哈希，不是原始群号，硬把它当真实群号用，等哪天哈希算法变了就全乱套。带 `legacy:` 的记录只能跟同样带 `legacy:` 的取用，天然隔离，安全。
 
 **人格**
 ```
@@ -1304,7 +1502,7 @@ handle 一条测试事件 → 有回复，且回复里不出现旧大肥鱼的�
 
 | 阶段 | 内容 | 对应基线 |
 |---|---|---|
-| 0 | 基础设施五项 + 骨架 + harness + 事件模型 + 人设底座 | 打地基，无直接对应 |
+| 0 | 基础设施六项 + 骨架 + harness + 事件模型 + 人设底座 | 打地基，无直接对应 |
 | 1 | 情绪重写 + 精力约束（合并、接通 decay、精力低不装死） | S4 R3 |
 | 2 | 记忆重写（归属、衰减、分域）+ 迁移 | S2 |
 | 3 | 人格重写（校验、权重、回看、升降级）+ 清洗 | S1 S3 |
@@ -1323,6 +1521,18 @@ D1~D6（过程纪律）不归属任何阶段——**它们约束每一个阶段�
 
 **0~5 全不碰真实通道。**
 
+### 7.1.1 每个 tick 归哪个阶段注册（原方案没写，等于没人认领）
+
+| tick | 谁写它 | 哪阶段注册 |
+|---|---|---|
+| `mood.decay` | `core/mood.js` | 阶段 1 |
+| `memory.sweep` | `core/memory.js` | 阶段 2 |
+| `traits.review` | `core/traits.js` | 阶段 3 |
+| `promise.due` | `core/promise.js` | 阶段 4 |
+| `audit.purge` | `core/infra/audit.js` | 阶段 0（基础设施自带） |
+
+**规矩：tick 的实现跟它的业务模块同一个阶段落地，不许提前注册空 tick，也不许延后补。** 提前注册会让调度表里躺着一堆空转任务，日志里全是假数据；延后补就会重演「decay 写了没人调」。
+
 ## 7.2 阶段 0 的最小可运行标准（已修正）
 
 原方案这里有个自相矛盾：阶段 0 只做骨架，却要求「情绪/记忆/人格/承诺全部跑通」——那几块到阶段 1~4 才实现，阶段 0 不可能验。
@@ -1330,14 +1540,15 @@ D1~D6（过程纪律）不归属任何阶段——**它们约束每一个阶段�
 **改成：**
 
 ```
-基础设施五项全在（store/config/writequeue/audit/redact）
+基础设施六项全在（store/config/writequeue/audit/redact/scheduler）
 mind.handle(event) 能返回 reply        ← 骨架通
 事件从 inbound 到 reply 走完全程       ← 链路通
-四个业务模块都还是 stub（返回固定值）   ← 允许
+四个业务模块都还是 stub（情绪/记忆/人格/承诺）  ← 允许
 core/ 里零 channels import             ← 硬约束
 写一个文件能读回来（store + queue 通）
 审计能落盘且脱敏生效（redact 通）
 persona 能拼出底座，且底线永不被截断    ← 人设通
+scheduler 能拨表触发一个 tick           ← 时间通
 ```
 
 **stub 的合法形态：**
@@ -1357,13 +1568,26 @@ export function addMemory() { return null }  // 空实现
 ```
 test/harness.js
   ├ 内置一个假通道 fakeChannel
-  │   ├ inbound: 直接返回预设 Event
+  │   ├ inbound: 直接返回预设 Event（自带 scope）
   │   └ outbound: 把 Reply 存进数组，不真发
   ├ mock 的 llm（返回预设文本，不花 token）
-  └ 断言：Reply 内容、情绪变化、记忆写入、依赖方向
+  ├ mock 的时钟（scheduler 可拨表，不用真等 12 小时）
+  ├ 临时数据目录（IDENTITY_V2_DATA 指到 tmp/，不碰真数据）
+  └ 断言：Reply 内容、情绪变化、记忆写入、分域隔离、依赖方向
 ```
 
 **假通道本身就是 `channels/` 的实现之一**，不算违反「0~5 不碰通道」——不碰的是真实 QQ/OneBot。
+
+**harness 必须能做的四个动作**（缺一个就不算能跑）：
+
+| 动作 | 用来验什么 |
+|---|---|
+| `feed(event)` | 灌一条事件，拿回 Reply |
+| `feedMany([...])` | 灌一串，验上下文和防复读 |
+| `tick(id)` | 手动触发某个定时任务，不靠 wait |
+| `advance(ms)` | 拨快时钟，验衰减和到期 |
+
+**最后一条最关键**：没有 `advance`，情绪衰减和承诺到期就只能靠「等 12 小时」，测试等于没法写——这也是旧库 `decay()` 敢一直没人调的原因之一，谁都没法验。
 
 ## 7.4 阶段 6 的衔接问题（原方案漏了）
 
@@ -1417,13 +1641,13 @@ test/harness.js
 
 | 阶段 | 标准 |
 |---|---|
-| 0 | 基础设施五项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效；persona 底线预算 400 仍完整 |
-| 1 | 负面事件 → anger 升 → 数小时回落 |
-| 2 | A 的事问 B 取不出；一周不超 1200 条 |
-| 3 | durable 8~15 条，内容是人话，≥1 条降级 |
-| 4 | 答应 → 真查 → 回来说结果 |
-| 5 | 连问 10 次同类，句式不重复 |
-| 6 | 群里能回，25 秒内有可见结果；假通道不改核心就能注册 |
+| 0 | 基础设施六项齐；harness 通；零 channels import；写入读回一致；审计脱敏生效；persona 底线预算 400 仍完整；scheduler 拨表能让情绪回落 |
+| 1 | 负面事件 → anger 升 → 拨表 13 小时 → 回落；精力 0 也不装死（仍回话，只是变短） |
+| 2 | `group:A` 记的事，在 `group:B` 取不出（scope 不等即不取）；一周不超 1200；`scope` 缺失的事件进不了核心 |
+| 3 | durable 8~15 条，内容是人话，≥1 条降级；连续两次 disagree 才降，单次不算 |
+| 4 | 答应 → scheduler 到点 → 真查 → 回来说结果；超时也转 failed 并说明 |
+| 5 | 连问 10 次同类，任意两条相似度 <0.75；软信号插话概率 ≤0.5 |
+| 6 | 群里能回，25 秒内有可见结果（画图类先回「我去画」）；假通道不改核心就能注册；18 个旧 timer 全部由 scheduler 接管 |
 | 7 | 工具循环 3 轮不 400；日志 effort/purpose/cache 正确；内建搜索有 server_tool_use 块 |
 | 生图 | 说啥画啥，跳过有说明 |
 
