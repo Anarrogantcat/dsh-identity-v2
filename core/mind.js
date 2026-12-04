@@ -21,6 +21,7 @@ import * as promise from './promise.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
+import { isDrawRequest } from './intent.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
@@ -112,6 +113,145 @@ export function currentImpl() {
 
 /* ---------------- 主流程 ---------------- */
 
+/** 失败 stage → 给用户的一句话（方案 §7.2 对照表） */
+const DRAW_FAIL_LINE = {
+  input: '想画什么？',
+  gate: '现在不画图。',
+  workflow: '生图没配好（缺少工作流模板），这事得让主人看一眼。',
+  client: '连不上出图的地方，ComfyUI 大概没开。',
+  queue: '这会儿排不上，等会再画。',
+  comfy: '出图那边报错了。',
+  run: '出图的时候出岔子了。',
+}
+
+/**
+ * 执行一次画图请求。
+ *
+ * 两个设计约束：
+ *   1 失败必须说清是哪一环（方案 H4）。只说「画不出来」对排查毫无用处。
+ *   2 capability/draw.js 是**动态 import** —— core 静态依赖它会让
+ *      「只用聊天」的部署也被迫带着 ComfyUI 那一摊。
+ *
+ * @param {object} ev
+ * @param {{cfg:object, at:number, target?:string}} opts
+ */
+async function runDraw(ev, opts = {}) {
+  const cfg = opts.cfg ?? {}
+  const scene = sceneOf(ev.scope)
+  const userKey = String(ev.who ?? '')
+  // 群聊才有 groupKey；私聊不吃每群限额
+  const groupKey = scene === 'group' ? String(ev.scope).replace(/^group:/, '') : ''
+
+  void audit('draw.request', {
+    scope: ev.scope,
+    scene,
+    target: opts.target ?? 'none',
+    eventClass: 'decision',
+  })
+
+  let draw
+  try {
+    draw = (await import('../capability/draw.js')).draw
+  } catch (err) {
+    // 生图模块本身没装/坏了，不能把聊天也带崩
+    void audit('draw.blocked', { reason: 'module', eventClass: 'decision' })
+    return { ok: false, code: 'not_configured', error: `生图模块加载失败：${err?.message ?? err}` }
+  }
+
+  let r
+  try {
+    r = await draw({
+      text: ev.text,
+      cfg,
+      scene,
+      userKey,
+      groupKey,
+      // 排队/忙闲/ComfyUI 都由 draw 内部按配置构造
+    })
+  } catch (err) {
+    void audit('draw.fail', { stage: 'throw', error: String(err?.message ?? err), eventClass: 'decision' })
+    return { ok: false, code: 'error', error: `出图异常：${err?.message ?? err}` }
+  }
+
+  if (!r?.ok) {
+    const stage = r?.stage ?? 'run'
+    void audit('draw.fail', {
+      stage,
+      code: r?.code ?? '',
+      error: String(r?.error ?? '').slice(0, 120),
+      eventClass: 'decision',
+    })
+    // 把 stage 带出去，上层能据此决定是提示用户还是提醒主人
+    return {
+      ok: false,
+      code: r?.code ?? 'error',
+      error: r?.error ?? '出图失败',
+      data: {
+        stage,
+        // 给用户看的那句
+        say: DRAW_FAIL_LINE[stage] ?? '出图没成。',
+      },
+    }
+  }
+
+  // 成功：记一笔，回一句带图的回复
+  const d = r.data ?? {}
+  void audit('draw.ok', {
+    scope: ev.scope,
+    scene,
+    seed: d.seed,
+    canvas: d.canvas,
+    loras: (d.loras ?? []).map((x) => x.name),
+    locked: d.locked,
+    ms: d.ms,
+    eventClass: 'state-change',
+  })
+
+  // 体验记账：她也该记得自己刚才画了什么
+  try {
+    await impl.experience.record({
+      scope: ev.scope,
+      who: 'self',
+      text: `[画了一张图] ${String(ev.text ?? '').slice(0, 40)}`,
+      mine: true,
+      at: opts.at,
+    })
+  } catch {
+    /* ignore */
+  }
+
+  // Reply 的媒体字段叫 media（不是 image）—— makeReply 只认 media，
+  // 传错名字它不会报错，只会静默丢掉这张图。这条踩过一次，记在这。
+  const replyObj = makeReply({
+    text: d.warn ? `画好了。${d.warn}` : '画好了。',
+    media: d.primary?.filename
+      ? [{ kind: 'image', path: d.primary.filename, bytes: d.bytes ?? null, meta: { seed: d.seed } }]
+      : [],
+  })
+
+  const base = replyObj.ok ? replyObj.data : { text: '' }
+
+  return {
+    ok: true,
+    data: {
+      ...base,
+      // 图在这儿，通道层负责发出去
+      draw: {
+        promptId: d.promptId,
+        files: d.files,
+        primary: d.primary,
+        bytes: d.bytes,
+        seed: d.seed,
+        canvas: d.canvas,
+        loras: d.loras,
+        locked: d.locked,
+        inject: d.inject,
+        warn: d.warn,
+      },
+    },
+  }
+}
+
 /**
  * 处理一个事件。
  * @param {object} raw  Event 或可构造成 Event 的对象
@@ -181,6 +321,20 @@ export async function handle(raw, opts = {}) {
       /* ignore */
     }
     return { ok: true, data: null }
+  }
+
+  // 3.5) 画图请求：走生图链路，不走聊天。
+  //
+  // 位置很关键：必须在意图判定之后（不回的话就不用画）、
+  // 在组装上下文之前（生图不需要人设/情绪/承诺那一堆）。
+  //
+  // 生图依赖 capability/，但这里是**动态 import** —— core 静态依赖 capability
+  // 会让「只用聊天」的部署也被迫带着 ComfyUI 那一摊。
+  if (ev.text) {
+    const d = isDrawRequest(ev.text)
+    if (d.data.draw) {
+      return await runDraw(ev, { cfg, at, target: d.data.target })
+    }
   }
 
   // 4) 组装上下文：情绪 + 生长人格 + 承诺 + 刚才的对话

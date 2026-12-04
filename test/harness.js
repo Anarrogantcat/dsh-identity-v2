@@ -2076,6 +2076,104 @@ export async function stage14Test() {
   return all
 }
 
+/**
+ * 阶段 15 验收：意图识别 + mind 接线。
+ *
+ * 「画你」要能真的走生图链路，而不是被当成普通聊天。
+ */
+export async function stage15Test() {
+  console.log('\n[阶段 15 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const intent = await import('../core/intent.js')
+    const mind = await import('../core/mind.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 意图自检 ---- */
+    const u = intent.selfTest()
+    all = line(u.ok, `意图组件 ${u.cases.length} 条自检`) && all
+
+    /* ---- 2 该认的认 ---- */
+    for (const [t, want] of [
+      ['画你', 'her'],
+      ['画我', 'user'],
+      ['画鲸鱼娘在雪地里', 'her'],
+      ['帮我画个猫', 'none'],
+      ['来张头像', 'none'],
+    ]) {
+      const r = intent.isDrawRequest(t)
+      all = line(r.data.draw === true && r.data.target === want, `「${t}」→ ${want}`, `${r.data.draw}/${r.data.target}`) && all
+    }
+
+    /* ---- 3 疑问句不误判 ---- */
+    for (const t of ['你能不能画啊', '画得出来吗', '你会画吗']) {
+      all = line(intent.isDrawRequest(t).data.draw === false, `「${t}」是疑问，不画`) && all
+    }
+
+    /* ---- 4 评价句不误判 ---- */
+    for (const t of ['画得真好', '这画不错', '画得太棒了']) {
+      all = line(intent.isDrawRequest(t).data.draw === false, `「${t}」是评价，不画`) && all
+    }
+
+    /* ---- 5 mind 真的走生图：没配工作流时 stage=workflow ---- */
+    {
+      const r = await mind.handle(
+        { scope: 'group:1', channel: 'fake', text: '画你', who: 'u1', mentionsMe: true },
+        { cfg: { draw: { enabled: true } } },
+      )
+      // 没配工作流 → 应该在 workflow 这一环明确失败，而不是走聊天
+      all = line(r.ok === false, '「画你」走生图链路（不是聊天）', JSON.stringify(r).slice(0, 80)) && all
+      all = line(
+        r.data?.stage === 'workflow' || r.data?.stage === 'client' || r.data?.stage === 'gate',
+        '失败时带明确 stage',
+        r.data?.stage,
+      ) && all
+      all = line(typeof r.data?.say === 'string' && r.data.say.length > 0, '给用户的那句话也有', r.data?.say)
+    }
+
+    /* ---- 6 生图关掉时明确拒绝 ---- */
+    {
+      const r = await mind.handle(
+        { scope: 'group:1', channel: 'fake', text: '画你', who: 'u1', mentionsMe: true },
+        { cfg: { draw: { enabled: false } } },
+      )
+      all = line(r.ok === false && r.data?.stage === 'gate', '生图关着时 stage=gate', r.data?.stage) && all
+      all = line(/不画图/.test(r.data?.say ?? ''), '拒绝时说清是关着的', r.data?.say) && all
+    }
+
+    /* ---- 7 普通聊天没被打坏 ---- */
+    {
+      const r = await mind.handle(
+        { scope: 'group:1', channel: 'fake', text: '今天天气不错', who: 'u1', mentionsMe: true },
+        { cfg: {} },
+      )
+      all = line(r.ok === true, '普通消息仍走聊天', JSON.stringify(r).slice(0, 60)) && all
+    }
+
+    /* ---- 8 不许绑通道（H5） ---- */
+    {
+      for (const f of ['core/mind.js', 'capability/loras.js', 'capability/prompt.js', 'capability/draw.js']) {
+        const src = await readFile(new URL(`../${f}`, import.meta.url), 'utf8')
+        all = line(!/^import .*from '\.\.\/channels\//m.test(src), `${f} 不 import channels（H5）`) && all
+      }
+    }
+
+    /* ---- 9 mind 不静态依赖 capability ---- */
+    {
+      const src = await readFile(new URL('../core/mind.js', import.meta.url), 'utf8')
+      // 只许动态 import：静态 import capability 会让纯聊天部署也拖着 ComfyUI
+      all = line(!/^import .*from '\.\.\/capability\//m.test(src), 'mind 不静态 import capability（只动态）') && all
+      all = line(/await import\('\.\.\/capability\/draw\.js'\)/.test(src), '用的是动态 import') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -2114,7 +2212,9 @@ if (isMain) {
               ? 'stage13'
               : process.argv.includes('--stage14')
                 ? 'stage14'
-                : 'unit'
+                : process.argv.includes('--stage15')
+                  ? 'stage15'
+                  : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -2131,6 +2231,7 @@ if (isMain) {
   if (mode === 'stage12') ok = (await stage12Test()) && ok
   if (mode === 'stage13') ok = (await stage13Test()) && ok
   if (mode === 'stage14') ok = (await stage14Test()) && ok
+  if (mode === 'stage15') ok = (await stage15Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

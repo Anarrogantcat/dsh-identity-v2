@@ -28,6 +28,95 @@ export const SILENCE_TURNS = 8
 /** 已知关系 */
 const RELATIONS = Object.freeze(['owner', 'familiar', 'stranger', 'self'])
 
+/* ---------------- 画图意图（阶段 15） ---------------- */
+
+/**
+ * 请求式开头。
+ * 只认「动词 + 可选量词」在句首，不认句中 —— 「她在画架前面」不是请求。
+ */
+const DRAW_HEAD = /^(帮我|给我|请|麻烦|能不能|可以|来)?\s*(画|绘制|生成|出图|整一?[张个幅])\s*(一\s*[张个幅]|一张|一个|张|幅)?/
+
+/** 「画你 / 画我 / 画个猫」这类 */
+const DRAW_OBJECT = /(画|绘制|生成)\s*(你|我|她|他|自己|本人|个|一只|一张|一幅|只|张|幅)/
+
+/** 「来张 / 来一张 / 整张」 */
+const DRAW_QUANT = /(来|整|搞|弄)\s*(一\s*[张个幅]|一张|个|张|幅)/
+
+/** 明确的确认式 */
+const DRAW_GO = /^(画吧|开画|画起来|出图|画呀)[!！。.~～]*$/
+
+/**
+ * 必须排除的两类 —— 这两类占误判的绝大多数。
+ *
+ * 疑问：「你能不能画啊」「画得出来吗」
+ * 评价：「画得真好」「这画不错」
+ */
+const NOT_DRAW_QUESTION = /(能|会|可以|行不行|能不能|会不会).{0,4}画.{0,2}[?？吗呢]|画.{0,4}(得出来|出来吗|好不好)/
+const NOT_DRAW_PRAISE = /画.{0,3}(得|的)\s*(真|太|很|好|不错|棒|厉害)|这(幅|张)?画.{0,4}(不错|好看|真棒)/
+
+/**
+ * 判断这句话是不是在要求画图。
+ *
+ * 规则优先，零依赖（H1）。判不出就返回 false —— 宁可漏判走聊天，
+ * 也不要把聊天误判成画图（后者代价大：白跑一次 ComfyUI）。
+ *
+ * @param {string} text
+ * @returns {{ok:boolean, data:{draw:boolean, reason:string, target?:'her'|'user'|'none'}}}
+ */
+export function isDrawRequest(text) {
+  const s = String(text ?? '').trim()
+  if (!s) return { ok: true, data: { draw: false, reason: '空' } }
+
+  // 1 排除：疑问与评价优先于一切
+  if (NOT_DRAW_QUESTION.test(s)) {
+    return { ok: true, data: { draw: false, reason: '疑问句，不算请求' } }
+  }
+  if (NOT_DRAW_PRAISE.test(s)) {
+    return { ok: true, data: { draw: false, reason: '评价句，不算请求' } }
+  }
+
+  // 2 确认式
+  if (DRAW_GO.test(s)) {
+    return { ok: true, data: { draw: true, reason: '明确确认', target: 'none' } }
+  }
+
+  // 3 请求式开头
+  if (DRAW_HEAD.test(s)) {
+    return { ok: true, data: { draw: true, reason: '请求式开头', target: pickTarget(s) } }
+  }
+
+  // 4 「画你 / 画个猫」
+  if (DRAW_OBJECT.test(s)) {
+    return { ok: true, data: { draw: true, reason: '画+对象', target: pickTarget(s) } }
+  }
+
+  // 5 「来张」
+  if (DRAW_QUANT.test(s)) {
+    return { ok: true, data: { draw: true, reason: '要一张', target: 'none' } }
+  }
+
+  return { ok: true, data: { draw: false, reason: '不像画图请求' } }
+}
+
+/**
+ * 判画谁。
+ *
+ * 三种指代都要认，不能只认「你」：
+ *   ① 人称代词：画你 / 画我
+ *   ② 名字：画鲸鱼娘 / 画大肥鱼  ← 这是最常说的说法
+ *   ③ 无指代：画只猫
+ */
+function pickTarget(s) {
+  // 她的名字优先（不然「画大肥鱼」会被当成第三人称）
+  if (/(大肥鱼|鲸鱼娘|肥鱼|鱼鱼|小鲸)/.test(s)) {
+    // 「画大肥鱼和我」这种同时出现的，按她算
+    return 'her'
+  }
+  if (/画\s*(你|自己|本人)/.test(s)) return 'her'
+  if (/画\s*(我|咱)/.test(s)) return 'user'
+  return 'none'
+}
+
 /**
  * 判断该不该回。
  *
@@ -163,6 +252,67 @@ export function selfTest() {
     name: '我刚说过话冷场为 0',
     pass: countSinceMine([...turns, { mine: true }]) === 0,
   })
+
+  /* ---- 画图意图（阶段 15） ---- */
+
+  // 该认的
+  const yes = [
+    ['画你', 'her'],
+    ['画我', 'user'],
+    ['画一张鲸鱼娘在雪地里', 'her'],
+    ['帮我画个猫', 'none'],
+    ['来张头像', 'none'],
+    ['来一张风景', 'none'],
+    ['生成一张图', 'none'],
+    ['出图', 'none'],
+    ['开画', 'none'],
+    ['画吧', 'none'],
+  ]
+  let yesOk = true
+  for (const [t, want] of yes) {
+    const r = isDrawRequest(t)
+    if (!r.data.draw) {
+      yesOk = false
+      console.log(`     「${t}」应判为画图请求，实际：${r.data.reason}`)
+    } else if (want !== 'none' && r.data.target !== want) {
+      yesOk = false
+      console.log(`     「${t}」画谁应为 ${want}，实际 ${r.data.target}`)
+    }
+  }
+  cases.push({ name: `该认的 ${yes.length} 句全认对`, pass: yesOk })
+
+  // 必须排除的：疑问
+  const questions = ['你能不能画啊', '画得出来吗', '你会画吗', '画个看看好不好']
+  let qOk = true
+  for (const t of questions) {
+    if (isDrawRequest(t).data.draw) {
+      qOk = false
+      console.log(`     「${t}」是疑问，不该判成画图`)
+    }
+  }
+  cases.push({ name: '疑问句不误判', pass: qOk })
+
+  // 必须排除的：评价
+  const praises = ['画得真好', '这画不错', '画得太棒了', '这张画好看']
+  let pOk = true
+  for (const t of praises) {
+    if (isDrawRequest(t).data.draw) {
+      pOk = false
+      console.log(`     「${t}」是评价，不该判成画图`)
+    }
+  }
+  cases.push({ name: '评价句不误判', pass: pOk })
+
+  // 必须排除的：句中带「画」的普通话
+  const neutral = ['她在画架前面', '这幅画是谁的', '我今天画画了']
+  let nOk = true
+  for (const t of neutral) {
+    if (isDrawRequest(t).data.draw) {
+      nOk = false
+      console.log(`     「${t}」不是请求，不该判成画图`)
+    }
+  }
+  cases.push({ name: '句中带「画」的普通话不误判', pass: nOk })
 
   return { ok: cases.every((c) => c.pass), cases }
 }
