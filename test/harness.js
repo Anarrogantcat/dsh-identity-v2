@@ -1862,6 +1862,100 @@ export async function stage12Test() {
   return all
 }
 
+/**
+ * 阶段 13 验收：中文直通 + 指令词剥离 + 景别识别。
+ *
+ * 这一阶段的重点是两条硬约束：
+ *   H1 生图全链不依赖 LLM —— 有余额和没余额必须走同一条路
+ *   H2 不把中文翻译成英文 —— Qwen3-VL 原生中文，多翻一道就多一次失真
+ */
+export async function stage13Test() {
+  console.log('\n[阶段 13 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const prompt = await import('../capability/prompt.js')
+    const { readFile } = await import('node:fs/promises')
+
+    /* ---- 1 组件自检 ---- */
+    const u = prompt.selfTest()
+    all = line(u.ok, `提示词组件 ${u.count} 条自检`) && all
+
+    /* ---- 2 H2：中文原句一字不改 ---- */
+    const raw = '鲸鱼娘在雪地里回头笑哭'
+    const built = prompt.compose({ text: raw })
+    all = line(built.data.prompt.includes(raw), '中文原句完整保留（H2）', built.data.prompt) && all
+
+    // 更严格：提示词里不许出现成段的英文翻译
+    const hasTranslated = /looking back|snowfield|smiling/i.test(built.data.prompt)
+    all = line(!hasTranslated, '没有偷偷翻译成英文（H2）', built.data.prompt) && all
+
+    /* ---- 3 指令词剥离 ---- */
+    const cases = [
+      ['画一张鲸鱼娘在雪地里', '鲸鱼娘在雪地里'],
+      ['帮我画个猫', '猫'],
+      ['来张头像', '头像'],
+      ['生成一张风景', '风景'],
+    ]
+    let stripOk = true
+    for (const [inp, want] of cases) {
+      const got = prompt.stripCommand(inp).text
+      if (got !== want) {
+        stripOk = false
+        console.log(`     「${inp}」→「${got}」，期望「${want}」`)
+      }
+    }
+    all = line(stripOk, `指令词剥离 ${cases.length} 例`) && all
+
+    // 不许误伤句中
+    all = line(prompt.stripCommand('她在画架前面').text === '她在画架前面', '不动句子中间的「画」') && all
+
+    /* ---- 4 景别识别 ---- */
+    all = line(prompt.detectFraming('画个全身') === 'full body shot', '全身 → full body shot') && all
+    all = line(prompt.detectFraming('半身') === 'half body shot', '半身 → half body shot') && all
+    all = line(prompt.detectFraming('脸部特写') === 'close-up', '特写 → close-up') && all
+    all = line(prompt.detectFraming('画个头像') === 'portrait', '头像 → portrait') && all
+    // 核心：认不出就不补
+    all = line(prompt.detectFraming('画只猫') === '', '认不出景别时不加任何英文') && all
+
+    /* ---- 5 H1：整条链不碰 LLM ---- */
+    {
+      const src = await readFile(new URL('../capability/prompt.js', import.meta.url), 'utf8')
+      // 静态 import 里不许有 llm
+      all = line(!/^import .*from '\.\.\/llm\//m.test(src), 'prompt.js 不 import llm 模块（H1）') && all
+      // 也不许动态 import
+      all = line(!/await import\(['"].*llm/.test(src), 'prompt.js 不动态 import llm（H1）') && all
+    }
+
+    /* ---- 6 H2：不许有 translate 模块 ---- */
+    {
+      const src = await readFile(new URL('../capability/prompt.js', import.meta.url), 'utf8')
+      all = line(!/translate/i.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), 'prompt.js 源码里没有 translate（H2）') && all
+    }
+
+    /* ---- 7 裁了要说 ---- */
+    {
+      const long = Array.from({ length: 200 }, (_, i) => `很长的描述${i}`).join(', ')
+      const r = prompt.compose({ text: long, maxTokens: 50 })
+      all = line(r.data.truncated === true && Boolean(r.data.warn), '超预算有明确警告') && all
+      all = line(!r.data.dropped.includes(r.data.segments[0]), '前几段不许被裁') && all
+    }
+
+    /* ---- 8 不留死代码 ---- */
+    {
+      const src = await readFile(new URL('../capability/prompt.js', import.meta.url), 'utf8')
+      // WEIGHT_RE 被删过又加回来，验证它在
+      all = line(/WEIGHT_RE/.test(src), 'WEIGHT_RE 定义存在') && all
+      all = line(prompt.parseWeight('(x:1.2)').weight === 1.2, 'parseWeight 仍可用') && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1896,7 +1990,9 @@ if (isMain) {
           ? 'stage11'
           : process.argv.includes('--stage12')
             ? 'stage12'
-            : 'unit'
+            : process.argv.includes('--stage13')
+              ? 'stage13'
+              : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -1911,6 +2007,7 @@ if (isMain) {
   if (mode === 'stage10') ok = (await stage10Test()) && ok
   if (mode === 'stage11') ok = (await stage11Test()) && ok
   if (mode === 'stage12') ok = (await stage12Test()) && ok
+  if (mode === 'stage13') ok = (await stage13Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
