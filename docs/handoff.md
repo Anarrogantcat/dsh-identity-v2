@@ -112,7 +112,7 @@ draw.baseModel = Krea2RedMix3.0-ComfyUI-nvfp4.safetensors
 
 ## 五、下一段会话从哪开始
 
-**阶段 0~24 全部做完（13~20 生图收尾 + UI，21 模型真实通道，22 生图诊断，23 迁移 CLI，24 插件入口）。管道通了，水也通了。**
+**阶段 0~26 全部做完。管道通了，水也通了，界面能看也能改。**
 
 ### 已经能跑通的
 
@@ -138,10 +138,12 @@ UI 骨架（TERMS / ProgressBar 三档四边界 / 三态 + 8 秒超时）
 UI 挂载（sidebar.panellist + main + settings.section，同一个 id）
 面板聚合（dashboardSummary，五项一次取齐，单点挂不影响别的）
 危险操作两级确认（不可逆要打「确认」，且不预填）
-插件入口（name / inject / apply）+ 两条 HTTP 路由，面板真数据通了
+危险操作执行器（六个动作都真做，返回做了几件，进审计）
+设置页表单（24 个字段，schema 一处定义，服务端二次校验）
+插件入口（name / inject / apply）+ 三条 HTTP 路由
 ```
 
-### 插件入口这一段的关键决定（别改回去）
+### 插件入口与 UI 这一段的关键决定（别改回去）
 
 ```
 1  v2 之前根本没有 index.js：main 指向 core/mind.js，而它只导出
@@ -149,15 +151,24 @@ UI 挂载（sidebar.panellist + main + settings.section，同一个 id）
    「面板读不到数据」的根因在这儿，不是少挂一个字段。
 2  数据走 HTTP 路由，不走 window 全局。
    插件在另一个进程里，够不着浏览器 window —— 那个接口是凭空发明的。
-   /identity-data（GET 面板）、/identity-danger（POST 危险操作）。
+   /identity-data（GET 面板）、/identity-danger（POST 危险操作）、
+   /identity-settings（GET/PUT 设置）。
 3  dashboardSummary 自己炸了回 200 + ok:false + 原因，不打 500。
-   500 前端只能说「取不到」，200+原因能说「数据库炸了」。
-4  危险操作没有执行器时必须 ok:false。
-   假装成功比拒绝更坏：人以为记忆真清了，其实什么都没发生。
-5  apply 里任何异常都不往外抛。
-   抛了就是整个插件加载失败，主人连侧栏图标都看不到。
-6  客户端与服务端路径必须一致，且要有断言守着。
-   改一边忘另一边 = 空面板，而且不报错。
+4  危险操作没有执行器时必须 ok:false。假装成功比拒绝更坏。
+5  apply 里任何异常都不往外抛 —— 抛了主人连侧栏图标都看不到。
+6  路径必须客户端服务端一致，且要有断言守着。
+7  设置项 schema 一处定义：同时喂服务端校验、服务端读取、客户端渲染。
+   每个字段必须有说明；密钥读出去一律遮住；服务端再校验一次。
+8  危险操作「做了几件」必须返回，不许只说「已执行」。
+```
+
+### 审计事件表是白名单，漏登记就静默丢
+
+```
+这轮踩了两次：danger.* 和 settings.* 没登记进 REGISTERED_EVENTS，
+audit() 直接返回 not_allowed，什么都不写 —— 表现是「操作做了但查不到」。
+新增任何 audit() 调用点，必须同时往 core/infra/audit.js 加一行。
+已有断言守着（stage25 / stage26 都有「已登记」检查）。
 ```
 
 ### 模型通道这一段的关键决定（别改回去）
@@ -217,12 +228,11 @@ UI 挂载（sidebar.panellist + main + settings.section，同一个 id）
 ```
 1  从 dsh-qqbot-refine 迁真业务    绑定白名单/语音/画图队列仍在旧库
 2  QQ 指令层                       qq-commands.js 77KB 一行没动
-3  设置页表单                      分组列出来了，表单没接（阶段 20 只做了危险操作）
-4  QQ 真机发图验证                 只验了帧形状，没连 NapCat 实测
-5  危险操作执行器                  /identity-danger 路由已挂，执行器还没写（现在会诚实拒绝）
+3  QQ 真机发图验证                 只验了帧形状，没连 NapCat 实测
 ```
 
-（阶段 21 llm 真实通道、22 生图诊断、23 迁移 CLI、24 插件入口 + 面板通道，都做完了，见下。）
+（阶段 21 llm 真实通道、22 生图诊断、23 迁移 CLI、24 插件入口 + 面板通道、
+25 危险操作执行器、26 设置页表单，都做完了，见下。）
 
 
 ### 接手前必须先确认的
@@ -232,7 +242,7 @@ cd "D:\AI\DeepSeek Harness Workspace\dsh-identity-v2"
 for s in --smoke --stage1 --stage2 --stage3 --stage4 --stage5 --stage6 \
          --stage7 --stage8 --stage9 --stage10 --stage11 --stage12 \
          --stage13 --stage14 --stage15 --stage17 --stage18 --stage19 --stage20 \
-         --stage21 --stage22 --stage23 --stage24; do
+         --stage21 --stage22 --stage23 --stage24 --stage25 --stage26; do
   node test/harness.js $s
 done
 node docs/check-plan.cjs
@@ -240,7 +250,7 @@ node docs/check-draw-plan.cjs
 node docs/check-ui-plan.cjs
 ```
 
-**二十四套必须连跑三轮都全绿**再动手（2026-12-05 实测已连跑全绿）。
+**二十六套必须连跑三轮都全绿**再动手（2026-12-05 实测已连跑全绿）。
 注意 stage16 不存在：16 的内容并进了 15（LoRA 合并 + 发图），编号跳了。
 
 taskguard 与写队列是进程级单例，早年反复出现「单独跑通、连跑挂」，
