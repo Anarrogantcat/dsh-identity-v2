@@ -39,7 +39,19 @@ const { dataPath, writeJsonNow, readJson, mtimeOf } = await import('../core/infr
  * 已落地的业务模块。每完成一个阶段就在这里加一项，
  * 免得「stub 断言」随着进度推进变成绊脚石（踩过一次）。
  */
-export const IMPLEMENTED = Object.freeze(['mood', 'memory', 'traits', 'promise'])
+export const IMPLEMENTED = Object.freeze(['mood', 'memory', 'traits', 'promise', 'experience', 'intent', 'reply'])
+
+/**
+ * 让一条群消息一定能触发回复。
+ *
+ * 阶段 5 之后 intent 真生效：普通群聊默认**不插话**，
+ * 只有硬信号（被 @、被叫名字）才必回。
+ * 所以凡是要验「回话链路」的测试，都必须给一个硬信号，
+ * 否则测的其实是「她按设计闭嘴了」。
+ */
+function mustReply(text, opts = {}) {
+  return { ...opts, text: `大肥鱼 ${text}`, mentionsMe: true }
+}
 
 /* ---------------- mock LLM ---------------- */
 /**
@@ -220,7 +232,7 @@ export async function smokeTest() {
     all = line(present.length === 7, `基础设施七项全在`, `${present.length}/7`) && all
 
     // 2 handle 能返回 reply
-    const one = await h.feed('在吗', { groupId: 'g1', who: 'u1' })
+    const one = await h.feed('大肥鱼 在吗', { groupId: 'g1', who: 'u1', mentionsMe: true })
     all = line(Boolean(one.reply?.text), 'mind.handle 能返回 reply', one.reply?.text?.slice(0, 24)) && all
 
     // 3 事件从 inbound 到 reply 走完全程
@@ -236,7 +248,8 @@ export async function smokeTest() {
       `已落地模块不再是 stub（已落地 ${IMPLEMENTED.length} 个）`,
       IMPLEMENTED.filter((k) => hh.stubs[k] !== false).join(',') || 'none',
     ) && all
-    all = line(stubCount === 6 - IMPLEMENTED.length, 'stub 数量与进度一致', `stub ${stubCount} 个`) && all
+    // 全部落地后 stubCount 必然是 0；这条同时抓「health 少列了某个模块」
+    all = line(stubCount === 0, '七个业务模块全部落地（stub 为 0）', `stub ${stubCount} 个`) && all
 
     // 5 零 channels import（静态检查）
     const { readFile, readdir } = await import('node:fs/promises')
@@ -402,7 +415,7 @@ export async function stage1Test() {
 
     // 6 一路 handle：情绪真的被接进主流程（不是只写在模块里）
     await m.reset()
-    const r1 = await h.feed('谢谢大肥鱼，好厉害！', { groupId: 'g1', who: 'u1' })
+    const r1 = await h.feed('大肥鱼 谢谢，好厉害！', { groupId: 'g1', who: 'u1', mentionsMe: true })
     const s1 = await m.snapshot()
     all = line(r1.reply && s1.seven.joy > 0.3, 'handle 走完一条消息后 joy 上升（链路真接通）', `joy=${s1.seven.joy}`) && all
 
@@ -412,7 +425,7 @@ export async function stage1Test() {
 
     // 8 精力 0 也不装死：调整 needs.rest 到 0，仍然回话
     await m.adjustNeeds({ rest: 0 })
-    const tired = await h.feed('在吗', { groupId: 'g1', who: 'u1' })
+    const tired = await h.feed('大肥鱼 在吗', { groupId: 'g1', who: 'u1', mentionsMe: true })
     all = line(Boolean(tired.reply?.text), '精力 0 仍回话（不装死）', tired.reply?.text?.slice(0, 20)) && all
 
     // 9 mood.decay tick 能注册并跑
@@ -561,7 +574,7 @@ export async function stage2Test() {
 
     // 13 handle 会自动写记忆
     const before = await m.stats('group:g1')
-    await h.feed('记住我喜欢吃白饭', { groupId: 'g1', who: 'u1' })
+    await h.feed('大肥鱼 记住我喜欢吃白饭', { groupId: 'g1', who: 'u1', mentionsMe: true })
     const afterStats = await m.stats('group:g1')
     all = line(afterStats.data.total > (before.data?.total ?? 0), 'handle 会自动写记忆', `${before.data?.total} → ${afterStats.data.total}`) && all
 
@@ -781,6 +794,119 @@ export async function stage4Test() {
   return all
 }
 
+/** 阶段 5 验收：体验窗口、意图分寸、防复读 */
+export async function stage5Test() {
+  console.log('\n[阶段 5 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const exp = await import('../core/experience.js')
+    const int = await import('../core/intent.js')
+    const rep = await import('../core/reply.js')
+
+    // ---------- 体验 ----------
+    const eu = exp.selfTest()
+    all = line(eu.ok, '体验模块 3 条单元自检') && all
+
+    // scope 必填
+    const noScope = await exp.record({ text: '没 scope' })
+    all = line(noScope.ok === false, '体验缺 scope 拒收', noScope.code) && all
+
+    // 记一轮
+    const rec1 = await exp.record({ scope: 'group:g1', who: 'u1', text: '第一句', at: Date.now() })
+    all = line(rec1.ok && rec1.data.turns === 1, '体验能记一轮') && all
+
+    // 窗口上限：写 40 条只留 30
+    for (let i = 0; i < 40; i++) {
+      await exp.record({ scope: 'group:g2', who: 'u1', text: `第${i}句`, at: Date.now() })
+    }
+    const w2 = await exp.window('group:g2')
+    all = line(w2.data.turns.length === 30, '窗口上限 30（写 40 只留 30）', w2.data.turns.length) && all
+
+    // 丢的是最旧的
+    all = line(w2.data.turns.at(-1).text === '第39句', '丢最旧的，留最新的', w2.data.turns.at(-1).text) && all
+
+    // 跨域隔离
+    const wOther = await exp.window('group:OTHER')
+    all = line(wOther.data.turns.length === 0, '体验按 scope 隔离') && all
+
+    // 分段：2 小时后算新的一段
+    await exp.record({ scope: 'group:g3', who: 'u1', text: '很久以前', at: Date.now() - 3 * 3600_000 })
+    await exp.record({ scope: 'group:g3', who: 'u1', text: '现在', at: Date.now() })
+    const st3 = await exp.stats('group:g3')
+    all = line(st3.data.segments >= 2, '超过 2 小时算新的一段', `segments=${st3.data.segments}`) && all
+
+    // 上下文行必须带说话人
+    const ctx = await exp.contextLine('group:g1')
+    all = line(ctx.includes('u1：'), '上下文行带说话人', ctx.slice(0, 40)) && all
+
+    // ---------- 意图 ----------
+    const iu = int.selfTest()
+    all = line(iu.ok, '意图模块 8 条单元自检') && all
+
+    // 用没有问号、没人名、也不是私聊的纯陈述句
+    const r1 = int.decide({ scope: 'group:g1', text: '今天下班挺早的' }, {})
+    all = line(r1.data.respond === false && r1.data.hard === false, '普通陈述句不硬插话', r1.data.reason) && all
+
+    // 「在吗」是提问 → 软信号（不是硬信号），这点要分开验
+    const r1b = int.decide({ scope: 'group:g1', text: '在吗' }, {})
+    all = line(r1b.data.hard === false && /像是提问/.test(r1b.data.reason), '「在吗」算软信号不是硬信号', r1b.data.reason) && all
+
+    const r2 = int.decide({ scope: 'group:g1', text: '在吗', mentionsMe: true }, {})
+    all = line(r2.data.respond === true, '被 @ 必回') && all
+
+    const r3 = int.decide({ scope: 'dm:x', text: '嗯' }, {})
+    all = line(r3.data.respond === true, '私聊必回') && all
+
+    // 软信号概率封顶 0.5
+    const softMax = int.decide(
+      { scope: 'group:g1', text: '这个怎么办？' },
+      { relation: 'owner', seven: { joy: 1, desire: 1 }, rng: () => 0 },
+    )
+    all = line(softMax.data.p <= 0.5, '软信号插话概率封顶 0.5', softMax.data.p) && all
+
+    // 冷却
+    const cooled = int.decide(
+      { scope: 'group:g1', text: '这个怎么办？' },
+      { relation: 'owner', rng: () => 0, lastInsertAt: Date.now() },
+    )
+    all = line(cooled.data.respond === false, '插话冷却生效', cooled.data.reason) && all
+
+    // 接体验的便捷版
+    const withScope = await int.decideWithScope({ scope: 'group:g2', text: '随便说说' }, {})
+    all = line(typeof withScope.data.respond === 'boolean', 'decideWithScope 能取窗口再判断', withScope.data.reason) && all
+
+    // ---------- 回复 ----------
+    const ru = rep.selfTest()
+    all = line(ru.ok, '回复模块 8 条单元自检') && all
+
+    // 防复读：真接进 handle
+    const first = await h.feed('大肥鱼 在吗', { groupId: 'g1', who: 'u1', mentionsMe: true })
+    const second = await h.feed('大肥鱼 在吗', { groupId: 'g1', who: 'u1', mentionsMe: true })
+    all = line(Boolean(first.reply?.text) && Boolean(second.reply?.text), '连续两条都回了（不装死）') && all
+    // stub 回复完全一样，应当被判重复
+    const fin = rep.finish(second.reply.text, { history: [first.reply.text] })
+    all = line(fin.data.duplicate === true, '同样的回复被判重复', fin.data.duplicateReason) && all
+
+    // 分段：每句要够长才可能超上限（单字句凑不到 10 字，切不出来）
+    const longText = '第一句话写得长一点。第二句话也写得长一点。第三句话还是长一点。'
+    const parts = rep.split(longText, { maxLen: 12 })
+    all = line(parts.length >= 2 && parts.join('') === longText, '长回复分段且不丢字', `分 ${parts.length} 段`) && all
+
+    // 空回复被拒
+    const empty = rep.finish('   ')
+    all = line(empty.ok === false, '空回复被拒', empty.code) && all
+
+    // 清理不动语气
+    all = line(rep.tidy('  在的！！  ') === '在的！！', 'tidy 不改标点', rep.tidy('  在的！！  ')) && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -799,6 +925,8 @@ if (isMain) {
           ? 'stage3'
         : process.argv.includes('--stage4')
           ? 'stage4'
+        : process.argv.includes('--stage5')
+          ? 'stage5'
           : 'unit'
   let ok = unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -806,8 +934,11 @@ if (isMain) {
   if (mode === 'stage2') ok = (await stage2Test()) && ok
   if (mode === 'stage3') ok = (await stage3Test()) && ok
   if (mode === 'stage4') ok = (await stage4Test()) && ok
+  if (mode === 'stage5') ok = (await stage5Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
+
 
 

@@ -1,0 +1,200 @@
+/**
+ * 回复：出口前的最后一道关。
+ *
+ * 方案 §4.7 的要点：防复读。
+ * 旧库的典型症状是「同一句话连着说两遍」「换个标点又说一遍」，
+ * 因为模型每轮都是独立生成，没人告诉它「你刚说过」。
+ *
+ * 判据两条，命中任一就算太像：
+ *   二元组 Jaccard 相似度 ≥ 0.75
+ *   开头 8 个字完全相同
+ * 比的是本 peer 最近 20 条自己说过的话。
+ *
+ * 太像怎么处理：**不重写、不糊弄成别的话**，直接标记重复，
+ * 让上游决定是换个说法还是干脆不回。糊一句更短的话反而更像敷衍。
+ */
+import { REPLY, similarity } from './weights.js'
+
+/** 开头比较的字数 */
+export const HEAD_CHARS = 8
+
+/**
+ * 判断新回复是否与历史重复。
+ *
+ * @param {string} text 新回复
+ * @param {string[]} history 本 peer 最近说过的话（新→旧或旧→新都行）
+ * @returns {{duplicate:boolean, reason?:string, against?:string, score?:number}}
+ */
+export function checkDuplicate(text, history = []) {
+  const next = String(text ?? '').trim()
+  if (!next) return { duplicate: false }
+
+  const recent = (Array.isArray(history) ? history : [])
+    .filter((h) => typeof h === 'string' && h.trim())
+    .slice(-REPLY.compareRecent)
+
+  for (const old of recent) {
+    const prev = String(old).trim()
+    if (prev === next) {
+      return { duplicate: true, reason: 'exactly-same', against: prev, score: 1 }
+    }
+    // 开头相同且够长
+    if (next.length >= HEAD_CHARS && prev.length >= HEAD_CHARS && next.slice(0, HEAD_CHARS) === prev.slice(0, HEAD_CHARS)) {
+      return { duplicate: true, reason: 'same-head', against: prev, score: 1 }
+    }
+    // 整体太像
+    const score = similarity(prev, next)
+    if (score >= REPLY.identicalRatio) {
+      return { duplicate: true, reason: 'too-similar', against: prev, score }
+    }
+  }
+
+  return { duplicate: false }
+}
+
+/**
+ * 清理出口文本：去首尾空白、合并多余空行。
+ * 不做「删标点」这种自作聪明的处理 —— 会把语气弄没。
+ */
+export function tidy(text) {
+  return String(text ?? '')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/**
+ * 分段：长回复切成几条发（群聊里一坨长文很像机器人）。
+ * 按句末标点切，凑够长度就断。
+ *
+ * @param {string} text
+ * @param {{maxLen?:number}} opts
+ * @returns {string[]}
+ */
+export function split(text, opts = {}) {
+  const maxLen = Math.max(20, Number(opts.maxLen) || 120)
+  const t = tidy(text)
+  if (!t) return []
+  if (t.length <= maxLen) return [t]
+
+  const parts = []
+  let buf = ''
+  // 按标点切开，但保留标点
+  const chunks = t.split(/(?<=[。！？!?~～\n])/)
+  for (const c of chunks) {
+    if (!c) continue
+    if ((buf + c).length <= maxLen) {
+      buf += c
+    } else {
+      if (buf) parts.push(buf.trim())
+      // 单块就超长 → 硬切
+      if (c.length > maxLen) {
+        for (let i = 0; i < c.length; i += maxLen) parts.push(c.slice(i, i + maxLen).trim())
+        buf = ''
+      } else {
+        buf = c
+      }
+    }
+  }
+  if (buf.trim()) parts.push(buf.trim())
+  return parts.filter(Boolean)
+}
+
+/**
+ * 出口总处理：清理 → 查重 → 分段。
+ *
+ * @param {string} text
+ * @param {{history?:string[], maxLen?:number}} opts
+ */
+export function finish(text, opts = {}) {
+  const cleaned = tidy(text)
+  if (!cleaned) return { ok: false, code: 'empty', error: '回复为空' }
+
+  const dup = checkDuplicate(cleaned, opts.history ?? [])
+  const parts = split(cleaned, { maxLen: opts.maxLen })
+
+  return {
+    ok: true,
+    data: {
+      text: cleaned,
+      parts,
+      duplicate: dup.duplicate,
+      duplicateReason: dup.reason ?? null,
+    },
+  }
+}
+
+/**
+ * 拼一条 Reply。
+ *
+ * 这一层**不生成内容** —— 说话的是模型（阶段 7 的 llm）。
+ * 这里只负责：
+ *   有 llm → 调它拿草稿，然后过出口处理
+ *   没 llm → 返回一句明确标记的占位，让链路可测但绝不冒充正常回复
+ *
+ * @param {{ev:object, persona?:string, impl?:object, llm?:object}} opts
+ */
+export async function compose(opts = {}) {
+  const llm = opts.llm ?? opts.impl?.llm ?? null
+  const ev = opts.ev ?? {}
+
+  if (llm && typeof llm.generate === 'function') {
+    const draft = await llm.generate({
+      system: opts.persona ?? '',
+      user: String(ev.text ?? ''),
+      ev,
+    })
+    const text = typeof draft === 'string' ? draft : draft?.text
+    const out = finish(text ?? '', { history: opts.history ?? [] })
+    if (!out.ok) return { text: '' }
+    return {
+      text: out.data.text,
+      parts: out.data.parts,
+      duplicate: out.data.duplicate,
+      model: llm.name ?? 'llm',
+    }
+  }
+
+  // 没有模型：不留空，也不装成正常回复
+  return {
+    text: `（还没接模型）${ev.scope ?? ''}`,
+    model: null,
+    placeholder: true,
+  }
+}
+
+/* ---------------- 自检 ---------------- */
+export function selfTest() {
+  const cases = []
+
+  // 完全相同
+  const d1 = checkDuplicate('在的在的', ['在的在的'])
+  cases.push({ name: '完全相同判重复', pass: d1.duplicate === true && d1.reason === 'exactly-same' })
+
+  // 开头相同
+  const d2 = checkDuplicate('这个问题我得想想怎么弄', ['这个问题我得想想是怎么回事'])
+  cases.push({ name: '开头 8 字相同判重复', pass: d2.duplicate === true && d2.reason === 'same-head' })
+
+  // 太像（只差标点）
+  const d3 = checkDuplicate('今天天气不错啊', ['今天天气不错啊。'])
+  cases.push({ name: '只差标点也判重复', pass: d3.duplicate === true })
+
+  // 不像
+  const d4 = checkDuplicate('我去查一下', ['今天天气不错啊'])
+  cases.push({ name: '正常不同内容不判重复', pass: d4.duplicate === false })
+
+  // 空历史
+  const d5 = checkDuplicate('随便说点啥', [])
+  cases.push({ name: '没有历史不算重复', pass: d5.duplicate === false })
+
+  // 分段
+  const long = '第一句话在这里。第二句话在这里。第三句话在这里。第四句话在这里。'
+  const parts = split(long, { maxLen: 20 })
+  cases.push({ name: '长回复能分段', pass: parts.length >= 2, got: parts.length })
+  cases.push({ name: '分段后内容不丢', pass: parts.join('') === long, got: parts.join('') })
+
+  // 短回复不分段
+  cases.push({ name: '短回复不分段', pass: split('在的', { maxLen: 120 }).length === 1 })
+
+  return { ok: cases.every((c) => c.pass), cases }
+}

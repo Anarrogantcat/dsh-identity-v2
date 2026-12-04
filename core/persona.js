@@ -98,6 +98,8 @@ export function kernelText(kernel = KERNEL) {
  *   traits?:{durable?:any[], tentative?:any[]},
  *   ownerLine?:string,
  *   moodLine?:string,
+ *   promiseLine?:string,    // 还答应着的事
+ *   recentLine?:string,     // 刚才的对话（带说话人）
  *   budget?:number,         // 总字数预算
  *   baseText?:string,       // config.persona.base 非空则顶掉内置 KERNEL
  *   kernel?:object,
@@ -131,6 +133,9 @@ export function buildPersona(opts = {}) {
   // 情绪段（最先被砍）
   const moodLine = String(opts.moodLine ?? '').trim()
   const ownerLine = String(opts.ownerLine ?? '').trim()
+  // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
+  const promiseLine = String(opts.promiseLine ?? '').trim()
+  const recentLine = String(opts.recentLine ?? '').trim()
 
   // 分配：reserve 先扣，剩下给 core / scene / growth / mood
   let remaining = budget - reserve
@@ -177,13 +182,43 @@ export function buildPersona(opts = {}) {
     else dropped.push('owner')
   }
 
-  // 按固定顺序拼：内核 → 主人 → 场景 → 生长 → 情绪 → 价值 → 底线（底线永远最后且完整）
+  // 6.5) 承诺段与刚才的对话（都在情绪之后，预算不够同样先砍）
+  //     承诺排在前：答应的事比「刚才聊了什么」更要紧。
+  let promiseOut = ''
+  if (promiseLine) {
+    const left =
+      budget -
+      (coreText.length + sceneOut.length + growthOut.length + moodOut.length + ownerOut.length + reserve + 7)
+    if (left > 20) promiseOut = fit(promiseLine, left).text
+    else dropped.push('promise')
+  }
+
+  let recentOut = ''
+  if (recentLine) {
+    const left =
+      budget -
+      (coreText.length +
+        sceneOut.length +
+        growthOut.length +
+        moodOut.length +
+        ownerOut.length +
+        promiseOut.length +
+        reserve +
+        8)
+    if (left > 20) recentOut = fit(recentLine, left).text
+    else dropped.push('recent')
+  }
+
+  // 按固定顺序拼：内核 → 主人 → 场景 → 生长 → 情绪 → 承诺 → 刚才 → 价值 → 底线
+  // 底线永远最后且完整 —— 这一条不许被任何预算动到。
   const parts = []
   if (coreText) parts.push(coreText)
   if (ownerOut) { parts.push(ownerOut); kept.push('owner') }
   if (sceneOut) { parts.push(sceneOut); kept.push('scene') }
   if (growthOut) { parts.push(growthOut); kept.push('growth') }
   if (moodOut) { parts.push(moodOut); kept.push('mood') }
+  if (promiseOut) { parts.push(promiseOut); kept.push('promise') }
+  if (recentOut) { parts.push(recentOut); kept.push('recent') }
   parts.push(values)
   parts.push(boundaries)
 

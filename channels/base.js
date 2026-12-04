@@ -84,6 +84,11 @@ export function toEvent(raw = {}) {
     media: raw.media ?? [],
     quote: raw.quote ?? null,
     raw: raw.raw ?? null,
+    // 意图判断的两个硬信号必须带下去。
+    // 早期版本的 toEvent 不认识这两个字段，于是它们到核心就没了，
+    // 表现成「明明 @ 了却不回」—— 静默丢字段比报错更难查。
+    mentionsMe: raw.mentionsMe === true,
+    toMe: raw.toMe === true,
   })
   if (!made.ok) return made
   // scene 由 scope 推出，这里确保一致
