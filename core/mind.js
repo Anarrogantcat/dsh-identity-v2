@@ -18,6 +18,9 @@ import * as mood from './mood.js'
 import * as memory from './memory.js'
 import * as traits from './traits.js'
 import * as promise from './promise.js'
+import * as experience from './experience.js'
+import * as intent from './intent.js'
+import * as reply from './reply.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
@@ -90,8 +93,8 @@ const impl = {
   memory,
   traits,
   promise,
-  intent: intentStub,
-  reply: replyStub,
+  intent,
+  reply,
   llm: null,
   capabilities: null,
 }
@@ -146,35 +149,74 @@ export async function handle(raw, opts = {}) {
     /* ignore */
   }
 
-  // 3) 意图：要不要回
-  let decision
+  // 3) 意图：要不要回。
+  // stub 返回 {reply:boolean}，真实模块返回 {ok,data:{respond,reason,hard}} —— 两种都认，
+  // 免得「模块换了但调用点还按旧形状读」这种静默失效（踩过一次）。
+  let wantReply = true
+  let intentReason = 'default'
   try {
-    decision = impl.intent.decide(ev, { cfg, now: at })
-    if (decision && typeof decision.then === 'function') decision = await decision
+    const d = await Promise.resolve(impl.intent.decide(ev, { cfg, now: at, relation: ev.relation }))
+    if (d && typeof d.data?.respond === 'boolean') {
+      wantReply = d.data.respond
+      intentReason = d.data.reason ?? 'intent'
+    } else if (d && typeof d.reply === 'boolean') {
+      wantReply = d.reply
+      intentReason = d.reason ?? 'intent'
+    }
   } catch (err) {
-    decision = { reply: false, reason: 'intent-error', error: String(err?.message ?? err) }
+    // 意图出错时**偏向回**：不吭声比多说一句更像坏了
+    wantReply = true
+    intentReason = `intent-error:${String(err?.message ?? err)}`
   }
-  if (!decision?.reply) {
+  if (!wantReply) {
     void audit('reply.blocked', {
-      reason: decision?.reason ?? 'no-reply',
+      reason: intentReason,
       scope: ev.scope,
-      signal: decision?.signal ?? null,
+      eventClass: 'decision',
     })
+    // 不回的也要进体验窗口，否则她永远不知道刚才发生过什么
+    try {
+      await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
+    } catch {
+      /* ignore */
+    }
     return { ok: true, data: null }
   }
 
-  // 4) 组装上下文：情绪 + 生长人格 + 人设
+  // 4) 组装上下文：情绪 + 生长人格 + 承诺 + 刚才的对话
   let moodLine = ''
   try {
-    moodLine = impl.mood.line?.({ now: at }) ?? ''
+    // mood.line 是异步的（要读快照）；直接当同步用会拿到 Promise
+    moodLine = (await impl.mood.line?.({ now: at })) ?? ''
+    if (typeof moodLine !== 'string') moodLine = ''
   } catch {
     moodLine = ''
   }
-  let traits = { durable: [], tentative: [] }
+
+  let traitItems = []
   try {
-    traits = impl.traits.pick?.({ scope: ev.scope, who: ev.who }) ?? traits
+    const tr = await Promise.resolve(impl.traits.primary?.(6))
+    if (tr?.ok && Array.isArray(tr.data)) traitItems = tr.data
+    else if (Array.isArray(tr)) traitItems = tr
   } catch {
     /* ignore */
+  }
+  const traits = { durable: traitItems, tentative: [] }
+
+  let promiseLine = ''
+  try {
+    promiseLine = (await impl.promise.line?.(ev.scope)) ?? ''
+    if (typeof promiseLine !== 'string') promiseLine = ''
+  } catch {
+    promiseLine = ''
+  }
+
+  let recentLine = ''
+  try {
+    recentLine = (await impl.experience.contextLine?.(ev.scope, { now: at, limit: 6 })) ?? ''
+    if (typeof recentLine !== 'string') recentLine = ''
+  } catch {
+    recentLine = ''
   }
 
   const persona = buildPersona({
@@ -182,6 +224,8 @@ export async function handle(raw, opts = {}) {
     scene: sceneOf(ev.scope),
     traits,
     moodLine,
+    promiseLine,
+    recentLine,
     budget: cfg?.persona?.maxChars ?? 1400,
     baseText: cfg?.persona?.base ?? '',
   })
@@ -222,8 +266,27 @@ export async function handle(raw, opts = {}) {
   const rv = validateReply(reply.data)
   if (!rv.ok) return { ok: false, code: rv.code, error: rv.error }
 
-  // 6) 出口脱敏：防止她把配置念出来
-  const out = { ...reply.data, text: redactOutbound(reply.data.text, cfg) }
+  // 6) 出口：脱敏 → 防复读 → 分段
+  let outText = redactOutbound(reply.data.text, cfg)
+  let finishData = null
+  try {
+    // 拿本 peer 最近说过的话来比，防复读
+    const hist = await impl.experience.window(ev.scope, { now: at, limit: 20 })
+    const mine = (hist.data?.turns ?? []).filter((t) => t.mine).map((t) => t.text)
+    const fin = impl.reply.finish(outText, { history: mine })
+    if (fin?.ok) {
+      finishData = fin.data
+      outText = fin.data.text
+    }
+  } catch {
+    /* 防复读坏了不能挡住回话 */
+  }
+
+  const out = { ...reply.data, text: outText }
+  if (finishData) {
+    out.parts = finishData.parts
+    out.duplicate = finishData.duplicate
+  }
   if (out.voice) out.voice = redactOutbound(out.voice, cfg)
 
   // 7) 记忆写入（阶段 2 落地）。必须 await：
@@ -237,10 +300,19 @@ export async function handle(raw, opts = {}) {
     /* 记忆坏了不影响这次回话 */
   }
 
+  // 8) 体验记账：两边都记，回与不回都算「刚才发生过」
+  try {
+    await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
+    await impl.experience.record({ scope: ev.scope, who: 'self', text: outText, mine: true, at })
+  } catch {
+    /* ignore */
+  }
+
   void audit('reply.out', {
     scope: ev.scope,
     len: out.text.length,
-    parts: out.splitHint ?? 1,
+    parts: finishData?.parts?.length ?? out.splitHint ?? 1,
+    duplicate: Boolean(finishData?.duplicate),
     eventClass: 'decision',
   })
 
@@ -251,6 +323,8 @@ export async function handle(raw, opts = {}) {
 export async function health() {
   return {
     impl: Object.fromEntries(Object.entries(impl).map(([k, v]) => [k, Boolean(v)])),
+    // 六个业务模块 + 阶段 5 的体验层。每个都要有明确布尔值：
+    // 少了某个键会让测试读到 undefined，看着像「还是 stub」，其实只是没列。
     stubs: {
       mood: impl.mood === moodStub,
       memory: impl.memory === memoryStub,
@@ -258,7 +332,9 @@ export async function health() {
       promise: impl.promise === promiseStub,
       intent: impl.intent === intentStub,
       reply: impl.reply === replyStub,
+      experience: Boolean(impl.experience?.record),
     },
   }
 }
+
 

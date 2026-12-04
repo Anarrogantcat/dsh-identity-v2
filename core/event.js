@@ -70,6 +70,10 @@ export function makeEvent(input = {}) {
       text: String(input.text ?? ''),
       media: Array.isArray(input.media) ? input.media.map(normalizeMedia) : [],
       quote: input.quote ?? null,
+      // 意图判断要用：这条是不是在跟她说话。
+      // 必须进 Event —— 放在 raw 里 core 永远读不到（raw 是「核心永远不读」的字段）。
+      mentionsMe: input.mentionsMe === true,
+      toMe: input.toMe === true,
       raw: input.raw ?? null, // 核心永远不读
     },
   }

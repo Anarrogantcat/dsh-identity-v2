@@ -67,7 +67,8 @@ export function createFakeChannel(opts = {}) {
    * 便捷方法：直接造一条 Event，跳过 raw 层。
    * @param {string} text
    * @param {{groupId?:string, userId?:string, sessionId?:string, who?:string, relation?:string,
-   *          channel?:string, media?:any[], at?:number, source?:string}} where
+   *          channel?:string, media?:any[], at?:number, source?:string,
+   *          mentionsMe?:boolean, toMe?:boolean}} where
    */
   function feed(text = '', where = {}) {
     seq++
@@ -82,6 +83,9 @@ export function createFakeChannel(opts = {}) {
       media: where.media ?? [],
       at: where.at ?? Date.now(),
       source: where.source ?? 'chat',
+      // 意图判断要靠这两个；不往下传的话 intent 永远只能看到「没被叫到」
+      mentionsMe: where.mentionsMe === true,
+      toMe: where.toMe === true,
     })
   }
 
