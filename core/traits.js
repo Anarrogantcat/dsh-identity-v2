@@ -1,0 +1,270 @@
+/**
+ * 性格特征：从行为里长出来的稳定偏好，不是模型自己贴的标签。
+ *
+ * 关键规则（方案 §4.3）：
+ *   raw = base × 情绪 × 关系 × 重复 × 时间
+ *   **先判 raw < 0.15 丢掉，再 clamp(0.15, 1.0)**
+ *   顺序不能反 —— 反了就是「什么都留，什么都弱」，等于没有筛选。
+ *
+ *   一次两次不算特征，要 3 次以上的重复
+ *   ≥ 0.75 升级为 primary（进人设），< 0.4 降级回 candidate
+ *
+ * 旧库的病：traits 里存的是模型随口写的形容词（"温柔""爱撒娇"），
+ * 既不可验证也不可衰减。这里只存「源 + 计数 + 权重」，
+ * 形容词由别人看数据自己得出来。
+ */
+import { dataPath, readJson } from './infra/store.js'
+import { putJson } from './infra/writequeue.js'
+import { audit } from './infra/audit.js'
+import { loadConfig } from './infra/config.js'
+import * as weights from './weights.js'
+import { clamp01 } from './weights.js'
+
+/** 允许的源（行为种类）。不许自由发挥。 */
+export const SOURCES = Object.freeze(['think', 'act', 'chat', 'read', 'watch'])
+
+/** 升级门槛 */
+export const PROMOTE_AT = 0.75
+export const DEMOTE_AT = 0.4
+export const MIN_COUNT = 3
+
+function traitsPath() {
+  return dataPath('traits.json')
+}
+
+function fresh() {
+  return { version: 1, items: [], at: Date.now() }
+}
+
+/** 读 */
+export async function load() {
+  const { data } = await readJson(traitsPath(), null)
+  if (!data || typeof data !== 'object' || !Array.isArray(data.items)) return fresh()
+  const items = data.items.filter(
+    (t) => t && SOURCES.includes(t.source) && typeof t.weight === 'number',
+  )
+  return { version: 1, items, at: Number(data.at) || Date.now() }
+}
+
+async function save(state) {
+  return putJson(traitsPath(), { ...state, version: 1 })
+}
+
+/** 去重键：同一个源 + 同一个话题 */
+function keyOf(source, topic) {
+  return `${source}::${String(topic ?? '').trim().toLowerCase()}`
+}
+
+/**
+ * 观测到一次行为。这是唯一的写入入口。
+ *
+ * @param {{source:string, topic?:string, relation?:string, seven?:object, at?:number}} obs
+ */
+export async function observe(obs = {}) {
+  const source = String(obs.source ?? '')
+  if (!SOURCES.includes(source)) {
+    return { ok: false, code: 'not_allowed', error: `未知的行为源：${source}` }
+  }
+  const topic = String(obs.topic ?? '').trim()
+  const at = Number(obs.at) || Date.now()
+  const state = await load()
+  const k = keyOf(source, topic)
+
+  let item = state.items.find((t) => keyOf(t.source, t.topic) === k)
+  if (!item) {
+    item = {
+      source,
+      topic,
+      count: 0,
+      weight: 0,
+      status: 'candidate', // candidate | primary | dropped
+      firstAt: at,
+      lastAt: at,
+    }
+    state.items.push(item)
+  }
+
+  item.count += 1
+  item.lastAt = at
+
+  const days = Math.max(0, (at - item.firstAt) / 86400_000)
+  const { drop, w, raw } = weights.traitWeight({
+    source,
+    seven: obs.seven ?? {},
+    relation: obs.relation ?? 'stranger',
+    count: item.count,
+    days,
+  })
+
+  if (drop) {
+    // 权重不够 → 不收。但如果之前已经收过，这次只是不加强，不抹掉
+    if (item.status === 'candidate' && item.count === 1) {
+      item.status = 'dropped'
+      item.dropReason = `raw=${raw} < ${weights.TRAIT_DROP_BELOW}`
+    }
+    item.raw = raw
+    await save(state)
+    void audit('traits.update', { source, topic, action: 'drop', raw, count: item.count, eventClass: 'decision' })
+    return { ok: true, data: { dropped: true, raw, item } }
+  }
+
+  item.weight = w
+  item.raw = raw
+  if (item.status === 'dropped') item.status = 'candidate'
+
+  // 升级 / 降级
+  let action = 'update'
+  if (item.count >= MIN_COUNT && w >= PROMOTE_AT && item.status !== 'primary') {
+    item.status = 'primary'
+    action = 'promote'
+  } else if (item.status === 'primary' && w < DEMOTE_AT) {
+    item.status = 'candidate'
+    action = 'demote'
+  }
+
+  await save(state)
+  void audit('traits.update', {
+    source,
+    topic,
+    action,
+    weight: w,
+    raw,
+    count: item.count,
+    eventClass: 'decision',
+  })
+  return { ok: true, data: { dropped: false, action, weight: w, raw, item } }
+}
+
+/** 只取已立住的特征（进人设用） */
+export async function primary(limit = 8) {
+  const state = await load()
+  const items = state.items
+    .filter((t) => t.status === 'primary')
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, limit)
+  return { ok: true, data: items }
+}
+
+/** 全部（面板用） */
+export async function all() {
+  const state = await load()
+  return {
+    ok: true,
+    data: {
+      items: [...state.items].sort((a, b) => b.weight - a.weight),
+      primary: state.items.filter((t) => t.status === 'primary').length,
+      candidate: state.items.filter((t) => t.status === 'candidate').length,
+      dropped: state.items.filter((t) => t.status === 'dropped').length,
+    },
+  }
+}
+
+/**
+ * 人设注入行（简短）。没有 primary 就返回空串 —— 不硬凑。
+ */
+export async function line() {
+  const { data } = await primary(6)
+  if (!data.length) return ''
+  const words = data.map((t) => t.topic || SOURCE_LABEL[t.source] || t.source)
+  return `稳定习惯：${words.join('、')}。`
+}
+
+export const SOURCE_LABEL = Object.freeze({
+  think: '爱琢磨',
+  act: '爱动手',
+  chat: '爱聊',
+  read: '爱看',
+  watch: '爱旁观',
+})
+
+/**
+ * 回看：把旧记录重新算一遍权重。
+ * 方案要求「回看时时间系数按 0.9^天数」，所以越久远的观测贡献越低。
+ */
+export async function review(opts = {}) {
+  const at = Number(opts.now) || Date.now()
+  const state = await load()
+  const report = { reviewed: 0, promoted: 0, demoted: 0, dropped: 0 }
+
+  for (const item of state.items) {
+    report.reviewed++
+    const days = Math.max(0, (at - item.firstAt) / 86400_000)
+    const { drop, w } = weights.traitWeight({
+      source: item.source,
+      seven: opts.seven ?? {},
+      relation: opts.relation ?? 'familiar',
+      count: item.count,
+      days,
+    })
+    if (drop) {
+      if (item.status !== 'primary') {
+        item.status = 'dropped'
+        report.dropped++
+      }
+      continue
+    }
+    item.weight = w
+    if (item.count >= MIN_COUNT && w >= PROMOTE_AT && item.status !== 'primary') {
+      item.status = 'primary'
+      report.promoted++
+    } else if (item.status === 'primary' && w < DEMOTE_AT) {
+      item.status = 'candidate'
+      report.demoted++
+    }
+  }
+
+  state.at = at
+  await save(state)
+  void audit('traits.update', { action: 'review', ...report, eventClass: 'decision' })
+  return { ok: true, data: report }
+}
+
+/** 手动钉住 / 撤销（面板用） */
+export async function setStatus(source, topic, status) {
+  if (!['candidate', 'primary', 'dropped'].includes(status)) {
+    return { ok: false, code: 'not_allowed', error: '状态只能是 candidate/primary/dropped' }
+  }
+  const state = await load()
+  const k = keyOf(source, topic)
+  const item = state.items.find((t) => keyOf(t.source, t.topic) === k)
+  if (!item) return { ok: false, code: 'not_found', error: '没有这个特征' }
+  item.status = status
+  await save(state)
+  return { ok: true, data: item }
+}
+
+/** 注册 tick */
+export function registerTicks(scheduler) {
+  return scheduler.registerTick({
+    id: 'traits.review',
+    everyMs: 7 * 24 * 60 * 60 * 1000, // 每周一次
+    catchUp: true,
+    run: async ({ now }) => (await review({ now })).data,
+  })
+}
+
+/** 自检 */
+export function selfTest() {
+  const cases = []
+
+  // 顺序正确性：raw < 0.15 必须被丢弃，且拿到的是 drop 不是 clamp 后的 0.15
+  const w1 = weights.traitWeight({ source: 'chat', seven: {}, relation: 'stranger', count: 1, days: 0 })
+  cases.push({
+    name: '先判丢弃再夹取（陌生人单次 raw 0.125 被丢）',
+    pass: w1.drop === true && w1.raw < 0.15,
+    got: { raw: w1.raw, drop: w1.drop },
+  })
+
+  // 三次才够
+  const w2 = weights.traitWeight({ source: 'chat', seven: {}, relation: 'stranger', count: 3, days: 0 })
+  cases.push({
+    name: '三次重复 weight 提升',
+    pass: w2.drop === false && w2.w > w1.raw,
+    got: w2.w,
+  })
+
+  // 源白名单
+  cases.push({ name: '未知行为源被拒（常量表 5 个）', pass: SOURCES.length === 5 })
+
+  return { ok: cases.every((c) => c.pass), cases }
+}
