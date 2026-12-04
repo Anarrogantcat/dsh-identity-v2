@@ -10,7 +10,7 @@
  * 注意：热加载归这里，version 归 store。两件事不要混。
  */
 import { dataPath, readJson, mtimeOf, writeJsonNow } from './store.js'
-import { enqueue } from './writequeue.js'
+import { putJson } from './writequeue.js'
 
 /** 内置默认。改这里等于改文档。 */
 export const DEFAULTS = Object.freeze({
@@ -246,7 +246,11 @@ export async function saveConfig(patch) {
   const file = configPath()
   const cur = await loadConfig({ force: true })
   const next = deepMerge(structuredClone(cur), patch ?? {})
-  const r = await enqueue(file, () => writeJsonNow(file, next))
+  // 必须用 putJson，不能写 enqueue(file, () => writeJsonNow(...))：
+  // 那个箭头函数会把 writeJsonNow 的返回值交回去，而写队列要求 producer
+  // 返回 undefined，于是每次写配置都被拒 —— 而且报的是写队列的错，
+  // 完全看不出「配置没存进去」。以前没被发现是因为没人调过 saveConfig。
+  const r = await putJson(file, next)
   if (r.ok) {
     cached = next
     cachedMtime = await mtimeOf(file)
@@ -260,7 +264,8 @@ export async function ensureConfigFile() {
   const mt = await mtimeOf(file)
   if (mt > 0) return { ok: true, created: false }
   const defaults = structuredClone(DEFAULTS)
-  const r = await enqueue(file, () => writeJsonNow(file, defaults))
+  // 同 saveConfig：必须 putJson，不能用 enqueue + 返回值的箭头函数
+  const r = await putJson(file, defaults)
   return { ...r, created: r.ok }
 }
 

@@ -199,9 +199,10 @@ export async function apply(ctx, config = {}) {
   const problems = []
 
   // ---- 1 面板数据路由 ----
-  // 危险操作执行器留到下一步接；现在挂了路由但会诚实拒绝。
+  // 危险操作执行器一起接（core/danger-run.js），否则面板能确认但后端不动。
   try {
-    const m = mountRoutes(ctx, { logger })
+    const { run: runDanger } = await import('./core/danger-run.js')
+    const m = mountRoutes(ctx, { logger, getDanger: runDanger })
     if (m.ok) {
       started.push('routes')
       // 卸载：宿主回收插件时要真的摘掉，不然路由还挂着但模块已经乱套

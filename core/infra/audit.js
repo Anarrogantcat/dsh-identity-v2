@@ -38,6 +38,22 @@ export const REGISTERED_EVENTS = Object.freeze({
   'health.alert': 'state-change',
   'desktop.act': 'state-change',
   'store.corrupt': 'noise',
+  // 危险操作三件：这三条不登记的话，执行器里的 audit 调用会静默返回
+  // not_allowed，什么都写不进去 —— 表现是「操作做了但事后查不到」。
+  // 危险操作恰恰是最需要留痕的，少了它等于没有追责链。
+  'danger.run': 'state-change',
+  'danger.reject': 'decision',
+  'danger.fail': 'decision',
+  // 插件启动与生图链路（阶段 21~24 新增的调用点）
+  'plugin.boot': 'decision',
+  'boot': 'decision',
+  'transport.status': 'noise',
+  'draw.request': 'decision',
+  'draw.ok': 'state-change',
+  'draw.fail': 'decision',
+  'draw.blocked': 'decision',
+  'draw.loraDrop': 'decision',
+  'llm.call': 'decision',
 })
 
 /** 允许在登记表之外追加的类型（运行时 register），但仍要带 eventClass */
