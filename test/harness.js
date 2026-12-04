@@ -1301,6 +1301,222 @@ function makeFakeWs() {
   }
 }
 
+/** 阶段 9 验收：启动装配（tick 全接上 + 连接层 + 数据源都能起） */
+export async function stage9Test() {
+  console.log('\n[阶段 9 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const boot = await import('../core/bootstrap.js')
+    const scheduler = await import('../core/infra/scheduler.js')
+    const { listTicks, resetGuard: _unused } = await import('../core/infra/scheduler.js')
+
+    const u = boot.selfTest()
+    all = line(u.ok, 'bootstrap 4 条单元自检') && all
+
+    // 1 四个 tick 全接上（真 scheduler）
+    scheduler.stopScheduler?.()
+    const b = boot.bindTicks(scheduler)
+    all = line(b.ok, '四个模块的 tick 全部注册成功', b.data?.failed?.map((f) => f.id).join(',') || 'ok') && all
+    const ids = listTicks().map((t) => t.id)
+    all = line(ids.includes('mood.decay'), 'mood.decay 在表里') && all
+    all = line(ids.includes('memory.sweep'), 'memory.sweep 在表里') && all
+    all = line(ids.includes('traits.review'), 'traits.review 在表里') && all
+    all = line(ids.includes('promise.sweep'), 'promise.sweep 在表里') && all
+    all = line(listTicks().length >= 4, 'tick 表里至少四个', String(listTicks().length)) && all
+
+    // 2 踩过的坑：scheduler 是单例模块，不是工厂
+    all = line(
+      typeof scheduler.registerTick === 'function' && typeof scheduler.startScheduler === 'function',
+      'scheduler 是模块级单例（registerTick/startScheduler 都是导出函数）',
+    ) && all
+    all = line(typeof scheduler.createScheduler !== 'function', '没有 createScheduler 这个工厂') && all
+
+    // 3 bootstrap 能起，且不连 QQ（没配 url）
+    const r1 = await boot.bootstrap({
+      cfg: { transport: { qq: { url: '' } }, work: {} },
+      connectQq: false,
+      logger: { log() {}, error() {} },
+    })
+    all = line(r1.ok, '没配 url 时 bootstrap 正常起来', r1.problems?.join(';') || 'ok') && all
+    all = line(r1.started.some((s) => s.startsWith('tick:')), 'tick 起来了', r1.started.join(' | ').slice(0, 60)) && all
+    all = line(r1.started.includes('source:busyguard'), 'busyguard 注册上了') && all
+    all = line(r1.started.includes('scheduler:running'), 'scheduler 跑起来了') && all
+    all = line(r1.link === null, '没配 url 就不建连接') && all
+    await r1.stop()
+
+    // 4 要连 QQ 但没配 url → 明确报错，不静默跳过
+    const r2 = await boot.bootstrap({
+      cfg: { transport: { qq: { url: '' } }, work: {} },
+      connectQq: true,
+      logger: { log() {}, error() {} },
+    })
+    all = line(
+      r2.problems.some((p) => /没配 transport\.qq\.url/.test(p)),
+      '要连却没配 url 时明确报错',
+      r2.problems.join(';').slice(0, 50),
+    ) && all
+    await r2.stop()
+
+    // 5 配了 url → 真的去连（用假连接器，不碰网络）
+    let linkOptsSeen = null
+    const fakeLink = {
+      start: async () => ({ ok: true, data: { state: 'open' } }),
+      stop: () => ({ ok: true }),
+      send: async () => ({ ok: true }),
+      status: () => ({ state: 'open' }),
+    }
+    const r3 = await boot.bootstrap({
+      cfg: { transport: { qq: { url: 'ws://127.0.0.1:3001', selfId: '999' } }, work: {} },
+      qqLinkFactory: (o) => {
+        linkOptsSeen = o
+        return fakeLink
+      },
+      onEvent() {},
+      logger: { log() {}, error() {} },
+    })
+    all = line(r3.ok && r3.started.includes('transport:qq'), '配了 url 就建连接', r3.problems?.join(';') || 'ok') && all
+    all = line(linkOptsSeen?.url === 'ws://127.0.0.1:3001', '配置传进了连接层', linkOptsSeen?.url) && all
+    all = line(linkOptsSeen?.selfId === '999', 'selfId 传进去了', linkOptsSeen?.selfId) && all
+    await r3.stop()
+
+    // 6 连接失败不许整个起不来，但要说清楚
+    const r4 = await boot.bootstrap({
+      cfg: { transport: { qq: { url: 'ws://127.0.0.1:3001' } }, work: {} },
+      qqLinkFactory: () => ({
+        start: async () => ({ ok: false, code: 'error', error: '连不上' }),
+        stop: () => ({}),
+      }),
+      logger: { log() {}, error() {} },
+    })
+    all = line(r4.ok === false, '连接失败时 ok=false') && all
+    all = line(r4.problems.some((p) => /QQ 连接失败/.test(p)), '失败原因说清楚', r4.problems.join(';').slice(0, 40)) && all
+    all = line(r4.started.some((s) => s.startsWith('tick:')), '连接失败不影响 tick 起来') && all
+    await r4.stop()
+
+    // 7 一个 tick 炸了，其余照常
+    const seen = []
+    const halfBroken = {
+      registerTick(t) {
+        if (t.id === 'memory.sweep') throw new Error('人为炸')
+        seen.push(t.id)
+        return { ok: true }
+      },
+    }
+    const br = boot.bindTicks(halfBroken)
+    all = line(br.ok === false && seen.length === 3, '一个 tick 炸了其余仍接上', `接了${seen.length}`) && all
+    all = line(br.data.failed[0]?.id === 'memory', '挂掉的是哪个记得清', br.data.failed[0]?.id) && all
+
+    // 8 stop 之后要干净
+    scheduler.stopScheduler?.()
+    const r5 = await boot.bootstrap({
+      cfg: { transport: { qq: { url: '' } }, work: {} },
+      connectQq: false,
+      logger: { log() {}, error() {} },
+    })
+    await r5.stop()
+    all = line(scheduler.isStarted() === false, 'stop 后 scheduler 停了') && all
+
+    // 9 bootstrap 不许绑死通道
+    const { readFile } = await import('node:fs/promises')
+    const src = await readFile(new URL('../core/bootstrap.js', import.meta.url), 'utf8')
+    // 动态 import 是允许的（按配置决定连不连），静态 import 通道不行
+    all = line(!/^import .*from '\.\.\/channels\//m.test(src), 'core 不静态 import 通道') && all
+
+    scheduler.stopScheduler?.()
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
+/** 阶段 10 验收：旧配置迁移（只读旧文件、备份新的、密钥不打印） */
+export async function stage10Test() {
+  console.log('\n[阶段 10 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const mig = await import('../core/infra/migrate.js')
+    const u = mig.selfTest()
+    all = line(u.ok, `迁移 ${u.cases.length} 条单元自检`) && all
+
+    // 1 完全空的旧配置
+    const empty = mig.buildPatch({}, {})
+    all = line(empty.ok, '空旧配置不炸') && all
+    all = line(empty.data.applied.length === 0, '空旧配置什么都不搬') && all
+    all = line(empty.data.skipped.length > 0, '空旧配置把缺的记下来', String(empty.data.skipped.length)) && all
+
+    // 2 真实形状的旧配置（字段名照抄 settings.json，值用假的）
+    const legacy = {
+      transport: { mode: 'onebot', onebot: { url: 'ws://127.0.0.1:3001', token: 'fake-token-abcdef' } },
+      roles: { owners: ['10001'], admins: [] },
+      identity: { enabled: true, maxChars: 1400, traitsMax: 5 },
+      integration: { model: 'deepseek-v4.1-flash' },
+      draw: { enabled: true, baseModel: 'x.safetensors', outDir: 'D:\\pics' },
+      unknownSection: { foo: 'bar' },
+    }
+    const b = mig.buildPatch(legacy, structuredClone({ ...(await import('../core/infra/config.js')).DEFAULTS }))
+    all = line(b.ok, '能算出补丁') && all
+    all = line(b.data.patch.transport.qq.url === 'ws://127.0.0.1:3001', 'onebot.url → transport.qq.url') && all
+    all = line(b.data.patch.transport.qq.accessToken === 'fake-token-abcdef', 'onebot.token → accessToken') && all
+    all = line(b.data.patch.roles.owners[0] === '10001', '主人白名单搬过来') && all
+    all = line(b.data.patch.persona.maxChars === 1400, 'maxChars 搬过来') && all
+    all = line(b.data.patch.persona.traitsDurableMax === 5, 'traitsMax 搬过来') && all
+
+    // 3 不认识的东西不搬，也不丢——留在旧文件里
+    all = line(!('unknownSection' in b.data.patch), '不认识的段落不硬塞进新配置') && all
+    all = line(!('draw' in b.data.patch), '生图配置暂不搬（新结构没有对应位置）') && all
+
+    // 4 密钥只在值里，不出现在可打印的报告里
+    const secretNote = JSON.stringify({ applied: b.data.applied, skipped: b.data.skipped })
+    all = line(!secretNote.includes('fake-token-abcdef'), '报告里没有密钥原文') && all
+
+    // 5 dryRun 不写盘
+    const { writeFile, readFile, mkdtemp, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = await mkdtemp(join(tmpdir(), 'mig-'))
+    const oldFile = join(dir, 'settings.json')
+    await writeFile(oldFile, JSON.stringify(legacy), 'utf8')
+
+    const dry = await mig.migrate({ oldPath: oldFile, dryRun: true, logger: { log() {} } })
+    all = line(dry.ok && dry.data.dryRun === true, 'dryRun 能跑') && all
+    all = line(dry.data.secretKeys.includes('transport.qq.accessToken'), 'dryRun 报告里标出哪些是密钥') && all
+
+    // 6 文件不存在 → 明确报错
+    const missing = await mig.migrate({ oldPath: join(dir, 'nope.json'), logger: { log() {} } })
+    all = line(missing.ok === false && /读不到旧配置/.test(missing.error), '旧配置不存在时明确报错', missing.error) && all
+
+    // 7 坏 JSON → 明确报错，不静默
+    const badFile = join(dir, 'bad.json')
+    await writeFile(badFile, '{这不是 json', 'utf8')
+    const bad = await mig.migrate({ oldPath: badFile, logger: { log() {} } })
+    all = line(bad.ok === false && /不是合法 JSON/.test(bad.error), '坏 JSON 明确报错') && all
+
+    // 8 没给路径 → 明确报错
+    const noPath = await mig.migrate({ logger: { log() {} } })
+    all = line(noPath.ok === false && /oldPath/.test(noPath.error), '没给路径时明确报错') && all
+
+    // 9 幂等：同一份旧配置算两次，补丁一致
+    const a1 = mig.buildPatch(legacy, {})
+    const a2 = mig.buildPatch(legacy, {})
+    all = line(JSON.stringify(a1.data.patch) === JSON.stringify(a2.data.patch), '同一输入补丁一致') && all
+
+    // 10 遮值别把短的也漏出来
+    all = line(mig.maskValue('abcdefgh') === 'ab****gh', 'maskValue 两端留', mig.maskValue('abcdefgh')) && all
+    all = line(mig.maskValue('') === '(空)', '空值有明确表示') && all
+
+    await rm(dir, { recursive: true, force: true })
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1327,6 +1543,10 @@ if (isMain) {
           ? 'stage7'
         : process.argv.includes('--stage8')
           ? 'stage8'
+        : process.argv.includes('--stage9')
+          ? 'stage9'
+        : process.argv.includes('--stage10')
+          ? 'stage10'
           : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -1338,9 +1558,13 @@ if (isMain) {
   if (mode === 'stage6') ok = (await stage6Test()) && ok
   if (mode === 'stage7') ok = (await stage7Test()) && ok
   if (mode === 'stage8') ok = (await stage8Test()) && ok
+  if (mode === 'stage9') ok = (await stage9Test()) && ok
+  if (mode === 'stage10') ok = (await stage10Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
+
 
 
 

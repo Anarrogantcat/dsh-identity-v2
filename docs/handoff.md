@@ -112,7 +112,7 @@ draw.baseModel = Krea2RedMix3.0-ComfyUI-nvfp4.safetensors
 
 ## 五、下一段会话从哪开始
 
-**阶段 0~7 已经全做完，没有「下一个阶段」了。剩下的是接部署。**
+**阶段 0~10 全部做完。管道通了，水还没通。**
 
 ### 已经能跑通的
 
@@ -124,27 +124,36 @@ mind.handle(event) → reply 全程通了
 承诺三要素硬约束（谁/什么/什么时候都必填）
 体验窗口 / 意图判定 / 出口三维处理
 QQ 通道协议层（parseRaw / inbound / outbound）
+QQ 连接层（真 WebSocket 连 NapCat，断线重连、backlog、echo 确认）
 模型层（effort 四档 + 超时不冒充沉默）
+bootstrap（四个 tick 全接上 + 连接 + 数据源 + scheduler 启停）
+忙闲守卫（打游戏/全屏时不做重任务，PowerShell 探测，真机验过）
+配置迁移（旧 settings.json → 新 config.json，备份 + 密钥不打印）
 ```
 
 ### 还没做的（按优先级）
 
 ```
-1  llm.transport 真实实现         现在只有接口，没有真发请求的东西
-2  core/mind.js 的真 tick 注册     各模块 registerTicks 写了，没在启动时全接上
-3  从 dsh-qqbot-refine 迁真业务    画图/绑定/语音还在旧库，且不该待在 channel 里
-4  配置迁移                        旧 settings.json → 新的，先备份
-5  sources/ 目录                   方案里有，仍然是空的
+1  llm.transport 真实实现         现在只有接口和假通道，没有真发 HTTP 的东西
+2  生图模块本身                    只有「能不能跑」的判断，没有 comfyui 调用
+3  从 dsh-qqbot-refine 迁真业务    绑定白名单/语音/画图队列仍在旧库
+4  迁移脚本接进 CLI                逻辑好了，没有入口命令
 ```
 
 ### 接手前必须先确认的
 
-```
-node docs/check-plan.cjs         16 项必须全绿
-node test/harness.js --smoke     至少 smoke 要绿
+```bash
+cd "D:\AI\DeepSeek Harness Workspace\dsh-identity-v2"
+for s in --smoke --stage1 --stage2 --stage3 --stage4 --stage5 --stage6 --stage7 --stage8 --stage9 --stage10; do
+  node test/harness.js $s
+done
+node docs/check-plan.cjs
 ```
 
-八套一起跑一遍再动手，别在红的基础上叠新代码。
+**十一套必须连跑三轮都全绿**再动手。
+taskguard 与写队列是进程级单例，早年反复出现「单独跑通、连跑挂」，
+根因是 fire-and-forget 的写盘晚于 reset 落盘，把已清的状态又写回来。
+现在 `resetGuard` 先 `await chain` 再写空状态，这个顺序不能改。
 
 ---
 
