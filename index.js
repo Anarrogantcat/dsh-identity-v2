@@ -613,13 +613,34 @@ export async function apply(ctx, config = {}) {
     ok: problems.length === 0,
     started,
     problems,
+    rev: 'apply-return-fix-2',
     eventClass: 'decision',
   })
   for (const p of problems) logger.error?.('[identity]', p)
 
   // 注意：**不在 apply 里抛**。抛了就是整个插件加载失败，
   // 主人会连侧栏图标都看不到，而且不知道为什么。
-  return { ok: problems.length === 0, started, problems }
+  //
+  // ⚠ 关键：apply 的返回值会被 Cordis 当作 effect 校验
+  //   （@deepseek-ai/cordis/lib/index.js: _execute）。
+  //   既不是函数、也不是 null/undefined、也不是 thenable/iterable 的普通对象
+  //   会抛 `Invalid effect` → 整个插件 fiber 判 failed → 回滚本插件名下
+  //   所有注册（包括刚挂上的 webServer 路由）。这正是「路由注册成功却立刻
+  //   404、recheck 里 ws.match 变 miss」的真因（loader 里能看到
+  //   fiberPhase:"failed"、diagnostic:"Invalid effect"）。
+  //
+  //   所以这里返回一个「清理函数」：
+  //     · 对 Cordis：apply 是 async，决议值经 _execute 的 safeCollect 校验，
+  //       safeCollect 只接受「函数或 null」；返回函数即合法 disposer，fiber 正常激活。
+  //     · 对测试/直接调用方：这个函数上挂了 ok / started / problems，
+  //       仍然是原先可读的状态对象（只是 typeof 变成 'function'）。
+  //   （真正的路由/引导/模型通道清理函数已分别交给 ctx.effect / inject 回调持有，
+  //     这个返回的 disposer 是空操作，不会重复卸载。）
+  const status = () => {}
+  status.ok = problems.length === 0
+  status.started = started
+  status.problems = problems
+  return status
 }
 
 export default apply

@@ -3327,7 +3327,12 @@ export async function stage24Test() {
         effect() {},
       }
       const r = await P.apply(broken, {})
-      all = line(typeof r === 'object' && r !== null, 'apply 在最坏的宿主下也返回对象而不是抛') && all
+      // Cordis 的契约：apply 的返回值必须是「函数」或 null/undefined。
+      // 返回普通对象会抛 Invalid effect，整个 fiber 判 failed 并回滚所有注册
+      // —— 这正是「路由注册成功却立刻 404」的真因。
+      // 所以这里反过来守：可以是对象，也可以（更正确地）是带着状态属性的清理函数。
+      const shapeOk = (typeof r === 'object' && r !== null) || typeof r === 'function'
+      all = line(shapeOk, 'apply 在最坏的宿主下也不抛，且返回值形状合法（对象或 disposer 函数）', typeof r) && all
       all = line(Array.isArray(r.problems) && r.problems.length > 0, '这种情况会有问题记录', r.problems.join('|')) && all
     }
   } finally {
