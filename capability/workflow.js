@@ -1,0 +1,711 @@
+/**
+ * ComfyUI 工作流：把「谁被画、画多大、用哪个种子」注入到一张图里。
+ *
+ * 为什么不照搬旧库：
+ *   旧库的 assets/comfyui/*.json 是**直接导出的前端图存盘**，里面写死了
+ *   提示词、尺寸、种子、文件名前缀。要用只能整段字符串替换，一旦有人在
+ *   ComfyUI 界面里挪了个节点、换了个 ID，替换就静默失配 —— 上一版就是这么
+ *   画错人的：LoRA 没注进去，模型没变，出来的还是别的脸。
+ *
+ * 这一层的做法：
+ *   1 只认 class_type（节点类型），不认节点 ID
+ *   2 顺着采样器的 positive/negative 连线找文本节点，而不是猜哪个是正负
+ *   3 LoRA 想插就插：模板里没有 LoRA 节点时，自己接一个标准的 LoraLoader
+ *   4 每一处没找到 / 找到多个，都记成 problem 往外报，绝不静默跳过
+ *
+ * 一条底线：**注入失败必须让人知道**。
+ *   「画出来不像她」这种问题，事后排查成本远高于当场报错。
+ */
+
+/* ---------------- 节点角色表 ---------------- */
+
+/**
+ * class_type → 用途。
+ * 只列真正影响出图结果的类型；其余节点原样保留。
+ */
+export const NODE_ROLES = Object.freeze({
+  /** 主模型 */
+  model: ['UNETLoader', 'UnetLoaderGGUF', 'CheckpointLoaderSimple', 'CheckpointLoader'],
+  /** 文本编码器 */
+  clip: ['CLIPLoader', 'DualCLIPLoader', 'TripleCLIPLoader', 'CheckpointLoaderSimple', 'CheckpointLoader'],
+  /** VAE */
+  vae: ['VAELoader', 'CheckpointLoaderSimple', 'CheckpointLoader'],
+  /** 文本编码节点 */
+  encode: ['CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode'],
+  /** 初始空 latent */
+  latent: ['EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL'],
+  /** 采样器 */
+  sampler: ['KSampler', 'KSamplerAdvanced', 'SamplerCustom', 'KSamplerSelect'],
+  /** 存盘 */
+  save: ['SaveImage'],
+  /** LoRA */
+  lora: ['LoraLoader', 'LoraLoaderModelOnly'],
+  /** rgthree 的动态 LoRA 加载器 */
+  powerLora: ['Power Lora Loader (rgthree)'],
+})
+
+/** 反查：class_type → 角色名 */
+const ROLE_OF = (() => {
+  const m = new Map()
+  for (const [role, list] of Object.entries(NODE_ROLES)) {
+    for (const t of list) {
+      if (!m.has(t)) m.set(t, role)
+    }
+  }
+  return m
+})()
+
+/**
+ * 每种加载器输出的 clip 在第几个槽。
+ * 这个必须对，错了会把 model 接到 clip 上，ComfyUI 直接报类型不匹配。
+ */
+const CLIP_SLOT = Object.freeze({
+  CLIPLoader: 0,
+  DualCLIPLoader: 0,
+  TripleCLIPLoader: 0,
+  CheckpointLoaderSimple: 1,
+  CheckpointLoader: 1,
+})
+
+/** 判角色的辅助 */
+function roleOfNode(node) {
+  return ROLE_OF.get(node?.class_type) ?? null
+}
+
+/** 深拷贝（工作流是纯 JSON） */
+function clone(wf) {
+  return JSON.parse(JSON.stringify(wf))
+}
+
+/** 取下一个可用的数字节点 ID（模板里的 ID 都是数字字符串） */
+function nextId(wf) {
+  let max = 0
+  for (const k of Object.keys(wf)) {
+    const n = Number(k)
+    if (Number.isFinite(n) && n > max) max = n
+  }
+  return String(max + 1)
+}
+
+/**
+ * 一个连线引用长什么样：["4", 0]
+ * 不是这个形状的一律当普通值，不去碰。
+ */
+function isLink(v) {
+  return Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && Number.isInteger(v[1])
+}
+
+/**
+ * 分析一张工作流，找出每个用途的节点。
+ *
+ * @param {object} wf 工作流（API 格式，就是提交给 /prompt 的那种）
+ * @returns {{
+ *   ok:boolean,
+ *   roles:Record<string,string[]>,
+ *   positive:{id:string,text:string}|null,
+ *   negative:{id:string,text:string}|null,
+ *   latent:{id:string,width:number,height:number}|null,
+ *   samplers:string[],
+ *   saves:string[],
+ *   model:{id:string,class:string}|null,
+ *   clip:{id:string,class:string,slot:number}|null,
+ *   vae:{id:string}|null,
+ *   loras:string[],
+ *   problems:string[],
+ * }}
+ */
+export function analyze(wf) {
+  const problems = []
+  if (!wf || typeof wf !== 'object' || Array.isArray(wf)) {
+    return {
+      ok: false,
+      roles: {},
+      positive: null,
+      negative: null,
+      latent: null,
+      samplers: [],
+      saves: [],
+      model: null,
+      clip: null,
+      vae: null,
+      loras: [],
+      problems: ['工作流不是对象'],
+    }
+  }
+
+  const roles = {}
+  for (const [id, node] of Object.entries(wf)) {
+    const r = roleOfNode(node)
+    if (!r) continue
+    ;(roles[r] ??= []).push(id)
+  }
+
+  const samplers = roles.sampler ?? []
+  const saves = roles.save ?? []
+  const loras = [...(roles.lora ?? []), ...(roles.powerLora ?? [])]
+
+  if (!samplers.length) problems.push('没有采样器（KSampler），这不是一张能出图的工作流')
+  if (!saves.length) problems.push('没有 SaveImage，出图拿不到文件')
+
+  /* --- 正负提示词：跟着采样器的连线走 --- */
+  const posIds = new Set()
+  const negIds = new Set()
+  for (const sid of samplers) {
+    const ins = wf[sid]?.inputs ?? {}
+    if (isLink(ins.positive)) posIds.add(ins.positive[0])
+    else problems.push(`采样器 ${sid} 没有 positive 连线`)
+    if (isLink(ins.negative)) negIds.add(ins.negative[0])
+    else problems.push(`采样器 ${sid} 没有 negative 连线`)
+  }
+
+  // 同一张图里多个采样器（比如先快速后精修）必须指向同一段文本，
+  // 否则说明这张模板被改过，正负两边失配 —— 这种图出来总是怪的。
+  if (posIds.size > 1) {
+    problems.push(`positive 指向了多个节点（${[...posIds].join(',')}），模板可能被改坏了`)
+  }
+  if (negIds.size > 1) {
+    problems.push(`negative 指向了多个节点（${[...negIds].join(',')}），模板可能被改坏了`)
+  }
+  const overlap = [...posIds].filter((x) => negIds.has(x))
+  if (overlap.length) problems.push(`同一节点同时当正负（${overlap.join(',')}）`)
+
+  const firstOf = (set) => (set.size ? [...set][0] : null)
+  const posId = firstOf(posIds)
+  const negId = firstOf(negIds)
+  const mk = (id) =>
+    id && wf[id]
+      ? { id, text: String(wf[id].inputs?.text ?? '') }
+      : null
+
+  const positive = mk(posId)
+  const negative = mk(negId)
+  if (posId && !positive) problems.push(`positive 指向的节点 ${posId} 不存在`)
+  if (negId && !negative) problems.push(`negative 指向的节点 ${negId} 不存在`)
+
+  /* --- 尺寸：从采样器一路找到 EmptyLatentImage --- */
+  let latent = null
+  for (const sid of samplers) {
+    const ref = wf[sid]?.inputs?.latent_image
+    if (!isLink(ref)) continue
+    const targetId = ref[0]
+    const t = wf[targetId]
+    if (t && (NODE_ROLES.latent.includes(t.class_type))) {
+      latent = {
+        id: targetId,
+        width: Number(t.inputs?.width) || 0,
+        height: Number(t.inputs?.height) || 0,
+      }
+      break
+    }
+  }
+  if (!latent && samplers.length) {
+    problems.push('找不到 EmptyLatentImage，改不了尺寸')
+  }
+
+  /* --- 加载器 --- */
+  const modelId = (roles.model ?? []).find((id) => roleOfNode(wf[id]) !== 'clip') ?? null
+  const model = modelId
+    ? { id: modelId, class: wf[modelId].class_type }
+    : (problems.push('找不到主模型加载器（UNETLoader / CheckpointLoader）'), null)
+
+  // clip 源优先用专门的 CLIPLoader；没有再从 checkpoint 里取。
+  // 注意不能直接读 roles.clip —— CheckpointLoaderSimple 同时是 model 源，
+  // ROLE_OF 建表时先注册的角色胜出，它会落在 model 里而不是 clip 里。
+  // sd15_txt2img.json 就是这种：只用一行 CheckpointLoaderSimple。
+  const CLIP_CAPABLE = ['CLIPLoader', 'DualCLIPLoader', 'TripleCLIPLoader', 'CheckpointLoaderSimple', 'CheckpointLoader']
+  const dedicated = CLIP_CAPABLE.slice(0, 3)
+  const fromCheckpoint = CLIP_CAPABLE.slice(3)
+  const clipIds = Object.entries(wf)
+    .filter(([, n]) => CLIP_CAPABLE.includes(n?.class_type))
+    .sort((a, b) => {
+      const aDed = dedicated.includes(a[1].class_type) ? 0 : 1
+      const bDed = dedicated.includes(b[1].class_type) ? 0 : 1
+      return aDed - bDed
+    })
+    .map(([id]) => id)
+  const clipId = clipIds[0] ?? null
+  if (!clipId) problems.push(`找不到 CLIP 源（${CLIP_CAPABLE.join(' / ')}），LoRA 没法接 clip`)
+  const clip = clipId
+    ? { id: clipId, class: wf[clipId].class_type, slot: CLIP_SLOT[wf[clipId].class_type] ?? 0 }
+    : null
+
+  const vaeId = (roles.vae ?? [])[0] ?? null
+
+  return {
+    // 没有采样器就是不能出图，这算硬失败；其余问题允许带病跑，但要报出去
+    ok: samplers.length > 0,
+    roles,
+    positive,
+    negative,
+    latent,
+    samplers,
+    saves,
+    model,
+    clip,
+    vae: vaeId ? { id: vaeId } : null,
+    loras,
+    problems,
+  }
+}
+
+/**
+ * 往工作流里插一个标准 LoraLoader。
+ *
+ * 为什么自己插而不是靠 rgthree：
+ *   `Power Lora Loader (rgthree)` 是动态节点，槽位是界面上点「➕ Add Lora」长出来的。
+ *   在 API 里凭空写 `lora_1` 属于猜它的内部结构，不同版本可能不认；
+ *   而猜错的后果是静默不生效 —— 又回到「画出来不像她」。
+ *   所以只要模板里没有现成的标准 LoRA 节点，就自己接一个，行为确定。
+ *
+ * @param {object} wf
+ * @param {{name:string, strengthModel?:number, strengthClip?:number}} lora
+ * @param {ReturnType<typeof analyze>} info
+ */
+export function insertLora(wf, lora, info) {
+  if (!info.model) return { ok: false, error: '没有主模型加载器，接不了 LoRA' }
+
+  const id = nextId(wf)
+  const node = {
+    class_type: 'LoraLoader',
+    inputs: {
+      lora_name: lora.name,
+      strength_model: lora.strengthModel ?? 1,
+      strength_clip: lora.strengthClip ?? lora.strengthModel ?? 1,
+      model: [info.model.id, 0],
+    },
+  }
+  if (info.clip) node.inputs.clip = [info.clip.id, info.clip.slot]
+
+  // 把所有「读主模型槽 0」的地方改读 LoRA 的输出（槽 0）。
+  //
+  // 必须连槽位一起比，不能只比节点 id。
+  // CheckpointLoaderSimple 一个节点同时提供 model(0)/clip(1)/vae(2)，
+  // 只按 id 匹配会把 VAEDecode 的 vae:["1",2] 也改成 LoRA 输出 ——
+  // 于是 VAE 位置塞了个模型，ComfyUI 报类型不匹配，还指不回这里。
+  const modelRef = `${info.model.id}:0`
+  for (const node2 of Object.values(wf)) {
+    for (const [k, v] of Object.entries(node2.inputs ?? {})) {
+      if (isLink(v) && `${v[0]}:${v[1]}` === modelRef) {
+        node2.inputs[k] = [id, 0]
+      }
+    }
+  }
+  // 只改模型不改 clip 是常见错误：LoRA 里学的文本特征就不会进来。
+  // 同理要精确到槽位，否则会撞上 checkpoint 的 model/vae 槽。
+  if (info.clip) {
+    const clipRef = `${info.clip.id}:${info.clip.slot}`
+    for (const node2 of Object.values(wf)) {
+      for (const [k, v] of Object.entries(node2.inputs ?? {})) {
+        if (isLink(v) && `${v[0]}:${v[1]}` === clipRef) {
+          node2.inputs[k] = [id, 1]
+        }
+      }
+    }
+  }
+
+  wf[id] = node
+  return { ok: true, id }
+}
+
+/**
+ * 按用途把运行时值灌进工作流。
+ *
+ * @param {object} template 工作流模板（不会被改）
+ * @param {{
+ *   prompt?:string,
+ *   negative?:string,
+ *   width?:number,
+ *   height?:number,
+ *   seed?:number,
+ *   filenamePrefix?:string,
+ *   loras?:Array<{name:string,strength?:number}>,
+ *   steps?:number,
+ *   cfg?:number,
+ * }} values
+ * @returns {{ok:boolean, workflow?:object, report?:object, error?:string}}
+ */
+export function build(template, values = {}) {
+  const info = analyze(template)
+  if (!info.ok) {
+    return { ok: false, error: `工作流不可用：${info.problems[0] ?? '未知原因'}`, report: info }
+  }
+
+  const wf = clone(template)
+  const applied = []
+  const skipped = []
+
+  /* --- 正负提示词 --- */
+  if (values.prompt !== undefined) {
+    if (info.positive) {
+      wf[info.positive.id].inputs.text = String(values.prompt)
+      applied.push('prompt')
+    } else {
+      skipped.push('prompt')
+    }
+  }
+  if (values.negative !== undefined) {
+    if (info.negative) {
+      wf[info.negative.id].inputs.text = String(values.negative)
+      applied.push('negative')
+    } else {
+      skipped.push('negative')
+    }
+  }
+
+  /* --- 尺寸 --- */
+  if (values.width && values.height) {
+    if (info.latent) {
+      const n = wf[info.latent.id]
+      n.inputs.width = Math.round(Number(values.width))
+      n.inputs.height = Math.round(Number(values.height))
+      // batch_size 必须存在且是数字，某些自定义节点要求它
+      if (n.inputs.batch_size === undefined) n.inputs.batch_size = 1
+      applied.push('size')
+    } else {
+      skipped.push('size')
+    }
+  }
+
+  /* --- 种子：所有采样器一起改，不然精修阶段还是老种子 --- */
+  if (values.seed !== undefined && Number.isFinite(Number(values.seed))) {
+    const seed = Math.floor(Number(values.seed))
+    let n = 0
+    for (const sid of info.samplers) {
+      const ins = wf[sid].inputs
+      if (ins.seed !== undefined) {
+        ins.seed = seed
+        n++
+      } else if (ins.noise_seed !== undefined) {
+        ins.noise_seed = seed
+        n++
+      }
+    }
+    if (n) applied.push('seed')
+    else skipped.push('seed')
+  }
+
+  /* --- 步数 / CFG（可选，不传就不碰） --- */
+  if (values.steps !== undefined && Number.isFinite(Number(values.steps))) {
+    let n = 0
+    for (const sid of info.samplers) {
+      if (wf[sid].inputs.steps !== undefined) {
+        wf[sid].inputs.steps = Math.round(Number(values.steps))
+        n++
+      }
+    }
+    if (n) applied.push('steps')
+    else skipped.push('steps')
+  }
+  if (values.cfg !== undefined && Number.isFinite(Number(values.cfg))) {
+    let n = 0
+    for (const sid of info.samplers) {
+      if (wf[sid].inputs.cfg !== undefined) {
+        wf[sid].inputs.cfg = Number(values.cfg)
+        n++
+      }
+    }
+    if (n) applied.push('cfg')
+    else skipped.push('cfg')
+  }
+
+  /* --- 输出文件名前缀 --- */
+  if (values.filenamePrefix) {
+    let n = 0
+    for (const sid of info.saves) {
+      wf[sid].inputs.filename_prefix = String(values.filenamePrefix)
+      n++
+    }
+    if (n) applied.push('prefix')
+    else skipped.push('prefix')
+  }
+
+  /* --- LoRA --- */
+  const loras = Array.isArray(values.loras) ? values.loras.filter((l) => l?.name) : []
+  if (loras.length) {
+    // 模板里已有标准 LoraLoader：复用第一个，改它的参数
+    const stdId = (info.roles.lora ?? [])[0]
+    if (stdId) {
+      const want = loras[0]
+      wf[stdId].inputs.lora_name = want.name
+      wf[stdId].inputs.strength_model = want.strength ?? 1
+      wf[stdId].inputs.strength_clip = want.strength ?? 1
+      applied.push('lora')
+      if (loras.length > 1) skipped.push('lora-extra')
+    } else {
+      // 没有标准节点：自己插。插多个要串起来，所以每次插完重算 info
+      let cur = info
+      let okAll = true
+      for (const l of loras) {
+        const r = insertLora(wf, { name: l.name, strengthModel: l.strength }, cur)
+        if (!r.ok) {
+          okAll = false
+          skipped.push('lora')
+          break
+        }
+        cur = analyze(wf)
+      }
+      if (okAll) applied.push('lora')
+    }
+  }
+
+  // 交出去之前自己再看一遍：注入之后结构必须仍然完整。
+  // 这一步能抓住「插节点把线接断了」这类错误 —— 否则要到 ComfyUI 那才报，
+  // 而 ComfyUI 的报错只说某个节点缺输入，指不回是这里。
+  const after = analyze(wf)
+  if (!after.ok) {
+    return { ok: false, error: `注入后工作流坏了：${after.problems[0]}`, report: after }
+  }
+
+  return {
+    ok: true,
+    workflow: wf,
+    report: {
+      applied,
+      skipped,
+      problems: after.problems,
+      positiveId: after.positive?.id ?? null,
+      negativeId: after.negative?.id ?? null,
+      latentId: after.latent?.id ?? null,
+      samplers: after.samplers,
+      saves: after.saves,
+      loraStrategy: (info.roles.lora ?? []).length ? 'existing' : loras.length ? 'inserted' : 'none',
+    },
+  }
+}
+
+/**
+ * 做一个可复用的构造器（draw.js 要的就是 `(ctx) => workflow` 这个形状）。
+ *
+ * @param {object} template
+ * @param {object} [defaults] 每次注入都会带的默认值
+ */
+export function createBuilder(template, defaults = {}) {
+  return function builder(ctx = {}) {
+    const r = build(template, {
+      ...defaults,
+      prompt: ctx.prompt ?? defaults.prompt,
+      negative: ctx.negative ?? defaults.negative,
+      width: ctx.canvas?.width ?? defaults.width,
+      height: ctx.canvas?.height ?? defaults.height,
+      seed: ctx.seed ?? defaults.seed ?? randomSeed(),
+      loras: ctx.loras ?? defaults.loras,
+      filenamePrefix: ctx.filenamePrefix ?? defaults.filenamePrefix,
+      steps: ctx.steps ?? defaults.steps,
+      cfg: ctx.cfg ?? defaults.cfg,
+    })
+    if (!r.ok) throw new Error(r.error)
+    // 把注入报告挂在工作流上，方便上层把它塞进审计
+    return Object.assign(r.workflow, { __report: r.report })
+  }
+}
+
+/** 随机种子（ComfyUI 用 64 位整数，这里取安全整数范围） */
+export function randomSeed() {
+  return Math.floor(Math.random() * 1e15)
+}
+
+/* ---------------- 自检 ---------------- */
+
+/** 造一张最简工作流，测试用 */
+function tinyWf() {
+  return {
+    1: {
+      class_type: 'UNETLoader',
+      inputs: { unet_name: 'm.safetensors', weight_dtype: 'default' },
+    },
+    2: { class_type: 'CLIPLoader', inputs: { clip_name: 'c.safetensors' } },
+    3: { class_type: 'VAELoader', inputs: { vae_name: 'v.safetensors' } },
+    4: { class_type: 'CLIPTextEncode', inputs: { text: 'old pos', clip: ['2', 0] } },
+    5: { class_type: 'CLIPTextEncode', inputs: { text: 'old neg', clip: ['2', 0] } },
+    6: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512, batch_size: 1 } },
+    7: {
+      class_type: 'KSampler',
+      inputs: {
+        seed: 1,
+        steps: 8,
+        cfg: 1,
+        model: ['1', 0],
+        positive: ['4', 0],
+        negative: ['5', 0],
+        latent_image: ['6', 0],
+      },
+    },
+    8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+    9: { class_type: 'SaveImage', inputs: { filename_prefix: 'x', images: ['8', 0] } },
+  }
+}
+
+export function selfTest() {
+  const cases = []
+  const push = (name, pass, got) => cases.push({ name, pass, got })
+
+  /* --- 1 分析 --- */
+  const info = analyze(tinyWf())
+  push('能认出正负提示词（顺着采样器连线找，不猜）', info.positive?.id === '4' && info.negative?.id === '5', `${info.positive?.id}/${info.negative?.id}`)
+  push('能认出尺寸节点', info.latent?.id === '6' && info.latent.width === 512)
+  push('能认出采样器和输出', info.samplers.length === 1 && info.saves.length === 1)
+  push('最简模板没有 problem', info.problems.length === 0, info.problems.join(';'))
+
+  /* --- 2 正负反了也要能认出来 --- */
+  // 关键：不靠节点 ID 顺序、不靠「先出现的当正」，而是看连线。
+  const swapped = tinyWf()
+  swapped[4].inputs.text = 'A'
+  swapped[5].inputs.text = 'B'
+  swapped[7].inputs.positive = ['5', 0]
+  swapped[7].inputs.negative = ['4', 0]
+  const si = analyze(swapped)
+  push('正负对调后仍按连线认', si.positive?.text === 'B' && si.negative?.text === 'A', `${si.positive?.text}/${si.negative?.text}`)
+
+  /* --- 3 注入 --- */
+  const b = build(tinyWf(), {
+    prompt: '画你唱歌',
+    negative: 'lowres',
+    width: 768,
+    height: 1024,
+    seed: 12345,
+    filenamePrefix: 'her',
+  })
+  push('注入成功', b.ok === true, b.error)
+  push('提示词进去了', b.workflow['4'].inputs.text === '画你唱歌')
+  push('负面也进去了', b.workflow['5'].inputs.text === 'lowres')
+  push('尺寸改了', b.workflow['6'].inputs.width === 768 && b.workflow['6'].inputs.height === 1024)
+  push('种子改了', b.workflow['7'].inputs.seed === 12345)
+  push('文件名前缀改了', b.workflow['9'].inputs.filename_prefix === 'her')
+  push('不动原模板（纯函数）', tinyWf()['4'].inputs.text === 'old pos')
+
+  /* --- 4 LoRA 自己插，不靠模板有没有 --- */
+  const withLora = build(tinyWf(), {
+    prompt: 'p',
+    loras: [{ name: 'her.safetensors', strength: 0.85 }],
+  })
+  push('模板没 LoRA 节点时自己插一个', withLora.ok === true, withLora.error)
+  push('报告里说清是插入的', withLora.report.loraStrategy === 'inserted', withLora.report.loraStrategy)
+
+  const li = analyze(withLora.workflow)
+  const newId = li.roles.lora?.[0]
+  push('插进去的是标准 LoraLoader', withLora.workflow[newId]?.class_type === 'LoraLoader', withLora.workflow[newId]?.class_type)
+  push('LoRA 名字与强度对', withLora.workflow[newId]?.inputs.lora_name === 'her.safetensors' && withLora.workflow[newId]?.inputs.strength_model === 0.85)
+
+  // 接线的核心断言：采样器必须从 LoRA 拿模型，而不是还从 UNET 拿
+  push(
+    '采样器改成从 LoRA 读模型',
+    withLora.workflow['7'].inputs.model[0] === newId && withLora.workflow['7'].inputs.model[1] === 0,
+    JSON.stringify(withLora.workflow['7'].inputs.model),
+  )
+  // 文本编码器必须从 LoRA 的 clip 输出拿，槽位是 1 不是 0
+  push(
+    '文本编码器改成从 LoRA 读 clip（槽 1）',
+    withLora.workflow['4'].inputs.clip[0] === newId && withLora.workflow['4'].inputs.clip[1] === 1,
+    JSON.stringify(withLora.workflow['4'].inputs.clip),
+  )
+  push('注入后结构仍完整', withLora.report.problems.length === 0, withLora.report.problems.join(';'))
+
+  /* --- 5 模板已有标准 LoRA 时复用，不重复插 --- */
+  const preset = tinyWf()
+  preset['20'] = {
+    class_type: 'LoraLoader',
+    inputs: { lora_name: 'old', strength_model: 1, strength_clip: 1, model: ['1', 0], clip: ['2', 0] },
+  }
+  preset['7'].inputs.model = ['20', 0]
+  const reuse = build(preset, { prompt: 'p', loras: [{ name: 'her.safetensors', strength: 0.7 }] })
+  push('已有标准 LoRA 时复用不新增', reuse.report.loraStrategy === 'existing', reuse.report.loraStrategy)
+  push('复用那个节点', Object.values(reuse.workflow).filter((n) => n.class_type === 'LoraLoader').length === 1)
+  push('复用节点参数被改', reuse.workflow['20'].inputs.lora_name === 'her.safetensors')
+
+  /* --- 6 rgthree 动态节点不许瞎猜 --- */
+  // 旧库 krea2_hires.json 里就有一个槽位全空的 Power Lora Loader。
+  // 往它里面凭空塞 lora_1 是猜内部结构，猜错就是静默画错人。
+  const rg = tinyWf()
+  rg['30'] = {
+    class_type: 'Power Lora Loader (rgthree)',
+    inputs: { PowerLoraLoaderHeaderWidget: { type: 'PowerLoraLoaderHeaderWidget' }, '➕ Add Lora': '', model: ['1', 0] },
+  }
+  rg['7'].inputs.model = ['30', 0]
+  const rgBuilt = build(rg, { prompt: 'p', loras: [{ name: 'her.safetensors', strength: 0.8 }] })
+  push('空壳 rgthree 不写它的私有槽位', !JSON.stringify(rgBuilt.workflow).includes('lora_1'))
+  const rgInfo = analyze(rgBuilt.workflow)
+  const rgLora = (rgInfo.roles.lora ?? [])[0]
+  push('改成插标准 LoraLoader 代替', Boolean(rgLora), String(rgLora))
+  push('rgthree 仍留在链上（没被删）', rgBuilt.workflow['30']?.class_type === 'Power Lora Loader (rgthree)')
+
+  /* --- 7 多个采样器（先快后精）一起改种子 --- */
+  const two = tinyWf()
+  two['11'] = {
+    class_type: 'KSamplerAdvanced',
+    inputs: {
+      noise_seed: 999,
+      steps: 10,
+      cfg: 1,
+      model: ['1', 0],
+      positive: ['4', 0],
+      negative: ['5', 0],
+      latent_image: ['6', 0],
+    },
+  }
+  const tb = build(two, { prompt: 'p', seed: 555 })
+  push('两个采样器的种子都改了', tb.workflow['7'].inputs.seed === 555 && tb.workflow['11'].inputs.noise_seed === 555)
+
+  /* --- 8 坏模板要明确报错，不许带病跑 --- */
+  const noSampler = { 1: { class_type: 'SaveImage', inputs: {} } }
+  const nb = build(noSampler, { prompt: 'x' })
+  push('没有采样器 → 明确失败', nb.ok === false && /采样器/.test(nb.error), nb.error)
+
+  const noSave = tinyWf()
+  delete noSave['9']
+  const ns = analyze(noSave)
+  push('没有 SaveImage 会记成 problem', ns.problems.some((p) => /SaveImage/.test(p)), ns.problems.join(';'))
+
+  // 正负指向同一个节点 —— 这种模板出来的图总是怪，但很难想到是这个原因
+  const same = tinyWf()
+  same['7'].inputs.negative = ['4', 0]
+  push('正负同节点被抓出来', analyze(same).problems.some((p) => /同时当正负/.test(p)))
+
+  // 尺寸节点缺失不能静默
+  const noLatent = tinyWf()
+  delete noLatent['6']
+  push('缺 EmptyLatentImage 会报出来', analyze(noLatent).problems.some((p) => /EmptyLatentImage/.test(p)))
+
+  /* --- 9 createBuilder 形状对得上 draw.js --- */
+  const builder = createBuilder(tinyWf(), { negative: 'bad', filenamePrefix: 'her' })
+  const wf2 = builder({ prompt: '画你', canvas: { width: 640, height: 960 }, loras: [{ name: 'L.safetensors', strength: 0.9 }] })
+  push('构造器能直接给 draw 用', wf2 && typeof wf2 === 'object')
+  push('构造器带出注入报告', Boolean(wf2.__report?.applied?.length), JSON.stringify(wf2.__report?.applied))
+  push('构造器应用了画布', wf2['6'].inputs.width === 640)
+
+  /* --- 10 checkpoint 单节点模板（sd15 那种）也要能接 LoRA --- */
+  // 真实模板 sd15_txt2img.json 只有一个 CheckpointLoaderSimple，
+  // 早先它被归到 model 里，clip 就找不到了 —— 这条是真跑旧库模板才发现的。
+  const ckpt = {
+    1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'anything.safetensors' } },
+    2: { class_type: 'CLIPTextEncode', inputs: { text: 'p', clip: ['1', 1] } },
+    3: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['1', 1] } },
+    4: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 768, batch_size: 1 } },
+    5: {
+      class_type: 'KSampler',
+      inputs: { seed: 1, steps: 20, cfg: 7, model: ['1', 0], positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0] },
+    },
+    6: { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
+    7: { class_type: 'SaveImage', inputs: { filename_prefix: 'x', images: ['6', 0] } },
+  }
+  const ci = analyze(ckpt)
+  push('checkpoint 模板认得出 clip 槽 1', ci.clip?.id === '1' && ci.clip.slot === 1, `${ci.clip?.id}/${ci.clip?.slot}`)
+  push('checkpoint 模板不该报缺 CLIP', !ci.problems.some((p) => /CLIP 源/.test(p)), ci.problems.join(';'))
+
+  const cb = build(ckpt, { prompt: '画你', loras: [{ name: 'her.safetensors', strength: 0.8 }] })
+  const cbLora = (analyze(cb.workflow).roles.lora ?? [])[0]
+  push('checkpoint 模板能插 LoRA', cb.ok === true && Boolean(cbLora), cb.error)
+  // checkpoint 同时出 model/vae/clip：插 LoRA 时 vae 那条线不能跟着改
+  const vaeRef = cb.workflow['6'].inputs.vae
+  push('插 LoRA 不该动 VAE 连线', Array.isArray(vaeRef) && vaeRef[0] === '1' && vaeRef[1] === 2, JSON.stringify(vaeRef))
+
+  // 坏模板通过构造器要抛，不能返回半个工作流
+  let threw = false
+  try {
+    createBuilder(noSampler)({ prompt: 'x' })
+  } catch {
+    threw = true
+  }
+  push('坏模板构造时抛错', threw)
+
+  return { ok: cases.every((c) => c.pass), cases, count: cases.length }
+}

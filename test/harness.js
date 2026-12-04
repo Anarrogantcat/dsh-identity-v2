@@ -1468,7 +1468,24 @@ export async function stage10Test() {
 
     // 3 不认识的东西不搬，也不丢——留在旧文件里
     all = line(!('unknownSection' in b.data.patch), '不认识的段落不硬塞进新配置') && all
-    all = line(!('draw' in b.data.patch), '生图配置暂不搬（新结构没有对应位置）') && all
+
+    // 生图配置现在有对应位置了（新 draw 段），该真搬，不能再写「暂不搬」。
+    // 旧库的字段名不统一，这里三个来源都试一遍。
+    all = line(b.data.patch.draw?.enabled === true, '生图开关搬过来', String(b.data.patch.draw?.enabled)) && all
+    all = line(b.data.patch.draw?.characterLoraKrea2 === 'x.safetensors', '旧 baseModel → characterLoraKrea2', b.data.patch.draw?.characterLoraKrea2) && all
+
+    // 旧库 outDir 在新结构里没有对应（出图走 ComfyUI 的 output 目录），
+    // 不能硬塞一个同名字段假装搬了。
+    all = line(!('outDir' in (b.data.patch.draw ?? {})), '旧 outDir 没有对应位置就不搬') && all
+
+    // 老库字段名有几种写法，都得收得住
+    const alt = mig.buildPatch(
+      { draw: { serviceUrl: 'http://x:8188', characterTrigger: 'deepseek', timeout: 60000 } },
+      structuredClone({ ...(await import('../core/infra/config.js')).DEFAULTS }),
+    )
+    all = line(alt.data.patch.draw?.serviceUrl === 'http://x:8188', 'serviceUrl 搬过来') && all
+    all = line(alt.data.patch.draw?.characterTrigger === 'deepseek', '触发词搬过来') && all
+    all = line(alt.data.patch.draw?.timeoutMs === 60000, '旧 timeout → timeoutMs') && all
 
     // 4 密钥只在值里，不出现在可打印的报告里
     const secretNote = JSON.stringify({ applied: b.data.applied, skipped: b.data.skipped })
@@ -1658,6 +1675,193 @@ export async function stage11Test() {
   return all
 }
 
+/**
+ * 阶段 12 验收：工作流注入 + 排队（含 ComfyUI 真实队列）+ 私聊生图。
+ *
+ * 这一阶段的重点是「不许照搬旧库」：
+ *   旧库把 LoRA、提示词、尺寸、种子写死在导出的 JSON 里，
+ *   换张图就得整段替换，失配了还不报错 —— 直接画错人。
+ */
+export async function stage12Test() {
+  console.log('\n[阶段 12 验收]')
+  const h = await createHarness()
+  let all = true
+
+  try {
+    const wfMod = await import('../capability/workflow.js')
+    const drawMod = await import('../capability/draw.js')
+    const queueMod = await import('../capability/queue.js')
+    const comfyMod = await import('../capability/comfy.js')
+
+    /* ---- 1 工作流注入 ---- */
+    const wu = wfMod.selfTest()
+    all = line(wu.ok, `工作流注入 ${wu.count} 条自检`) && all
+
+    // 真跑一遍旧库的模板：必须能注入成功
+    const { readFile } = await import('node:fs/promises')
+    const legacyDir = new URL('../../dsh-qqbot-refine/assets/comfyui/', import.meta.url)
+    let loaded = 0
+    for (const name of ['krea2_txt2img', 'krea2_hires', 'sd15_txt2img', 'zimage_txt2img']) {
+      let tpl
+      try {
+        tpl = JSON.parse(await readFile(new URL(`${name}.json`, legacyDir), 'utf8'))
+      } catch {
+        continue // 旧库不在就跳过，不算失败
+      }
+      loaded++
+      const built = wfMod.build(tpl, {
+        prompt: '画你唱歌',
+        negative: 'lowres',
+        width: 768,
+        height: 1024,
+        seed: 123,
+        loras: [{ name: 'her.safetensors', strength: 0.85 }],
+      })
+      all = line(built.ok, `旧模板 ${name} 能被注入`, built.error) && all
+      if (built.ok) {
+        // 注入之后必须真的把 LoRA 接进了模型链
+        const chains = Object.values(built.workflow).filter((n) =>
+          Object.values(n.inputs ?? {}).some((v) => Array.isArray(v) && v[0] !== undefined),
+        )
+        all = line(chains.length > 0, `${name} 注入后连线还在`) && all
+      }
+    }
+    if (loaded) console.log(`  · 实际加载了 ${loaded} 张旧模板`)
+
+    // 旧库 krea2_txt2img 原文里没有 LoRA 节点 —— 照搬就是画错人
+    try {
+      const raw = JSON.parse(await readFile(new URL('krea2_txt2img.json', legacyDir), 'utf8'))
+      const info = wfMod.analyze(raw)
+      all = line(info.loras.length === 0, '旧 txt2img 模板确实没有 LoRA 节点（照搬会画错人）') && all
+      const built = wfMod.build(raw, { prompt: 'p', loras: [{ name: 'her.safetensors' }] })
+      const after = wfMod.analyze(built.workflow)
+      all = line((after.roles.lora ?? []).length === 1, '不照搬：缺 LoRA 时自己插一个') && all
+    } catch {
+      // 旧库不在，跳过
+    }
+
+    // rgthree 动态节点：不许写它的私有槽位
+    const rg = {
+      1: { class_type: 'UNETLoader', inputs: { unet_name: 'm' } },
+      2: { class_type: 'CLIPLoader', inputs: { clip_name: 'c' } },
+      3: { class_type: 'VAELoader', inputs: { vae_name: 'v' } },
+      4: { class_type: 'CLIPTextEncode', inputs: { text: 'p', clip: ['2', 0] } },
+      5: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+      6: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512, batch_size: 1 } },
+      7: { class_type: 'KSampler', inputs: { seed: 1, steps: 8, cfg: 1, model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0] } },
+      8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+      9: { class_type: 'SaveImage', inputs: { filename_prefix: 'x', images: ['8', 0] } },
+      30: { class_type: 'Power Lora Loader (rgthree)', inputs: { '➕ Add Lora': '', model: ['1', 0] } },
+    }
+    rg['7'].inputs.model = ['30', 0]
+    const rgBuilt = wfMod.build(rg, { prompt: 'p', loras: [{ name: 'her.safetensors' }] })
+    all = line(!JSON.stringify(rgBuilt.workflow).includes('lora_1'), '不去猜 rgthree 的私有槽位') && all
+
+    /* ---- 2 ComfyUI 真实队列 ---- */
+    const qu = await queueMod.selfTest()
+    all = line(qu.ok, `排队 ${qu.count} 条自检`) && all
+
+    // 别人在界面里出图，本地计数看不见 —— 必须问远端
+    let asked = 0
+    const remoteClient = {
+      baseUrl: 'http://fake',
+      queueState: async () => {
+        asked++
+        return { ok: true, data: { running: 1, pending: 0 } }
+      },
+    }
+    const blocked = await queueMod.createQueue({}).submit({
+      userKey: 'a',
+      client: remoteClient,
+      run: async () => ({ ok: true }),
+    })
+    all = line(asked === 1, '排队前真的问了 ComfyUI 队列') && all
+    all = line(blocked.ok === false && blocked.code === 'busy-deferred', '那边忙时不往里挤', blocked.code) && all
+
+    // /queue 端点挂了不该让生图整个停摆
+    const degraded = await queueMod.createQueue({}).submit({
+      userKey: 'b',
+      client: {
+        baseUrl: 'http://fake',
+        queueState: async () => {
+          throw new Error('connect ECONNREFUSED')
+        },
+      },
+      run: async () => ({ ok: 1 }),
+    })
+    all = line(degraded?.ok === 1, '查不到队列时默认放行（不因端点故障停摆）', JSON.stringify(degraded)) && all
+
+    /* ---- 3 私聊 ---- */
+    const tpl = {
+      1: { class_type: 'UNETLoader', inputs: { unet_name: 'm' } },
+      2: { class_type: 'CLIPLoader', inputs: { clip_name: 'c' } },
+      3: { class_type: 'VAELoader', inputs: { vae_name: 'v' } },
+      4: { class_type: 'CLIPTextEncode', inputs: { text: 'p', clip: ['2', 0] } },
+      5: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+      6: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512, batch_size: 1 } },
+      7: { class_type: 'KSampler', inputs: { seed: 1, steps: 8, cfg: 1, model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0] } },
+      8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+      9: { class_type: 'SaveImage', inputs: { filename_prefix: 'x', images: ['8', 0] } },
+    }
+    const fk = {
+      baseUrl: 'http://fake',
+      run: async () => ({ ok: true, data: { promptId: 'p', files: [{ filename: 'a.png' }], primary: { filename: 'a.png' }, ms: 1 } }),
+      fetchFile: async () => ({ ok: true, data: { filename: 'a.png', bytes: Buffer.from('x') } }),
+      queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+    }
+    const dm = await drawMod.draw({
+      text: '画你',
+      cfg: { draw: { enabled: true, characterLoraKrea2: 'L', characterTrigger: 'her' } },
+      workflowTemplate: tpl,
+      client: fk,
+      queue: { submit: async (j) => j.run() },
+      scene: 'dm',
+    })
+    all = line(dm.ok === true && dm.data?.scene === 'dm', '私聊能画', dm.error) && all
+
+    const dmOff = await drawMod.draw({
+      text: '画你',
+      cfg: { draw: { enabled: true, dmEnabled: false } },
+      workflowTemplate: tpl,
+      client: fk,
+      queue: { submit: async (j) => j.run() },
+      scene: 'dm',
+    })
+    all = line(dmOff.ok === false && /私聊/.test(dmOff.error), '私聊开关能单独关掉', dmOff.error) && all
+
+    // 私聊额度与群聊分开算
+    const q = queueMod.createQueue({ cfg: { draw: { queue: { perUserPerDay: 1, perUserPerDayDm: 5 } } } })
+    await q.submit({ userKey: 'z', scene: 'group', run: async () => ({ ok: 1 }) })
+    const g2 = await q.submit({ userKey: 'z', scene: 'group', run: async () => ({ ok: 1 }) })
+    const dm2 = await q.submit({ userKey: 'z', scene: 'dm', run: async () => ({ ok: 1 }) })
+    all = line(g2.ok === false && g2.code === 'per-user', '群里额度用光会拒') && all
+    all = line(dm2?.ok === 1, '群额度用光后私聊仍能画') && all
+
+    /* ---- 4 配置齐全 ---- */
+    const cfgMod = await import('../core/infra/config.js')
+    const d = cfgMod.DEFAULTS?.draw ?? cfgMod.default?.draw ?? null
+    if (d) {
+      all = line(d.dmEnabled !== undefined, '配置里有私聊开关') && all
+      all = line(d.workflow !== undefined || d.workflowFile !== undefined, '配置里有工作流入口') && all
+      all = line(Number(d.queue?.perUserPerDayDm) > Number(d.queue?.perUserPerDay), '私聊额度默认比群聊宽') && all
+      all = line(d.queue?.maxRemoteBusy !== undefined, '配置里有远端队列阈值') && all
+    } else {
+      // DEFAULTS 没导出就跳过，不算失败
+      console.log('  · 配置默认值未导出，跳过配置项检查')
+    }
+
+    /* ---- 5 不许绑死通道 ---- */
+    for (const f of ['../capability/workflow.js', '../capability/queue.js', '../capability/draw.js']) {
+      const src = await readFile(new URL(f, import.meta.url), 'utf8')
+      all = line(!/^import .*from '\.\.\/channels\//m.test(src), `${f} 不依赖通道`) && all
+    }
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -1690,7 +1894,9 @@ if (isMain) {
           ? 'stage10'
         : process.argv.includes('--stage11')
           ? 'stage11'
-          : 'unit'
+          : process.argv.includes('--stage12')
+            ? 'stage12'
+            : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
   if (mode === 'stage1') ok = (await stage1Test()) && ok
@@ -1704,6 +1910,7 @@ if (isMain) {
   if (mode === 'stage9') ok = (await stage9Test()) && ok
   if (mode === 'stage10') ok = (await stage10Test()) && ok
   if (mode === 'stage11') ok = (await stage11Test()) && ok
+  if (mode === 'stage12') ok = (await stage12Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

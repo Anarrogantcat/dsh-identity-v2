@@ -18,6 +18,7 @@ import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue } from './queue.js'
+import { createBuilder, randomSeed } from './workflow.js'
 
 /** 画布预设：按构图猜，猜不出用默认 */
 export const CANVAS = Object.freeze({
@@ -49,6 +50,53 @@ export function pickCanvas(text, override = {}) {
 }
 
 /**
+ * 从配置里取工作流模板，包成构造器。
+ *
+ * 模板来源有三个，按优先级：
+ *   1 input.workflow   调用方直接给（测试、自定义）
+ *   2 cfg.draw.workflow  一张 API 格式的工作流对象
+ *   3 cfg.draw.workflowFile  一个 JSON 文件路径
+ *
+ * 全部没有就明确报「没配工作流」，不编一个默认的 ——
+ * 编一个出来的后果是「能出图但画错人」，比报错难查得多。
+ *
+ * @returns {Promise<{ok:boolean, builder?:Function, error?:string}>}
+ */
+export async function loadWorkflow(input, cfg) {
+  if (typeof input?.workflow === 'function') return { ok: true, builder: input.workflow }
+
+  const d = cfg?.draw ?? cfg ?? {}
+  let tpl = d.workflow
+
+  if (!tpl && d.workflowFile) {
+    try {
+      const { readFile } = await import('node:fs/promises')
+      tpl = JSON.parse(await readFile(String(d.workflowFile), 'utf8'))
+    } catch (err) {
+      return { ok: false, error: `读不了工作流文件：${err?.message ?? err}` }
+    }
+  }
+
+  if (!tpl || typeof tpl !== 'object') {
+    return { ok: false, error: '没配工作流（draw.workflow 或 draw.workflowFile）' }
+  }
+
+  // 模板里带 __report 之类的注入痕迹说明传错东西了（传进来的应该是干净模板）
+  const clean = Object.fromEntries(Object.entries(tpl).filter(([k]) => !k.startsWith('__')))
+  try {
+    return {
+      ok: true,
+      builder: createBuilder(clean, {
+        negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
+        filenamePrefix: d.filenamePrefix,
+      }),
+    }
+  } catch (err) {
+    return { ok: false, error: `工作流模板不可用：${err?.message ?? err}` }
+  }
+}
+
+/**
  * 把配置 + 文本，变成一次完整的生图调用。
  *
  * @param {{
@@ -57,11 +105,14 @@ export function pickCanvas(text, override = {}) {
  *   arch?:string,
  *   userKey?:string,
  *   groupKey?:string,
+ *   scene?:'group'|'dm'|'web',
  *   workflow?:(ctx:object)=>object,   工作流构造器（上层给）
+ *   workflowTemplate?:object,         API 格式模板，没给 workflow 时用它
  *   client?:object,
  *   queue?:object,
  *   busyProbe?:object,
  *   canvas?:{width:number,height:number},
+ *   seed?:number,
  *   opts?:object,
  * }} input
  * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:object, stage?:string}>}
@@ -72,10 +123,22 @@ export async function draw(input = {}) {
 
   const cfg = input.cfg ?? {}
   const d = cfg.draw ?? cfg
+  const scene = input.scene ?? 'group'
 
   // 1 开关
   if (d.enabled === false) {
     return { ok: false, stage: 'gate', code: 'not_allowed', error: '生图功能是关着的' }
+  }
+
+  // 1.5 私聊开关
+  // 私聊是一对一，跟群里刷屏不是一回事，单独给一个开关。
+  if (scene === 'dm' && d.dmEnabled === false) {
+    return {
+      ok: false,
+      stage: 'gate',
+      code: 'not_allowed',
+      error: '私聊里不画图（draw.dmEnabled 关着）',
+    }
   }
 
   // 2 角色锁定 + 提示词
@@ -103,25 +166,45 @@ export async function draw(input = {}) {
   // 3 画布
   const canvas = pickCanvas(text, input.canvas ?? {})
 
-  // 4 工作流（必须由上层给，这里不编造）
-  if (typeof input.workflow !== 'function') {
+  // 4 工作流
+  const wf = await loadWorkflow(input.workflowTemplate ? { workflow: undefined } : input, cfg)
+  // 显式给了模板就当构造器的模板用
+  const resolved = input.workflowTemplate
+    ? (() => {
+        try {
+          return {
+            ok: true,
+            builder: createBuilder(input.workflowTemplate, {
+              negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
+              filenamePrefix: d.filenamePrefix,
+            }),
+          }
+        } catch (err) {
+          return { ok: false, error: `工作流模板不可用：${err?.message ?? err}` }
+        }
+      })()
+    : wf
+
+  if (!resolved.ok) {
     return {
       ok: false,
       stage: 'workflow',
       code: 'not_configured',
-      error: '没有提供工作流构造器',
+      error: resolved.error,
       data: { prompt: built.data.prompt, canvas },
     }
   }
 
+  const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
   let workflow
   try {
-    workflow = input.workflow({
+    workflow = resolved.builder({
       prompt: built.data.prompt,
-      negative: built.data.negative,
+      negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
       loras: char.data.loras,
       canvas,
-      arch: input.arch ?? 'krea2',
+      arch: input.arch ?? d.arch ?? 'krea2',
+      seed,
       cfg,
     })
   } catch (err) {
@@ -130,6 +213,10 @@ export async function draw(input = {}) {
   if (!workflow || typeof workflow !== 'object') {
     return { ok: false, stage: 'workflow', code: 'error', error: '工作流构造器没返回对象' }
   }
+
+  // 注入报告挂在 __report 上，取出来给审计用，别一起提交给 ComfyUI
+  const inject = workflow.__report ?? null
+  if (inject) delete workflow.__report
 
   // 5 客户端
   const client = input.client ?? createClient({ baseUrl: d.serviceUrl ?? '' })
@@ -145,14 +232,17 @@ export async function draw(input = {}) {
     }
   }
 
-  // 6 排队（含忙闲）
-  const queue = input.queue ?? createQueue({ cfg, busyProbe: input.busyProbe })
+  // 6 排队（含忙闲 + ComfyUI 真实队列）
+  const queue = input.queue ?? createQueue({ cfg, busyProbe: input.busyProbe, client })
   let result
   try {
     result = await queue.submit({
       userKey: input.userKey,
       groupKey: input.groupKey,
+      scene,
       busyProbe: input.busyProbe,
+      // 把 client 交给排队层，让它先问一句 /queue 再决定收不收
+      client,
       run: () => client.run({ workflow, timeoutMs: Number(d.timeoutMs) || undefined }),
     })
   } catch (err) {
@@ -206,6 +296,8 @@ export async function draw(input = {}) {
       canvas,
       loras: char.data.loras,
       locked: char.data.lock,
+      seed,
+      scene,
       promptId: result.data.promptId,
       files: result.data.files,
       primary: result.data.primary,
@@ -213,6 +305,9 @@ export async function draw(input = {}) {
       ms: result.data.ms,
       // 裁过提示词要带出去
       warn: built.data.warn,
+      // 工作流注入了什么、跳过了什么，一起带出去给审计看。
+      // 「画出来不像她」这种问题全靠这个查。
+      inject,
     },
   }
 }
@@ -376,6 +471,123 @@ export function selfTest() {
     cases.push({
       name: '取文件失败但任务算成功（可重取）',
       pass: noFile.ok === true && noFile.data?.bytes === null,
+    })
+
+    /* ---- 6 真模板注入（不再只能靠调用方给构造器） ---- */
+    const tpl = {
+      1: { class_type: 'UNETLoader', inputs: { unet_name: 'm.safetensors' } },
+      2: { class_type: 'CLIPLoader', inputs: { clip_name: 'c.safetensors' } },
+      4: { class_type: 'CLIPTextEncode', inputs: { text: 'old', clip: ['2', 0] } },
+      5: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+      6: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512, batch_size: 1 } },
+      7: {
+        class_type: 'KSampler',
+        inputs: { seed: 1, steps: 8, cfg: 1, model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0] },
+      },
+      8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['9', 0] } },
+      9: { class_type: 'VAELoader', inputs: { vae_name: 'v.safetensors' } },
+      10: { class_type: 'SaveImage', inputs: { filename_prefix: 'x', images: ['8', 0] } },
+    }
+
+    let submitted = null
+    const capClient = {
+      baseUrl: 'http://fake',
+      run: async ({ workflow }) => {
+        submitted = workflow
+        return { ok: true, data: { promptId: 'p3', files: [{ filename: 'z.png' }], primary: { filename: 'z.png' }, ms: 1 } }
+      },
+      fetchFile: async () => ({ ok: true, data: { filename: 'z.png', bytes: Buffer.from('png') } }),
+      queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+    }
+    const tplDraw = await draw({
+      text: '画你唱歌',
+      cfg,
+      workflowTemplate: tpl,
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 4242,
+    })
+    cases.push({ name: '给了模板就能直接出图', pass: tplDraw.ok === true, got: tplDraw.error })
+    cases.push({
+      name: '模板提示词被换成用户那句',
+      pass: submitted?.['4']?.inputs?.text?.includes('画你唱歌'),
+      got: submitted?.['4']?.inputs?.text,
+    })
+    cases.push({
+      name: '模板尺寸被画布覆盖',
+      pass: submitted?.['6']?.inputs?.width === 768 && submitted?.['6']?.inputs?.height === 1024,
+      got: `${submitted?.['6']?.inputs?.width}x${submitted?.['6']?.inputs?.height}`,
+    })
+    cases.push({ name: '种子按传入值写进采样器', pass: submitted?.['7']?.inputs?.seed === 4242, got: String(submitted?.['7']?.inputs?.seed) })
+    cases.push({ name: '结果里带 seed 方便复现', pass: tplDraw.data?.seed === 4242 })
+    cases.push({
+      name: '注入报告带出来给审计',
+      pass: Boolean(tplDraw.data?.inject?.applied?.length),
+      got: JSON.stringify(tplDraw.data?.inject?.applied),
+    })
+    cases.push({
+      name: '__report 不会被塞进 ComfyUI 工作流',
+      pass: submitted !== null && !('__report' in submitted),
+    })
+    // 画她时要真的插了 LoRA
+    cases.push({
+      name: '画她时 LoRA 进了工作流',
+      pass: Object.values(submitted).some((n) => n.class_type === 'LoraLoader'),
+      got: tplDraw.data?.inject?.loraStrategy,
+    })
+
+    /* ---- 7 私聊 ---- */
+    const dmOff = await draw({
+      text: '画你',
+      cfg: { draw: { enabled: true, dmEnabled: false } },
+      workflowTemplate: tpl,
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      scene: 'dm',
+    })
+    cases.push({
+      name: '私聊开关关掉 → 明确拒绝',
+      pass: dmOff.ok === false && /私聊/.test(dmOff.error),
+      got: dmOff.error,
+    })
+
+    const dmOk = await draw({
+      text: '画你',
+      cfg,
+      workflowTemplate: tpl,
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      scene: 'dm',
+      userKey: 'u1',
+    })
+    cases.push({ name: '私聊默认能画', pass: dmOk.ok === true, got: dmOk.error })
+    cases.push({ name: '结果里标明是私聊场景', pass: dmOk.data?.scene === 'dm', got: dmOk.data?.scene })
+
+    /* ---- 8 模板坏了 / 文件读不到 ---- */
+    const badTpl = await draw({
+      text: '画你',
+      cfg,
+      workflowTemplate: { 1: { class_type: 'SaveImage', inputs: {} } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+    })
+    cases.push({
+      name: '模板不可用时 stage=workflow 并说原因',
+      pass: badTpl.ok === false && badTpl.stage === 'workflow' && /采样器/.test(badTpl.error),
+      got: badTpl.error,
+    })
+
+    const noFileTpl = await draw({
+      text: '画你',
+      cfg: { draw: { enabled: true, workflowFile: 'Z:/definitely/not/here.json' } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+    })
+    cases.push({
+      name: '工作流文件读不到 → 明确报读不了',
+      pass: noFileTpl.ok === false && /读不了工作流文件/.test(noFileTpl.error),
+      got: noFileTpl.error,
     })
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
