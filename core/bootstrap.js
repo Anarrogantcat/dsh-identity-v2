@@ -143,10 +143,19 @@ export async function bootstrap(opts = {}) {
         const r = await link.start()
         if (r.ok) started.push('transport:qq')
         else {
-          // r.error 可能是空的（连接层在某些失败路径上只给了 code）。
-          // 只写 `QQ 连接失败：` 等于什么都没说 —— 把 code 也带上，别让人猜。
+          // 连不上**不算插件故障**。
+          //
+          // 理由：NapCat 是外部服务，没开就是没开 —— 那是常态，不是错误。
+          // 以前这里塞进 problems，会让 apply 报 ok:false，
+          // 于是每次开机只要没先开 NapCat，插件就"有问题"，
+          // 真正的问题反而被这种日常噪声盖住了。
+          //
+          // 现在：记审计 + 记进 started 里说明状态，但不进 problems。
+          // 连接层自己会按 reconnectMs 重连，NapCat 起来后自动接上。
           const why = r?.error || r?.code || '未知原因'
-          problems.push(`QQ 连接失败：${why}（${String(qq.url ?? '')}）`)
+          started.push(`transport:qq(未连上：${why})`)
+          void audit('transport.offline', { url: String(qq.url ?? ''), why, eventClass: 'noise' })
+          logger.warn?.('[boot] QQ 暂未连上（NapCat 可能没启动），会继续重试：', why)
         }
       } catch (err) {
         problems.push(`QQ 连接层加载失败：${String(err?.message ?? err)}`)

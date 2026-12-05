@@ -63,6 +63,7 @@ export const REGISTERED_EVENTS = Object.freeze({
   'plugin.boot': 'decision',
   'boot': 'decision',
   'transport.status': 'noise',
+  'transport.offline': 'noise',
   'draw.request': 'decision',
   'draw.ok': 'state-change',
   'draw.fail': 'decision',

@@ -1394,18 +1394,29 @@ export async function stage9Test() {
     all = line(linkOptsSeen?.selfId === '999', 'selfId 传进去了', linkOptsSeen?.selfId) && all
     await r3.stop()
 
-    // 6 连接失败不许整个起不来，但要说清楚
+    // 6 连接失败不许整个起不来，也不许被当成插件故障
+    //
+    // 规则改过一次，这里跟着改：
+    // NapCat 是外部服务，没开是常态。以前把「连不上」塞进 problems，
+    // 结果每次开机没先开 NapCat，插件就报 ok:false，
+    // 真正的故障被这种日常噪声盖住了。
+    // 现在：连不上只记状态（started 里写清楚）+ 审计，不进 problems。
     const r4 = await boot.bootstrap({
       cfg: { transport: { qq: { url: 'ws://127.0.0.1:3001' } }, work: {} },
       qqLinkFactory: () => ({
         start: async () => ({ ok: false, code: 'error', error: '连不上' }),
         stop: () => ({}),
       }),
-      logger: { log() {}, error() {} },
+      logger: { log() {}, warn() {}, error() {} },
     })
-    all = line(r4.ok === false, '连接失败时 ok=false') && all
-    all = line(r4.problems.some((p) => /QQ 连接失败/.test(p)), '失败原因说清楚', r4.problems.join(';').slice(0, 40)) && all
-    all = line(r4.started.some((s) => s.startsWith('tick:')), '连接失败不影响 tick 起来') && all
+    all = line(r4.ok === true, '连不上 QQ 不算插件故障（ok 仍为 true）', JSON.stringify(r4.problems)) && all
+    all = line(r4.problems.length === 0, '不往 problems 里塞外部服务的事', r4.problems.join(';')) && all
+    all = line(
+      r4.started.some((s) => /^transport:qq\(未连上/.test(s)),
+      '但状态要写清楚（未连上 + 原因）',
+      r4.started.join('|'),
+    ) && all
+    all = line(r4.started.some((s) => s.startsWith('tick:')), '连不上不影响 tick 起来') && all
     await r4.stop()
 
     // 7 一个 tick 炸了，其余照常
