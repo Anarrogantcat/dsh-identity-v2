@@ -74,6 +74,9 @@ export function makeEvent(input = {}) {
       // 必须进 Event —— 放在 raw 里 core 永远读不到（raw 是「核心永远不读」的字段）。
       mentionsMe: input.mentionsMe === true,
       toMe: input.toMe === true,
+      // 私聊来自「白名单里的群」—— dmFromGroupMembers 用。
+      // 同样必须进 Event：放进 raw 里 core 读不到（raw 是「核心永远不读」的字段）。
+      inListedGroup: input.inListedGroup === true,
       raw: input.raw ?? null, // 核心永远不读
     },
   }

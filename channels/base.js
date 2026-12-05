@@ -89,6 +89,10 @@ export function toEvent(raw = {}) {
     // 表现成「明明 @ 了却不回」—— 静默丢字段比报错更难查。
     mentionsMe: raw.mentionsMe === true,
     toMe: raw.toMe === true,
+    // 群成员私聊放行（dmFromGroupMembers）要靠它：
+    // 私聊消息带上「这个人来自她允许的群」这个事实，核心才判得了。
+    // 和 mentionsMe 当年一样的教训 —— 不在这里显式带下去，核心永远读不到。
+    inListedGroup: raw.inListedGroup === true,
   })
   if (!made.ok) return made
   // scene 由 scope 推出，这里确保一致

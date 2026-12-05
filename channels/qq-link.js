@@ -164,8 +164,23 @@ export function createLink(opts = {}) {
         logger.log?.('[qq-link] 弃一条：', ev.error)
         return
       }
+      // 私聊来自「她在的群」吗？这件事只有连接层查得动（要问 NapCat）。
+      // 判出来标进 Event，核心再按 dmFromGroupMembers 决定放不放行。
+      //
+      // handleFrame 不是 async，而且不能被网络往返卡住（后面还有帧要处理），
+      // 所以查证走异步，查完再投递。查不到按 false —— 宁可让人绑一次码，也不凭空放行。
+      if (ev.data.scene === 'c2c') {
+        void fromListedGroup(msg).then((listed) => {
+          try {
+            onEvent({ ...ev.data, inListedGroup: listed, channelId: CHANNEL })
+          } catch (err) {
+            logger.error?.('[qq-link] 上层处理炸了：', err?.message ?? err)
+          }
+        })
+        return
+      }
       try {
-        onEvent({ ...ev.data, channelId: CHANNEL })
+        onEvent({ ...ev.data, inListedGroup: false, channelId: CHANNEL })
       } catch (err) {
         logger.error?.('[qq-link] 上层处理炸了：', err?.message ?? err)
       }
@@ -390,6 +405,42 @@ export function createLink(opts = {}) {
     } catch (err) {
       return { ok: false, code: 'error', error: String(err?.message ?? err) }
     }
+  }
+
+  /**
+   * 这个私聊的人，是不是来自她白名单里的某个群？
+   *
+   * 为什么要问 NapCat：OneBot 的私聊事件里没有「这人从哪个群来」，
+   * 只能反查群成员列表。查一遍开销不小，所以结果缓存。
+   *
+   * 查不到一律当 false —— 宁可让一个人绑一次码，也不要凭空放行。
+   */
+  const groupMemberCache = new Map() // uid -> { at, hit }
+  async function fromListedGroup(msg) {
+    const groups = opts.cfg?.scope?.groups
+    if (!Array.isArray(groups) || groups.length === 0) return false
+    if (opts.cfg?.scope?.dmFromGroupMembers !== true) return false
+
+    const uid = String(msg.user_id ?? '')
+    if (!uid) return false
+    const cached = groupMemberCache.get(uid)
+    const now = Date.now()
+    if (cached && now - cached.at < 10 * 60_000) return cached.hit
+
+    let hit = false
+    for (const gid of groups) {
+      try {
+        const r = await call('get_group_member_info', { group_id: Number(gid), user_id: Number(uid), no_cache: false }, 3000)
+        if (r && (r.user_id != null || r.nickname != null)) {
+          hit = true
+          break
+        }
+      } catch {
+        // 不在这个群 / 查失败，都继续看下一个
+      }
+    }
+    groupMemberCache.set(uid, { at: now, hit })
+    return hit
   }
 
   /**

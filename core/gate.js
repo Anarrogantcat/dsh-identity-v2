@@ -113,6 +113,13 @@ export function check(req = {}) {
     if (has(scope.dmUsers, who)) {
       return { ok: true, code: 'dm-listed', reason: '私聊在白名单', isOwner: false, kind: p.kind, id: p.id }
     }
+    // 旧库的 dmFromGroupMembers：群成员私聊过来也算放行。
+    // 语义是「她在哪个群被允许，那个群的人私聊她就允许」——
+    // 不逐个记人，靠通道在 Event.raw 里标一句 inListedGroup。
+    // 这是旧库就有的行为，搬配置时必须一起搬，否则名单里那两个群的人私聊会突然被拦。
+    if (scope.dmFromGroupMembers === true && ev.inListedGroup === true) {
+      return { ok: true, code: 'dm-from-group', reason: '群成员私聊（dmFromGroupMembers）', isOwner: false, kind: p.kind, id: p.id }
+    }
     // 首次认主：owners 空 + 私聊 + 开关开着
     const empty = !Array.isArray(owners) || owners.length === 0
     if (empty && scope.firstDmClaimsOwnership !== false) {
@@ -329,6 +336,22 @@ export async function selfTest() {
   {
     const r = check({ ev: evOf('dm:u9', 'u9'), cfg: baseCfg() })
     c('名单外的私聊拦住', r.ok === false && r.code === 'dm-not-listed', r.code)
+  }
+
+  // ---- 群成员私聊（dmFromGroupMembers，从旧库搬过来的语义）----
+  {
+    const cfg = () => ({ roles: { owners: ['boss'] }, scope: { enforce: true, groups: ['g1'], dmUsers: [], dmFromGroupMembers: true } })
+    const inG = check({ ev: { scope: 'dm:u1', who: 'u1', inListedGroup: true }, cfg: cfg() })
+    c('群成员私聊放行', inG.ok === true && inG.code === 'dm-from-group', inG.code)
+    const notIn = check({ ev: { scope: 'dm:u2', who: 'u2', inListedGroup: false }, cfg: cfg() })
+    c('非群成员私聊拦住', notIn.ok === false && notIn.code === 'dm-not-listed', notIn.code)
+    const off = cfg()
+    off.scope.dmFromGroupMembers = false
+    const disabled = check({ ev: { scope: 'dm:u1', who: 'u1', inListedGroup: true }, cfg: off })
+    c('开关关掉就不放行', disabled.ok === false, disabled.code)
+    // 缺字段一律当 false：宁可让人绑一次码，也不凭空放行
+    const missing = check({ ev: { scope: 'dm:u1', who: 'u1' }, cfg: cfg() })
+    c('没有 inListedGroup 标记时按不放行', missing.ok === false, missing.code)
   }
 
   // ---- web 域不卡白名单 ----

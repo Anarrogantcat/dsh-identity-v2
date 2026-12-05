@@ -116,6 +116,9 @@ export const DEFAULTS = Object.freeze({
     // 有意的：否则装完就是死的，人会以为插件坏了。
     // 代价是「上线到认主」这个窗口里谁先私聊谁就是主人。
     firstDmClaimsOwnership: true,
+    // 群成员私聊也算放行（旧库 settings.scope.dmFromGroupMembers）。
+    // 语义：她在哪个群被允许，那个群的人私聊她就允许。
+    dmFromGroupMembers: false,
   },
   scheduler: {
     catchUpEnabled: true,
