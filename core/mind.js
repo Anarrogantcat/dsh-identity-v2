@@ -24,6 +24,7 @@ import * as intent from './intent.js'
 import * as reply from './reply.js'
 import * as voice from './voice.js'
 import * as commands from './commands.js'
+import * as vitality from './vitality.js'
 import { isDrawRequest } from './intent.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
@@ -273,7 +274,36 @@ async function runDraw(ev, opts = {}) {
  * @param {{cfg?:object, now?:number}} opts
  * @returns {Promise<{ok:boolean, data?:object|null, code?:string, error?:string}>}
  */
+/**
+ * 对外入口：包一层 R1/R2 记账。
+ *
+ * 为什么包一层而不是在每个 return 前插一行：
+ * handleInner 里有七八个返回点（被拦、空回复、生图成功/失败、闲聊、报错）。
+ * 挨个插必然漏，而漏掉的那一处就是「装死」真正发生的地方 —— 且不会报错。
+ *
+ * 规则：
+ *   真的被允许说话（过了白名单）且这条在叫她 → handleInner 里记「被叫」
+ *   最终产出了内容 → 这里记「应了」
+ */
 export async function handle(raw, opts = {}) {
+  const addressed = raw?.mentionsMe === true || raw?.toMe === true
+  const atNum = Number(opts.now)
+  const r = await handleInner(raw, opts)
+  try {
+    if (addressed && r?.ok && r?.data != null) {
+      await vitality.noteReplied({
+        ev: { scope: String(raw?.scope ?? '') },
+        at: Number.isFinite(atNum) ? atNum : Date.now(),
+      })
+    }
+  } catch {
+    /* 记账坏了不许影响回复 */
+  }
+  return r
+}
+
+/** 真正的处理主体。对外请用上面的 handle（它负责 R1/R2 记账）。 */
+async function handleInner(raw, opts = {}) {
   // 1) 规范化 + 校验。scope 缺失直接拒，不许进核心。
   const made = raw?.id && raw?.scope ? { ok: true, data: raw } : makeEvent(raw)
   if (!made.ok) {
@@ -331,6 +361,17 @@ export async function handle(raw, opts = {}) {
     // 放行是更舒服的选择，但那意味着「守卫崩了 = 全开放」，是最坏的一种失败。
     void audit('gate.blocked', { reason: `白名单异常：${err?.message ?? err}`, eventClass: 'decision' })
     return { ok: true, data: null }
+  }
+
+  // 1.6) R1 记账：**过了白名单**才算「她被叫了」。
+  //      被拦掉的人不算 —— 那不是她装死，是规则不让说。
+  //      记在产生回复之前，这样「回了」才能把这条待应消掉。
+  if (vitality.isAddressed(ev)) {
+    try {
+      await vitality.noteAddressed({ ev, at })
+    } catch {
+      /* 记账坏了不许挡住回话 */
+    }
   }
 
   // 2) 情绪回落：每次 handle 前必调（旧库缺的就是这一步）

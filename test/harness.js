@@ -4213,6 +4213,156 @@ export async function stage29Test() {
   return all
 }
 
+/**
+ * 阶段 30：R1/R2 底线监控。
+ *
+ * R1「叫她必须应」和 R2「不能装死」是需求里写了、旧版从没实现的两条。
+ * 这一阶段测的是**接进主链路之后**的行为：
+ *   · 被叫且回了 → 待应清零
+ *   · 被叫但被白名单拦掉 → 不算她的锅，不记待应
+ *   · 被叫但没产出内容 → 留在待应里，超时由 sweep 补话
+ *   · 补话真的会通过 link 发出去（用假 link）
+ */
+export async function stage30Test() {
+  console.log('\n[阶段 30 验收] 底线监控 R1/R2')
+  const h = await createHarness()
+  let all = true
+  const mind = await import('../core/mind.js')
+  const vitality = await import('../core/vitality.js')
+
+  const cfgOf = (extra = {}) => {
+    const c = structuredClone(h.cfg)
+    c.scope = { enforce: false, groups: [], dmUsers: [], ...(extra.scope ?? {}) }
+    c.vitality = { replyTimeoutMs: 60_000, fallback: '在的', minRate: 0.2, minSample: 10, ...(extra.vitality ?? {}) }
+    return c
+  }
+
+  /* ---- 1 模块自检 ---- */
+  {
+    const r = await vitality.selfTest()
+    all = line(r.ok, `监控模块自检 ${r.cases.length} 条`) && all
+  }
+
+  /* ---- 2 被叫且回了 → 待应清零 ---- */
+  {
+    await vitality._reset()
+    await mind.handle({ scope: 'group:1', channel: 'fake', text: '在吗', who: 'u1', mentionsMe: true }, { cfg: cfgOf() })
+    const st = await vitality.stats()
+    all = line(st.data.addressed === 1, '被叫计了 1 次', String(st.data.addressed)) && all
+    all = line(st.data.replied === 1, '回了也计了 1 次', String(st.data.replied)) && all
+    all = line(st.data.pending === 0, '待应清零（没留悬案）', String(st.data.pending)) && all
+  }
+
+  /* ---- 3 没被叫的闲聊不计入（否则分母被稀释，回复率永远很低） ---- */
+  {
+    await vitality._reset()
+    await mind.handle({ scope: 'group:1', channel: 'fake', text: '今天好热', who: 'u1', mentionsMe: false }, { cfg: cfgOf() })
+    const st = await vitality.stats()
+    all = line(st.data.addressed === 0, '没人叫她就不计分母', String(st.data.addressed)) && all
+  }
+
+  /* ---- 4 被白名单拦掉 → 不算她装死 ---- */
+  {
+    await vitality._reset()
+    const cfg = cfgOf({ scope: { enforce: true, groups: [], dmUsers: [] } })
+    await mind.handle({ scope: 'group:999', channel: 'fake', text: '在吗', who: 'x', mentionsMe: true }, { cfg })
+    const st = await vitality.stats()
+    all = line(st.data.addressed === 0, '被拦掉的不记待应（不是她的锅）', String(st.data.addressed)) && all
+  }
+
+  /* ---- 5 产不出内容 → 留在待应，超时补话 ---- */
+  {
+    await vitality._reset()
+    // 造一条「被叫但回不出来」：用生图关掉但意图是画图 → data 有内容，不适合。
+    // 改用指令外的空回复路径：直接调 vitality 模拟（mind 侧已有 noteAddressed）
+    await vitality.noteAddressed({ ev: { scope: 'dm:q', who: 'q', mentionsMe: true }, at: 1000 })
+    const st0 = await vitality.stats()
+    all = line(st0.data.pending === 1, '没回的留在待应里', String(st0.data.pending)) && all
+    const sw = await vitality.sweep({ now: 1000 + 61_000, cfg: { vitality: { replyTimeoutMs: 60_000, fallback: '在的' } } })
+    all = line(sw.data.overdue.length === 1, '超时补一句', String(sw.data.overdue.length)) && all
+    all = line(sw.data.overdue[0]?.scope === 'dm:q', '补话带对 scope', sw.data.overdue[0]?.scope) && all
+  }
+
+  /* ---- 6 补话真的经 link 发出去 ---- */
+  {
+    const { bootstrap } = await import('../core/bootstrap.js')
+    await vitality._reset()
+    await vitality.noteAddressed({ ev: { scope: 'group:321', who: 'u', mentionsMe: true }, at: Date.now() - 120_000 })
+
+    const sent = []
+    const fakeLink = {
+      async start() {
+        return { ok: true }
+      },
+      async send(reply, where) {
+        sent.push({ text: reply.text, where })
+        return { ok: true }
+      },
+      stop() {},
+      status() {
+        return { state: 'open' }
+      },
+    }
+    // 假 scheduler：把 registerTick 存下来，手动跑一次
+    const ticks = []
+    const fakeSched = {
+      registerTick(spec) {
+        ticks.push(spec)
+        return { ok: true }
+      },
+      registerTicks() {
+        return { ok: true }
+      },
+      async startScheduler() {},
+      async stopScheduler() {},
+    }
+    const b = await bootstrap({
+      cfg: (() => {
+        const c = cfgOf({ vitality: { replyTimeoutMs: 60_000, fallback: '在的呀' } })
+        // bootstrap 要连 QQ 必须配 url（connectQq:true 只是意愿，地址仍是硬条件）
+        c.transport = { qq: { url: 'ws://127.0.0.1:1', selfId: '1' } }
+        return c
+      })(),
+      scheduler: fakeSched,
+      connectQq: true,
+      qqLinkFactory: () => fakeLink,
+      logger: { info() {}, warn() {}, error() {} },
+    })
+    all = line(b.started.includes('transport:qq'), 'QQ 传输层起起来了', JSON.stringify(b.started)) && all
+    const vt = ticks.find((t) => t.id === 'vitality.sweep')
+    all = line(Boolean(vt), 'vitality tick 注册上了', ticks.map((t) => t.id).join(',')) && all
+    if (vt) {
+      await vt.run({ now: Date.now() })
+      all = line(sent.length === 1 && sent[0].text === '在的呀', '补话经 link 发出去了', JSON.stringify(sent)) && all
+      all = line(sent[0]?.where?.groupId === '321', '发到原群（不是乱发）', JSON.stringify(sent[0]?.where)) && all
+    }
+    await b.stop()
+  }
+
+  /* ---- 7 R2：回复率过低会告警 ---- */
+  {
+    await vitality._reset()
+    for (let i = 0; i < 12; i++) await vitality.noteAddressed({ ev: { scope: 'dm:r', mentionsMe: true }, at: 1 })
+    await vitality.noteReplied({ ev: { scope: 'dm:r' }, at: 2 })
+    const ev = await vitality.evaluate({ cfg: { vitality: { minSample: 10, minRate: 0.2 } } })
+    all = line(ev.warn === true, '回复率过低告警', ev.reason) && all
+  }
+
+  /* ---- 8 R2：正常时不吵 ---- */
+  {
+    await vitality._reset()
+    for (let i = 0; i < 10; i++) {
+      await vitality.noteAddressed({ ev: { scope: 'dm:s', mentionsMe: true }, at: 1 })
+      await vitality.noteReplied({ ev: { scope: 'dm:s' }, at: 2 })
+    }
+    const ev = await vitality.evaluate({ cfg: { vitality: { minSample: 10, minRate: 0.2 } } })
+    all = line(ev.warn === false, '正常不告警', ev.reason) && all
+  }
+
+  await vitality._reset()
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4280,6 +4430,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage28'
                                       : process.argv.includes('--stage29')
                                         ? 'stage29'
+                                      : process.argv.includes('--stage30')
+                                        ? 'stage30'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4311,6 +4463,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage27') ok = (await stage27Test()) && ok
   if (mode === 'stage28') ok = (await stage28Test()) && ok
   if (mode === 'stage29') ok = (await stage29Test()) && ok
+  if (mode === 'stage30') ok = (await stage30Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

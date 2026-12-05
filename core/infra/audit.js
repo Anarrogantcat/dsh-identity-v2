@@ -56,6 +56,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   'gate.issueCode': 'decision',
   'gate.bind': 'state-change',
   'gate.blocked': 'decision',
+  // 底线监控 R1/R2
+  'vitality.missed': 'state-change',
+  'vitality.lowRate': 'decision',
   // 插件启动与生图链路（阶段 21~24 新增的调用点）
   'plugin.boot': 'decision',
   'boot': 'decision',

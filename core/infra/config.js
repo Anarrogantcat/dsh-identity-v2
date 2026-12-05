@@ -84,6 +84,16 @@ export const DEFAULTS = Object.freeze({
     redactOutbound: true,
     auditDays: 7, // 审计保留天数（旧库是 30，这里按方案 §3.6.4 改 7）
   },
+  // R1/R2：叫她必须应、不能装死
+  vitality: {
+    // 被叫之后多久没回就补一句（毫秒）
+    replyTimeoutMs: 60_000,
+    // 补的那句话。故意平淡，别像系统提示
+    fallback: '在的，刚没顾上。',
+    // R2：样本够多之后，回复率低于 minRate 就报警
+    minRate: 0.2,
+    minSample: 10,
+  },
   persona: {
     maxChars: 1400,
     // 底线段先扣，不参与截断
