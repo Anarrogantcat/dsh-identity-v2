@@ -652,39 +652,87 @@ export async function apply(ctx, config = {}) {
   // 没有就把接管动作整个放进回调里。
   try {
     const { setHostLlm, clearHostLlm } = await import('./llm/index.js')
-    const attach = (svc) => {
+    const attach = async (svc) => {
       if (!svc) return false
       const t = setHostLlm(svc)
-      if (t?.ok) started.push('llm')
-      else problems.push(`模型通道不可用：${t?.error ?? '未知原因'}`)
+      if (t?.ok) {
+        // 关键：setHostLlm 只是把通道挂到 llm/index.js 内部，
+        // 而 mind 的 reply.compose 是从 impl.llm 取模型的 —— 两张表，得都填。
+        // 不填这一步的表现就是：started 里有 llm、检查全绿，
+        // 但群里收到的是「（还没接模型）」。
+        try {
+          const mind = await import('./core/mind.js')
+          const { generate } = await import('./llm/index.js')
+          // generate 是个闭包，它内部读 hostTransport。
+          // 所以卸载时只要 clearHostLlm()，这个闭包自然就取不到通道了，不用额外清 impl.llm
+          // —— 保留了「想单独替换 impl.llm」的余地。
+          mind.install({ llm: { generate, name: 'host' } })
+          started.push('llm')
+        } catch (err) {
+          problems.push(`模型通道挂到 mind 失败：${err?.message ?? err}`)
+          return false
+        }
+      } else {
+        problems.push(`模型通道不可用：${t?.error ?? '未知原因'}`)
+      }
       return true
     }
 
-    // 先 ctx.get 软取；拿不到再走 inject。绝不写 ctx.llm（会抛）。
-    if (!attach(softGet(ctx, 'llm'))) {
-      let scheduled = false
-      if (typeof ctx?.inject === 'function') {
-        try {
-          // 和路由一样：回调要**返回 cleanup**，否则接管不被 Cordis 认领。
-          ctx.inject(['llm'], (sub) => {
-            let svc
-            try {
-              svc = sub?.llm ?? (typeof sub?.get === 'function' ? sub.get('llm') : undefined)
-            } catch {
-              svc = undefined
-            }
-            if (!attach(svc)) {
-              problems.push('宿主没有 llm 服务（模型通道没接上）')
-              return undefined
-            }
-            return () => clearHostLlm()
+    // 顺序：**先 inject**。
+    //
+    // 为什么不是先 ctx.get：契约里 inject 回调里的 sub.llm 才是宿主给的真服务。
+    // ctx.get('llm') 在有些时机能拿到壳对象（有 stream 方法但没有真实现），
+    // setHostLlm 会接受它，于是 started 里有 llm、检查全绿，
+    // 真正调用时却拿不到回复 —— 和「（还没接模型）」是同一类假绿。
+    let mounted = false
+    if (typeof ctx?.inject === 'function') {
+      try {
+        // 回调要**返回 cleanup**，否则接管不被 Cordis 认领（这个坑踩过）。
+        //
+        // 这里要区分「回调已经同步跑过」和「还没跑」：
+        //   跑过了 → 等它的挂载结果（attach 是 async，得 await 一下）
+        //   没跑   → 只报尚未就绪，不冒充成功
+        let ran = false
+        let pending = null
+        ctx.inject(['llm'], (sub) => {
+          ran = true
+          let svc
+          try {
+            svc = sub?.llm ?? (typeof sub?.get === 'function' ? sub.get('llm') : undefined)
+          } catch {
+            svc = undefined
+          }
+          if (!svc) {
+            problems.push('宿主没有 llm 服务（模型通道没接上）')
+            return undefined
+          }
+          // 回调必须**同步**返回 cleanup，所以不能直接 await。
+          // 挂载动作丢给 async，cleanup 先交出去 —— 卸载时 clearHostLlm 照样有效。
+          pending = attach(svc).then((okAttached) => {
+            if (okAttached) mounted = true
+            return okAttached
           })
-          scheduled = true
-        } catch (err) {
-          problems.push(`模型通道接入失败：${err?.message ?? err}`)
-        }
+          return () => clearHostLlm()
+        })
+        if (ran && pending) await pending
+      } catch (err) {
+        problems.push(`模型通道接入失败：${err?.message ?? err}`)
       }
-      if (!scheduled) problems.push('宿主没有 llm 服务（模型通道没接上）')
+    }
+
+    // inject 没接上时，退 ctx.get 再试一次（有的宿主只走这条路）
+    if (!mounted) {
+      const got = softGet(ctx, 'llm')
+      if (got) {
+        const okAttached = await attach(got)
+        if (okAttached) mounted = true
+      }
+    }
+    if (!mounted) {
+      // 同步 inject 还没跑回来的情况不算错：回调可能晚一拍。
+      // 真的彻底没有，前面已经 push 过对应问题；这里只补一条兜底说明。
+      const already = problems.some((p) => /llm|模型/.test(p))
+      if (!already) problems.push('模型通道尚未就绪（inject 回调未返回，或宿主没有 llm）')
     }
   } catch (err) {
     problems.push(`模型通道接入失败：${err?.message ?? err}`)
