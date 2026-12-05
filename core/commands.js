@@ -19,6 +19,40 @@ export const COMMANDS = Object.freeze([
   { name: '状态', alias: ['status'], usage: '#状态', desc: '看她现在的状态' },
   { name: '帮助', alias: ['help', '?'], usage: '#帮助', desc: '列出所有命令' },
   { name: '白名单', alias: ['whitelist'], usage: '#白名单', desc: '看当前白名单（只给主人）' },
+
+  // ---- 记忆 ----
+  { name: '记得', alias: ['remember'], usage: '#记得 <内容>', desc: '让她记一件事' },
+  { name: '忘掉', alias: ['forget'], usage: '#忘掉 <关键词|序号>', desc: '让她忘掉一件事' },
+  { name: '记忆', alias: ['memories'], usage: '#记忆', desc: '看她记得什么' },
+
+  // ---- 人格 / 状态 ----
+  { name: '人设', alias: ['persona'], usage: '#人设', desc: '看她现在的人设段' },
+  { name: '心情', alias: ['mood'], usage: '#心情', desc: '看她的情绪数值' },
+  { name: '承诺', alias: ['promises'], usage: '#承诺', desc: '看她答应过的事' },
+  { name: '兑现', alias: ['done'], usage: '#兑现 <序号>', desc: '把一条承诺标成已办' },
+
+  // ---- 画图 ----
+  { name: '画', alias: ['draw'], usage: '#画 <描述>', desc: '让她画一张' },
+  { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
+  { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
+
+  // ---- 语音 ----
+  { name: '语音', alias: ['voice'], usage: '#语音 <内容>', desc: '把一句话用语音发出来' },
+  { name: '说话', alias: ['say'], usage: '#说话 <内容>', desc: '同上，别名' },
+
+  // ---- 群管理（仅主人/管理员）----
+  { name: '撤回', alias: ['recall'], usage: '#撤回 <消息号>', desc: '撤回一条消息（需要权限）' },
+  { name: '禁言', alias: ['ban'], usage: '#禁言 <QQ号> [秒]', desc: '禁言某人（需要管理员）' },
+  { name: '解禁', alias: ['unban'], usage: '#解禁 <QQ号>', desc: '解除禁言（需要管理员）' },
+  { name: '踢', alias: ['kick'], usage: '#踢 <QQ号>', desc: '把人移出群（需要管理员）' },
+  { name: '赞', alias: ['like'], usage: '#赞 [QQ号]', desc: '给名片点赞' },
+  { name: '戳', alias: ['poke'], usage: '#戳 [QQ号]', desc: '戳一戳' },
+  { name: '群成员', alias: ['members'], usage: '#群成员', desc: '列出本群成员' },
+  { name: '群列表', alias: ['groups'], usage: '#群列表', desc: '她所在的群' },
+
+  // ---- 诊断 ----
+  { name: '诊断', alias: ['diag'], usage: '#诊断', desc: '通道路由与能力自检（只给主人）' },
+  { name: '版本', alias: ['version'], usage: '#版本', desc: '插件版本' },
 ])
 
 /**
@@ -39,9 +73,14 @@ export function parse(text) {
   const head = (m?.[1] ?? '').trim()
   const rest = (m?.[2] ?? '').trim()
 
-  // 形如「#绑定ABCD1234」：把已知命令名从头部摘出来，剩下的当参数
-  for (const c of COMMANDS) {
-    const names = [c.name, ...(c.alias ?? [])]
+  // 形如「#绑定ABCD1234」：把已知命令名从头部摘出来，剩下的当参数。
+  //
+  // 顺序要紧：**长命令名优先**。
+  // 「#画状态」如果先匹到「画」，会被当成「#画 状态」去画一张叫"状态"的图。
+  // 所以按名字长度从长到短试，长的先命中。
+  const sorted = [...COMMANDS].sort((a, b) => b.name.length - a.name.length)
+  for (const c of sorted) {
+    const names = [c.name, ...(c.alias ?? [])].sort((a, b) => b.length - a.length)
     for (const n of names) {
       if (head === n) return { ok: true, name: c.name, args: rest, raw }
       // 中文命令后直接跟参数（没有空格）
@@ -154,12 +193,312 @@ export async function dispatch(req = {}) {
       }
     }
 
+    // ---- 记忆 ----
+    case '记得':
+    case '忘掉':
+    case '记忆':
+      return runMemory(p.name, p.args, req)
+
+    // ---- 人格 / 情绪 / 承诺 ----
+    case '人设':
+    case '心情':
+    case '承诺':
+    case '兑现':
+      return runPersona(p.name, p.args, req)
+
+    // ---- 画图 / 语音 ----
+    case '画':
+    case '画状态':
+    case '画历史':
+    case '语音':
+    case '说话':
+      return runCapability(p.name, p.args, req)
+
+    // ---- 群管理 / 互动 / 名册 ----
+    case '撤回':
+    case '禁言':
+    case '解禁':
+    case '踢':
+    case '赞':
+    case '戳':
+    case '群成员':
+    case '群列表':
+      return runAdmin(p.name, p.args, req)
+
+    // ---- 诊断 ----
+    case '诊断': {
+      if (!requireOwner(ev, cfg)) {
+        return { handled: true, ok: false, code: 'not-allowed', say: '只有主人能看诊断。' }
+      }
+      const actor = req.actor ?? null
+      const lines = ['诊断：']
+      lines.push(`  通道：${actor ? '已接上' : '未接上'}`)
+      if (actor?.status) {
+        const st = actor.status()
+        lines.push(`  状态：${st.state ?? '?'}｜重连 ${st.attempts ?? 0}｜积压 ${st.backlog ?? 0}`)
+        if (st.selfId) lines.push(`  自己的号：${st.selfId}`)
+      }
+      if (actor?.probeCapabilities) {
+        const caps = await actor.probeCapabilities()
+        const on = Object.entries(caps).filter(([, v]) => v).map(([k]) => k)
+        const off = Object.entries(caps).filter(([, v]) => !v).map(([k]) => k)
+        lines.push(`  可用：${on.length ? on.join('、') : '（无）'}`)
+        if (off.length) lines.push(`  不可用：${off.join('、')}`)
+      } else {
+        lines.push('  能力探测：未接上')
+      }
+      return { handled: true, ok: true, say: lines.join('\n') }
+    }
+
+    case '版本': {
+      try {
+        const pkg = await import('../package.json', { with: { type: 'json' } })
+        return { handled: true, ok: true, say: `dsh-identity-v2 ${pkg.default?.version ?? '(未知)'}` }
+      } catch {
+        return { handled: true, ok: true, say: 'dsh-identity-v2（版本读不到）' }
+      }
+    }
+
     default:
-      return { handled: true, ok: false, code: 'unknown-command', say: `不认识的命令。${helpText()}` }
+      // 命令在表里但没实现：如实说，不假装做成了
+      return {
+        handled: true,
+        ok: false,
+        code: 'not_implemented',
+        say: `#${p.name} 还没实现。`,
+      }
   }
 }
 
-/** 自检 */
+/* ---------------- 各命令的实现 ---------------- */
+
+/** 只有主人能做的事，统一在这里判 */
+function requireOwner(ev, cfg) {
+  const owners = cfg?.roles?.owners ?? []
+  const who = ev.who == null ? '' : String(ev.who)
+  return owners.some((o) => String(o) === who)
+}
+
+/** 记忆类命令。真正写盘交给 core/memory.js */
+async function runMemory(name, args, req) {
+  const memory = await import('./memory.js')
+  const ev = req.ev ?? {}
+  const cfg = req.cfg ?? {}
+
+  if (name === '记得') {
+    const text = String(args ?? '').trim()
+    if (!text) return { handled: true, ok: false, code: 'bad_request', say: '用法：#记得 <要记的事>' }
+    // 复用 memory.add：传一条合成出来的事件，跟真实聊天走同一条写入路径
+    const r = await memory.add({ ...ev, text }, { cfg, now: req.now })
+    if (!r?.ok) return { handled: true, ok: false, code: r?.code, say: `没记住：${r?.error ?? '未知原因'}` }
+    return { handled: true, ok: true, say: `记住了：${text.slice(0, 40)}` }
+  }
+
+  if (name === '忘掉') {
+    const key = String(args ?? '').trim()
+    if (!key) return { handled: true, ok: false, code: 'bad_request', say: '用法：#忘掉 <关键词 或 序号>' }
+    const list = await memory.list({ scope: ev.scope, cfg })
+    const items = Array.isArray(list?.data?.items) ? list.data.items : []
+    if (!items.length) return { handled: true, ok: true, say: '这个域里我还没记过什么。' }
+    // 序号（从 1 开始）或关键词
+    const idx = Number(key)
+    let target = null
+    if (Number.isInteger(idx) && idx >= 1 && idx <= items.length) target = items[idx - 1]
+    else target = items.find((m) => String(m.text ?? '').includes(key)) ?? null
+    if (!target) return { handled: true, ok: false, code: 'not_found', say: `没找到和「${key}」有关的记忆。` }
+    const r = await memory.forget ? await memory.forget({ id: target.id, scope: ev.scope, cfg }) : { ok: false, error: 'memory 没有 forget' }
+    if (!r?.ok) return { handled: true, ok: false, code: r?.code, say: `没忘掉：${r?.error ?? '未知原因'}` }
+    return { handled: true, ok: true, say: `忘了：${String(target.text ?? '').slice(0, 40)}` }
+  }
+
+  // #记忆
+  const list = await memory.list({ scope: ev.scope, cfg })
+  const items = Array.isArray(list?.data?.items) ? list.data.items : []
+  if (!items.length) return { handled: true, ok: true, say: '这个域里我还没记过什么。' }
+  const lines = [`我记得 ${items.length} 件事：`]
+  for (const [i, m] of items.slice(0, 10).entries()) {
+    lines.push(`  ${i + 1}. ${String(m.text ?? '').slice(0, 50)}`)
+  }
+  if (items.length > 10) lines.push(`  …还有 ${items.length - 10} 件`)
+  return { handled: true, ok: true, say: lines.join('\n') }
+}
+
+/** 人格 / 情绪 / 承诺 */
+async function runPersona(name, args, req) {
+  const ev = req.ev ?? {}
+  const cfg = req.cfg ?? {}
+
+  if (name === '人设') {
+    const persona = await import('./persona.js')
+    const built = persona.build?.({ ev, cfg }) ?? null
+    const text = typeof built === 'string' ? built : String(built?.text ?? built?.data?.text ?? '')
+    if (!text) return { handled: true, ok: false, code: 'not_configured', say: '人设段没生成出来。' }
+    return { handled: true, ok: true, say: text.slice(0, 800) }
+  }
+
+  if (name === '心情') {
+    const mood = await import('./mood.js')
+    const cur = await mood.read?.({ cfg }) ?? null
+    const v = cur?.data ?? cur ?? {}
+    const parts = Object.entries(v)
+      .filter(([, val]) => typeof val === 'number')
+      .map(([k, val]) => `${k} ${Number(val).toFixed(2)}`)
+    return { handled: true, ok: true, say: parts.length ? `心情：${parts.join('，')}` : '情绪读不出来。' }
+  }
+
+  if (name === '承诺') {
+    const promise = await import('./promise.js')
+    const list = await promise.list?.({ cfg }) ?? null
+    const items = Array.isArray(list?.data?.items) ? list.data.items : []
+    if (!items.length) return { handled: true, ok: true, say: '我这边没有还挂着的承诺。' }
+    const lines = [`还答应着 ${items.length} 件事：`]
+    for (const [i, p] of items.slice(0, 10).entries()) {
+      lines.push(`  ${i + 1}. ${String(p.text ?? '').slice(0, 50)}${p.dueAt ? `（${new Date(p.dueAt).toLocaleDateString()} 前）` : ''}`)
+    }
+    return { handled: true, ok: true, say: lines.join('\n') }
+  }
+
+  // #兑现 <序号>
+  const idx = Number(String(args ?? '').trim())
+  if (!Number.isInteger(idx) || idx < 1) {
+    return { handled: true, ok: false, code: 'bad_request', say: '用法：#兑现 <序号>（先用 #承诺 看序号）' }
+  }
+  const promise = await import('./promise.js')
+  const list = await promise.list?.({ cfg }) ?? null
+  const items = Array.isArray(list?.data?.items) ? list.data.items : []
+  const target = items[idx - 1]
+  if (!target) return { handled: true, ok: false, code: 'not_found', say: `没有第 ${idx} 条承诺。` }
+  const r = await promise.close?.({ id: target.id, ok: true, cfg }) ?? { ok: false, error: 'promise 没有 close' }
+  if (!r?.ok) return { handled: true, ok: false, code: r?.code, say: `没标成：${r?.error ?? '未知原因'}` }
+  return { handled: true, ok: true, say: `办完了：${String(target.text ?? '').slice(0, 40)}` }
+}
+
+/** 画图 / 语音：交给能力层，不在命令层重写业务 */
+async function runCapability(name, args, req) {
+  const ev = req.ev ?? {}
+  const cfg = req.cfg ?? {}
+  const text = String(args ?? '').trim()
+
+  if (name === '画') {
+    if (!text) return { handled: true, ok: false, code: 'bad_request', say: '用法：#画 <想画什么>' }
+    const { draw } = await import('../capability/draw.js')
+    const r = await draw({ text, cfg, ev, scene: ev.scene })
+    if (!r?.ok) {
+      return { handled: true, ok: false, code: r?.code, say: `画不出来：${r?.error ?? r?.diag?.say ?? '未知原因'}` }
+    }
+    // 图交给上层发（命令层只负责跑）
+    return { handled: true, ok: true, say: r.data?.say ?? '画好了。', media: r.data?.media ?? null }
+  }
+
+  if (name === '画状态') {
+    const { status } = await import('../capability/queue.js')
+    const st = typeof status === 'function' ? await status() : null
+    return {
+      handled: true,
+      ok: true,
+      say: st ? `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}` : '画图队列还没起来。',
+    }
+  }
+
+  if (name === '画历史') {
+    const { history } = await import('../capability/draw.js')
+    const h = typeof history === 'function' ? await history({ cfg, limit: 8 }) : null
+    const items = Array.isArray(h?.data?.items) ? h.data.items : []
+    if (!items.length) return { handled: true, ok: true, say: '还没画过。' }
+    const lines = ['最近画过：']
+    for (const [i, it] of items.entries()) {
+      lines.push(`  ${i + 1}. ${String(it.text ?? '').slice(0, 40)}  ${it.at ? new Date(it.at).toLocaleString() : ''}`)
+    }
+    return { handled: true, ok: true, say: lines.join('\n') }
+  }
+
+  // 语音 / 说话
+  if (!text) return { handled: true, ok: false, code: 'bad_request', say: `用法：#${name} <要念的话>` }
+  return { handled: true, ok: true, say: '', voice: text }
+}
+
+/** 群管理 / 点赞 / 戳 / 名册：一律要主人或管理员 */
+async function runAdmin(name, args, req) {
+  const ev = req.ev ?? {}
+  const cfg = req.cfg ?? {}
+  const actor = req.actor ?? null // 连接层对象，由上层注入
+
+  const isOwner = requireOwner(ev, cfg)
+  // 群里 sender.role 是 owner/admin 也算有权限
+  const role = String(ev.senderRole ?? '')
+  const hasGroupPower = role === 'owner' || role === 'admin'
+  if (!isOwner && !hasGroupPower) {
+    return { handled: true, ok: false, code: 'not-allowed', say: '这个要管理员才能用。' }
+  }
+  if (!actor) {
+    return { handled: true, ok: false, code: 'not_configured', say: '通道能力还没接上。' }
+  }
+
+  const argv = String(args ?? '').trim().split(/\s+/).filter(Boolean)
+  const groupId = String(ev.scope ?? '').startsWith('group:') ? String(ev.scope).slice(6) : null
+
+  switch (name) {
+    case '撤回': {
+      const id = argv[0]
+      if (!id) return { handled: true, ok: false, code: 'bad_request', say: '用法：#撤回 <消息号>' }
+      const r = await actor.recall(id)
+      return { handled: true, ok: r.ok, code: r.code, say: r.ok ? '撤了。' : `撤不了：${r.error}` }
+    }
+    case '禁言': {
+      const uid = argv[0]
+      if (!uid || !groupId) return { handled: true, ok: false, code: 'bad_request', say: '用法：#禁言 <QQ号> [秒]（只能在群里用）' }
+      const sec = Number(argv[1]) || 600
+      const r = await actor.admin('ban', { group_id: Number(groupId), user_id: Number(uid), duration: sec })
+      return { handled: true, ok: r.ok, code: r.code, say: r.ok ? `禁言 ${sec} 秒。` : `没禁成：${r.error}` }
+    }
+    case '解禁': {
+      const uid = argv[0]
+      if (!uid || !groupId) return { handled: true, ok: false, code: 'bad_request', say: '用法：#解禁 <QQ号>' }
+      const r = await actor.admin('ban', { group_id: Number(groupId), user_id: Number(uid), duration: 0 })
+      return { handled: true, ok: r.ok, code: r.code, say: r.ok ? '解开了。' : `没解开：${r.error}` }
+    }
+    case '踢': {
+      const uid = argv[0]
+      if (!uid || !groupId) return { handled: true, ok: false, code: 'bad_request', say: '用法：#踢 <QQ号>（只能在群里用）' }
+      const r = await actor.admin('kick', { group_id: Number(groupId), user_id: Number(uid), reject_add_request: false })
+      return { handled: true, ok: r.ok, code: r.code, say: r.ok ? '踢了。' : `没踢成：${r.error}` }
+    }
+    case '赞': {
+      const uid = argv[0] || ev.who
+      const r = await actor.like(uid, 5)
+      return { handled: true, ok: r.ok, code: r.code, say: r.ok ? '赞了。' : `没赞成：${r.error}` }
+    }
+    case '戳': {
+      const uid = argv[0] || ev.who
+      const r = await actor.poke(uid, groupId)
+      return { handled: true, ok: r.ok, code: r.code, say: r.ok ? '戳了。' : `没戳成：${r.error}` }
+    }
+    case '群成员': {
+      if (!groupId) return { handled: true, ok: false, code: 'bad_request', say: '只能在群里用。' }
+      const r = await actor.roster('members', groupId)
+      const list = Array.isArray(r.data) ? r.data : []
+      if (!r.ok) return { handled: true, ok: false, code: r.code, say: `查不到：${r.error}` }
+      const lines = [`本群 ${list.length} 人：`]
+      for (const m of list.slice(0, 15)) {
+        lines.push(`  ${m.user_id} ${m.card || m.nickname || ''}${m.role && m.role !== 'member' ? `（${m.role}）` : ''}`)
+      }
+      if (list.length > 15) lines.push(`  …还有 ${list.length - 15} 人`)
+      return { handled: true, ok: true, say: lines.join('\n') }
+    }
+    case '群列表': {
+      const r = await actor.roster('groups')
+      const list = Array.isArray(r.data) ? r.data : []
+      if (!r.ok) return { handled: true, ok: false, code: r.code, say: `查不到：${r.error}` }
+      const lines = [`我在 ${list.length} 个群：`]
+      for (const g of list.slice(0, 20)) lines.push(`  ${g.group_id} ${g.group_name ?? ''}`)
+      return { handled: true, ok: true, say: lines.join('\n') }
+    }
+    default:
+      return { handled: true, ok: false, code: 'not_implemented', say: `#${name} 还没实现。` }
+  }
+}
+
+/* ---------------- 自检 ---------------- */
 export async function selfTest() {
   const cases = []
   const c = (name, pass, got) => cases.push({ name, pass, got })
@@ -243,6 +582,53 @@ export async function selfTest() {
   {
     const r = await dispatch({ ev: { text: '#拉黑他' }, cfg: {} })
     c('未知命令回帮助', r.handled === true && r.ok === false && /#帮助|命令/.test(r.say), r.say)
+  }
+
+  // ---- 命令表完整性 ----
+  {
+    c('命令表至少 25 条（对齐旧版主要功能）', COMMANDS.length >= 25, String(COMMANDS.length))
+    // 每条命令都要有 usage 和 desc，否则帮助里会出现空白行
+    const bad = COMMANDS.filter((x) => !x.usage || !x.desc)
+    c('每条命令都有用法和说明', bad.length === 0, bad.map((x) => x.name).join(','))
+    // 名字不能重复，否则 parse 会永远命中第一条
+    const names = COMMANDS.map((x) => x.name)
+    c('命令名不重复', new Set(names).size === names.length)
+  }
+
+  // ---- 新命令能被 parse 认出 ----
+  {
+    for (const n of ['记得', '忘掉', '记忆', '人设', '心情', '承诺', '兑现', '画', '画状态', '语音', '说话', '撤回', '禁言', '踢', '赞', '戳', '群成员', '群列表', '诊断', '版本']) {
+      c(`#${n} 能被认出`, parse(`#${n}`).ok === true && parse(`#${n}`).name === n, parse(`#${n}`).code)
+    }
+  }
+
+  // ---- 权限：群管理命令对陌生人必须拒 ----
+  {
+    const cfg = { roles: { owners: ['boss'] }, scope: { enforce: true } }
+    for (const n of ['撤回', '禁言', '踢', '群成员', '群列表']) {
+      const r = await dispatch({ ev: { text: `#${n} 123`, who: 'stranger', scope: 'group:1' }, cfg })
+      c(`#${n} 陌生人用不了`, r.ok === false && r.code === 'not-allowed', r.code)
+    }
+    // 主人也要有人接才能用 —— 没接上要明确说，不能假装做了
+    const r = await dispatch({ ev: { text: '#撤回 1', who: 'boss', scope: 'group:1' }, cfg, actor: null })
+    c('接了但通道没上时明确说', r.ok === false && r.code === 'not_configured', r.code)
+  }
+
+  // ---- 诊断只有主人能看 ----
+  {
+    const cfg = { roles: { owners: ['boss'] } }
+    const other = await dispatch({ ev: { text: '#诊断', who: 'x' }, cfg })
+    c('#诊断 挡住非主人', other.ok === false && other.code === 'not-allowed', other.code)
+    const mine = await dispatch({ ev: { text: '#诊断', who: 'boss' }, cfg, actor: null })
+    c('#诊断 主人能看（即使通道没接）', mine.handled === true, mine.say)
+  }
+
+  // ---- 语音命令把要说的话带回上层 ----
+  {
+    const r = await dispatch({ ev: { text: '#语音 在的呀', who: 'u' }, cfg: { scope: { enforce: false } } })
+    c('语音命令带回要念的文本', r.ok === true && r.voice === '在的呀', JSON.stringify(r).slice(0, 80))
+    const empty = await dispatch({ ev: { text: '#语音', who: 'u' }, cfg: { scope: { enforce: false } } })
+    c('语音没给内容时提示用法', empty.ok === false && /用法/.test(empty.say ?? ''), empty.say)
   }
 
   return { ok: cases.every((x) => x.pass), cases }

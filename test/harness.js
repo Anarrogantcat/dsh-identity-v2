@@ -4376,6 +4376,162 @@ export async function stage30Test() {
   return all
 }
 
+/**
+ * 阶段 31：QQ 通道 15 项能力对齐旧版。
+ *
+ * 这一阶段守的是「说支持就真的支持」。
+ * 旧版把能力表按模式硬编码成 15/15 全绿，NapCat 关了什么都不变；
+ * 这里每一条都要能指到真实的解析或 API 调用。
+ */
+export async function stage31Test() {
+  console.log('\n[阶段 31 验收] QQ 通道 15 项能力')
+  const h = await createHarness()
+  let all = true
+  const qq = await import('../channels/qq.js')
+  const commands = await import('../core/commands.js')
+
+  const SELF = '690618714'
+
+  /* ---- 1 群全量消息 + 群名片 ---- */
+  {
+    const p = qq.parseRaw({
+      post_type: 'message', message_type: 'group', group_id: 830148935,
+      user_id: 1368695212, self_id: SELF, time: 1796476500,
+      sender: { user_id: 1368695212, nickname: '染喵', card: '染喵老板', role: 'owner' },
+      message: [{ type: 'text', data: { text: '在吗' } }],
+    })
+    all = line(p.ok, '群消息能解析', p.error) && all
+    all = line(p.data?.senderCard === '染喵老板', '群名片取 card 优先', p.data?.senderCard) && all
+    all = line(p.data?.senderRole === 'owner', '群成员角色带上来', p.data?.senderRole) && all
+    all = line(p.data?.messageId == null, 'messageId 缺失时为 null（不编）') && all
+  }
+
+  /* ---- 2 撤回 / 戳一戳 / 表情回应 走 notice ---- */
+  {
+    // 这三个不是 message 事件，parseRaw 必须拒；真正处理在 qq-link 的 onNotice
+    for (const t of ['group_recall', 'poke', 'group_msg_emoji_like']) {
+      const p = qq.parseRaw({ post_type: 'notice', notice_type: t, group_id: 1, user_id: 2 })
+      all = line(p.ok === false, `${t} 不算消息（交给 onNotice）`, p.error) && all
+    }
+  }
+
+  /* ---- 3 图片 / 语音 / 表情：以前全被丢，现在要进 text 占位 ---- */
+  {
+    const p = qq.parseRaw({
+      post_type: 'message', message_type: 'group', group_id: 1, user_id: 2, self_id: SELF,
+      message: [
+        { type: 'text', data: { text: '看这个' } },
+        { type: 'image', data: { file: 'a.jpg' } },
+        { type: 'record', data: { file: 'b.silk' } },
+        { type: 'face', data: { id: '14' } },
+      ],
+    })
+    all = line(p.ok, '带媒体的消息能进来') && all
+    all = line(/\[图片\]/.test(p.data.text), '图在正文里留了占位', p.data.text) && all
+    all = line(/\[语音\]/.test(p.data.text), '语音留了占位', p.data.text) && all
+    all = line(p.data.images.length === 1 && p.data.records.length === 1, '图/语音单独也存了一份',
+      `${p.data.images.length}/${p.data.records.length}`) && all
+  }
+
+  /* ---- 4 只有图没有字：以前直接丢弃 ---- */
+  {
+    const p = qq.parseRaw({
+      post_type: 'message', message_type: 'group', group_id: 1, user_id: 2, self_id: SELF,
+      message: [{ type: 'image', data: { file: 'x.jpg' } }],
+    })
+    all = line(p.ok === true, '只发图也能进来（以前会丢）', p.error) && all
+  }
+
+  /* ---- 5 引用 / 合并转发 / 文件 / 视频 ---- */
+  {
+    const p = qq.parseRaw({
+      post_type: 'message', message_type: 'group', group_id: 1, user_id: 2, self_id: SELF,
+      message: [
+        { type: 'reply', data: { id: '999' } },
+        { type: 'text', data: { text: '这条' } },
+        { type: 'forward', data: { id: 'f1' } },
+        { type: 'file', data: { file: 'p', name: '报告.pdf', size: 100 } },
+        { type: 'video', data: { file: 'v' } },
+      ],
+    })
+    all = line(p.data?.quote?.id === '999', '引用能认出来', JSON.stringify(p.data?.quote)) && all
+    all = line(p.data?.forward?.id === 'f1', '合并转发能认出来', JSON.stringify(p.data?.forward)) && all
+    all = line(p.data?.files?.length === 1 && p.data.files[0].name === '报告.pdf', '文件能认出来') && all
+    all = line(p.data?.videos?.length === 1, '视频能认出来') && all
+    all = line(/\[引用\]/.test(p.data.text) && /\[合并转发\]/.test(p.data.text), '占位都写进正文', p.data.text) && all
+  }
+
+  /* ---- 6 引用回复 / 文件 / 视频：出站要组对段 ---- */
+  {
+    const o = qq.outbound({ text: '回你', replyTo: '999' }, { groupId: '1' })
+    all = line(o.ok && o.data.replyTo === '999', '出站带上引用 id', o.data?.replyTo) && all
+
+    const f = qq.outbound({ text: '给你', media: [{ kind: 'file', path: '/tmp/a.pdf', name: 'a.pdf' }] }, { groupId: '1' })
+    all = line(f.ok && f.data.files.length === 1, '出站文件单独成列', JSON.stringify(f.data?.files)) && all
+
+    const v = qq.outbound({ text: '看', media: [{ kind: 'video', path: '/tmp/v.mp4' }] }, { groupId: '1' })
+    all = line(v.ok && v.data.videos.length === 1, '出站视频单独成列') && all
+  }
+
+  /* ---- 7 能力表：15 项都要声明，且和旧版同名 ---- */
+  {
+    const need = ['groupAllMessages', 'groupCard', 'memberList', 'recallEvent', 'pokeEvent',
+      'mergedForwardIn', 'reactionEvent', 'quoteOut', 'voiceOut', 'fileOut', 'videoOut',
+      'groupAdmin', 'realUsage', 'stt', 'roster']
+    const missing = need.filter((k) => qq.capabilities[k] !== true)
+    all = line(missing.length === 0, '旧版 15 项能力全部声明为 true', missing.join(',')) && all
+  }
+
+  /* ---- 8 命令表对齐 ---- */
+  {
+    const r = await commands.selfTest()
+    all = line(r.ok, `指令模块 ${r.cases.length} 条自检`) && all
+    all = line(commands.COMMANDS.length >= 25, '命令数 ≥25', String(commands.COMMANDS.length)) && all
+  }
+
+  /* ---- 9 群管理命令对陌生人拒 ---- */
+  {
+    const cfg = { roles: { owners: ['boss'] }, scope: { enforce: true } }
+    const r = await commands.dispatch({ ev: { text: '#禁言 123', who: 'x', scope: 'group:1' }, cfg, actor: {} })
+    all = line(r.ok === false && r.code === 'not-allowed', '陌生人不能禁言', r.code) && all
+  }
+
+  /* ---- 10 真接到 actor 时，群管理命令会调对应方法 ---- */
+  {
+    const calls = []
+    const actor = {
+      async recall(id) { calls.push(['recall', id]); return { ok: true } },
+      async admin(op, p) { calls.push(['admin', op, p]); return { ok: true } },
+      async like() { return { ok: true } },
+      async poke() { return { ok: true } },
+      async roster() { return { ok: true, data: [] } },
+      status() { return { state: 'open', selfId: SELF } },
+      async probeCapabilities() { return { groupList: true } },
+    }
+    const cfg = { roles: { owners: ['boss'] }, scope: { enforce: true } }
+
+    const rec = await commands.dispatch({ ev: { text: '#撤回 42', who: 'boss', scope: 'group:1' }, cfg, actor })
+    all = line(rec.ok === true && calls.some((c) => c[0] === 'recall' && c[1] === '42'), '撤回真的调了 recall', JSON.stringify(calls)) && all
+
+    calls.length = 0
+    const ban = await commands.dispatch({ ev: { text: '#禁言 123 600', who: 'boss', scope: 'group:1' }, cfg, actor })
+    all = line(ban.ok === true && calls.some((c) => c[0] === 'admin' && c[1] === 'ban'), '禁言真的调了 admin(ban)', JSON.stringify(calls)) && all
+  }
+
+  /* ---- 11 诊断能报出能力和状态 ---- */
+  {
+    const actor = {
+      status() { return { state: 'open', selfId: SELF, attempts: 0, backlog: 0 } },
+      async probeCapabilities() { return { canSendImage: true, canSendRecord: false } },
+    }
+    const r = await commands.dispatch({ ev: { text: '#诊断', who: 'boss' }, cfg: { roles: { owners: ['boss'] } }, actor })
+    all = line(/open/.test(r.say ?? ''), '诊断报出连接状态', r.say?.slice(0, 60)) && all
+    all = line(/canSendRecord/.test(r.say ?? ''), '诊断报出不可用的能力', r.say?.slice(0, 80)) && all
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4445,6 +4601,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage29'
                                       : process.argv.includes('--stage30')
                                         ? 'stage30'
+                                      : process.argv.includes('--stage31')
+                                        ? 'stage31'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4477,6 +4635,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage28') ok = (await stage28Test()) && ok
   if (mode === 'stage29') ok = (await stage29Test()) && ok
   if (mode === 'stage30') ok = (await stage30Test()) && ok
+  if (mode === 'stage31') ok = (await stage31Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

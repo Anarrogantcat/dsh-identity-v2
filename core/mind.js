@@ -325,10 +325,18 @@ async function handleInner(raw, opts = {}) {
   //      而 #绑定 正是他摆脱被拦的唯一途径。把指令放后面 = 永远绑不上。
   //      指令是确定的，不走模型、不写记忆、不改情绪。
   try {
-    const cmd = await commands.dispatch({ ev, cfg, save: saveConfig, now: at })
+    // actor = 连接层对象。命令里要用（撤回/禁言/名册这些必须真调 OneBot）。
+    // 由上层通过 opts.actor 注入 —— core 不 import channels，只收一个长得像连接的接口。
+    const cmd = await commands.dispatch({ ev, cfg, save: saveConfig, now: at, actor: opts.actor ?? null })
     if (cmd.handled) {
       void audit('reply.out', { scope: ev.scope, cmd: String(cmd.code ?? 'ok'), eventClass: 'decision' })
-      const made = makeReply({ text: cmd.say })
+      // 命令可能带回媒体（#画 出图）或语音（#语音），一并交给上层
+      const made = makeReply({
+        text: cmd.say ?? '',
+        media: Array.isArray(cmd.media) ? cmd.media : [],
+        voice: cmd.voice ?? null,
+      })
+      // makeReply 对「既没字也没媒体」返回 empty —— 那种情况就是真的不说话
       return { ok: true, data: made.ok ? made.data : null }
     }
   } catch (err) {

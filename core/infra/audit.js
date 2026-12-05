@@ -67,6 +67,8 @@ export const REGISTERED_EVENTS = Object.freeze({
   'boot': 'decision',
   'transport.status': 'noise',
   'transport.offline': 'noise',
+  // 撤回 / 戳一戳 / 表情回应 这类 notice。不进业务流，但要能查。
+  'transport.notice': 'noise',
   'draw.request': 'decision',
   'draw.ok': 'state-change',
   'draw.fail': 'decision',

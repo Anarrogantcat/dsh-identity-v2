@@ -549,7 +549,9 @@ async function handleOne(ev) {
   const logger = ctxLogger
   try {
     const { handle } = await import('./core/mind.js')
-    const r = await handle(ev, {})
+    // actor 交给命令层：撤回/禁言/名册这些得真调 OneBot。
+    // core 不 import channels，只收一个"长得像连接"的对象。
+    const r = await handle(ev, { actor: activeLink })
 
     // data 为 null 是合法的「不说话」：被白名单拦、意图判断为不回、空回复
     if (!r?.ok) {
@@ -594,6 +596,51 @@ async function handleOne(ev) {
 }
 
 /**
+ * notice 事件：撤回 / 戳一戳 / 表情回应。
+ *
+ * 这些不是"消息"，不进 mind 的 Event 管道 —— 保持 core 不认识 QQ 事件类型。
+ * 但它们需要被知道，否则：
+ *   别人撤回了她说的话 → 她还当那条在
+ *   有人戳她 → 一点反应都没有
+ *
+ * 处理策略：记审计（可查），戳一戳回一个"被戳"的轻量反应（可选，配置控制）。
+ */
+async function handleNotice(n) {
+  const logger = ctxLogger
+  try {
+    const scene = n.groupId ? `group:${n.groupId}` : (n.userId ? `dm:${n.userId}` : '')
+    void audit('transport.notice', {
+      kind: n.kind,
+      sub: n.subType,
+      scope: scene,
+      target: n.targetId ?? null,
+      operator: n.operatorId ?? null,
+      eventClass: 'noise',
+    })
+
+    // 戳一戳：她在被戳时轻轻理一下。默认开着，但只在群里/私聊都可能触发。
+    if (n.kind === 'poke' || n.kind === 'friend_poke' || n.subType === 'poke') {
+      const me = String(activeLink?.status?.()?.selfId ?? '')
+      const targetIsMe = n.targetId != null && me && String(n.targetId) === me
+      if (!targetIsSelf(n, me) && !targetIsMe) return
+      const reply = n.groupId ? { groupId: n.groupId } : { userId: n.userId }
+      if (reply.userId || reply.groupId) {
+        await activeLink?.send?.({ text: '戳我干嘛。' }, reply)
+      }
+    }
+  } catch (err) {
+    logger?.error?.('[identity] 处理 notice 抛错：', String(err?.message ?? err))
+  }
+}
+
+/** 戳一戳的目标是不是她自己（OneBot 各家字段不太一致，两种情况都认） */
+function targetIsSelf(n, me) {
+  if (!me) return false
+  if (n.targetId != null && String(n.targetId) === me) return true
+  return false
+}
+
+/**
  * 插件入口。
  *
  * @param {object} ctx
@@ -628,7 +675,7 @@ export async function apply(ctx, config = {}) {
   try {
     const { bootstrap } = await import('./core/bootstrap.js')
     ctxLogger = logger
-    const b = await bootstrap({ logger, onEvent: handleOne })
+    const b = await bootstrap({ logger, onEvent: handleOne, onNotice: handleNotice })
     // 让回调用得上这条连接，才能把回复发回去
     activeLink = b.link ?? null
 

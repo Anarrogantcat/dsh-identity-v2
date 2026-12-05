@@ -134,6 +134,10 @@ export async function bootstrap(opts = {}) {
           heartbeatMs: qq.heartbeatMs,
           maxBacklog: qq.maxBacklog,
           onEvent: opts.onEvent ?? (() => {}),
+          onNotice: opts.onNotice ?? ((n) => {
+            // 没接上层时至少记一笔，别让撤回/戳一戳这些彻底消失在黑洞里
+            void audit('transport.notice', { kind: n.kind, scope: n.groupId ? `group:${n.groupId}` : (n.userId ? `dm:${n.userId}` : ''), eventClass: 'noise' })
+          }),
           onStatus: (s) => {
             // 状态变化记审计，但失败不影响连接
             void audit('transport.status', { ...s, eventClass: 'noise' })

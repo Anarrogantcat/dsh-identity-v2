@@ -41,15 +41,24 @@ export function parseRaw(raw = {}) {
   if (isGroup && !groupId) return { ok: false, error: '群消息缺 group_id' }
   if (!isGroup && !userId) return { ok: false, error: '私聊缺 user_id' }
 
-  // 文本抽取：onebot 的 message 可能是字符串或段数组
-  const text = extractText(raw.message ?? raw.raw_message ?? '')
-  if (!text.trim()) return { ok: false, error: '空消息' }
-
-  // 是否叫到她的名字 / @ 她
   const selfId = raw.self_id != null ? String(raw.self_id) : null
-  const atSelf = Array.isArray(raw.message)
-    ? raw.message.some((seg) => seg?.type === 'at' && String(seg?.data?.qq) === selfId)
-    : false
+
+  // 整条消息按段解析：文字 + 图 + 语音 + 表情 + 引用 + 合并转发 + 文件 + 视频
+  // 旧版只抽 text，其余全丢 —— 她于是「看不见图，也不知道有人引用了一条消息」。
+  const parsed = parseMessage(raw.message ?? raw.raw_message ?? '', selfId)
+  const text = parsed.text
+
+  // 允许「只有图/只有语音」的消息进来：
+  // 以前只要 text 为空就整条丢掉，群里发张图 @ 她，她完全不知道有人叫她。
+  const hasNonText = parsed.images.length > 0 || parsed.records.length > 0 ||
+    parsed.files.length > 0 || parsed.videos.length > 0 || parsed.faces.length > 0 ||
+    parsed.forward != null
+  if (!text.trim() && !hasNonText) return { ok: false, error: '空消息' }
+
+  // 群名片：sender.card 优先（群昵称），退 nickname
+  const card = raw.sender?.card != null ? String(raw.sender.card) : ''
+  const nick = raw.sender?.nickname != null ? String(raw.sender.nickname) : ''
+  const senderRole = raw.sender?.role != null ? String(raw.sender.role) : ''
 
   return {
     ok: true,
@@ -61,8 +70,24 @@ export function parseRaw(raw = {}) {
       text,
       at: Number(raw.time) ? Number(raw.time) * 1000 : Date.now(),
       source: 'chat',
-      mentionsMe: atSelf,
+      mentionsMe: parsed.atSelf,
       toMe: false, // 由调用方结合白名单判定，通道不猜
+
+      // ---- 新增能力位（对齐旧版 15 项）----
+      messageId: raw.message_id != null ? String(raw.message_id) : null,
+      senderName: card || nick || null,
+      senderCard: card || null,
+      senderNick: nick || null,
+      senderRole: senderRole || null, // owner / admin / member
+      images: parsed.images,
+      records: parsed.records,
+      faces: parsed.faces,
+      files: parsed.files,
+      videos: parsed.videos,
+      quote: parsed.reply ? { id: parsed.reply.id } : null,
+      forward: parsed.forward,
+      segments: parsed.segments.length,
+
       raw,
     },
   }
@@ -71,6 +96,129 @@ export function parseRaw(raw = {}) {
 /**
  * 从 onebot 的 message 里抽纯文本。
  * @param {string|Array} message
+ */
+/**
+ * 解析整条消息的所有段。
+ *
+ * 旧版只抽 text 段，其余全丢 —— 于是「她只看得见纯文字」：
+ * 图、语音、表情、@、引用、合并转发全部视而不见。
+ * 这一版把每一段都留下来，并且给出**人能读的占位文本**，
+ * 这样模型至少知道「这里有一张图」「这里引用了一条消息」。
+ *
+ * @returns {{text:string, segments:object[], atSelf:boolean, images:object[], records:object[],
+ *            faces:object[], reply:object|null, forward:object|null, files:object[], videos:object[]}}
+ */
+export function parseMessage(message, selfId = null) {
+  const out = {
+    text: '',
+    segments: [],
+    atSelf: false,
+    images: [],
+    records: [],
+    faces: [],
+    reply: null,
+    forward: null,
+    files: [],
+    videos: [],
+  }
+
+  if (typeof message === 'string') {
+    out.text = message
+    return out
+  }
+  if (!Array.isArray(message)) return out
+
+  const soft = [] // 非文字段的占位描述，拼进 text 让模型看得见
+  for (const seg of message) {
+    if (!seg || typeof seg !== 'object') continue
+    const type = String(seg.type ?? '')
+    const d = seg.data ?? {}
+    out.segments.push({ type, data: d })
+
+    switch (type) {
+      case 'text':
+        out.text += String(d.text ?? '')
+        break
+      case 'at':
+        if (selfId != null && String(d.qq) === String(selfId)) {
+          out.atSelf = true
+        } else if (String(d.qq) === 'all') {
+          soft.push('[@全体]')
+        } else {
+          soft.push(`[@${String(d.qq ?? '')}]`)
+        }
+        break
+      case 'image': {
+        out.images.push({ file: String(d.file ?? ''), url: String(d.url ?? ''), sub: String(d.sub_type ?? '') })
+        soft.push(d.sub_type === '1' ? '[表情]' : '[图片]')
+        break
+      }
+      case 'record':
+      case 'voice': {
+        out.records.push({ file: String(d.file ?? ''), url: String(d.url ?? ''), text: String(d.text ?? '') })
+        soft.push('[语音]')
+        break
+      }
+      case 'face': {
+        out.faces.push({ id: String(d.id ?? '') })
+        soft.push('[表情]')
+        break
+      }
+      case 'mface': {
+        out.faces.push({ id: String(d.emoji_id ?? ''), summary: String(d.summary ?? '') })
+        soft.push(`[表情:${String(d.summary ?? '')}]`)
+        break
+      }
+      case 'reply': {
+        out.reply = { id: String(d.id ?? '') }
+        soft.push('[引用]')
+        break
+      }
+      case 'forward': {
+        out.forward = { id: String(d.id ?? '') }
+        soft.push('[合并转发]')
+        break
+      }
+      case 'node': {
+        // 合并转发的内联形式
+        out.forward = out.forward ?? { inline: true, nodes: [] }
+        out.forward.nodes.push(d)
+        soft.push('[合并转发]')
+        break
+      }
+      case 'file': {
+        out.files.push({ file: String(d.file ?? ''), name: String(d.name ?? ''), size: Number(d.size) || 0 })
+        soft.push(`[文件:${String(d.name ?? '')}]`)
+        break
+      }
+      case 'video': {
+        out.videos.push({ file: String(d.file ?? ''), url: String(d.url ?? '') })
+        soft.push('[视频]')
+        break
+      }
+      case 'poke': {
+        soft.push('[戳一戳]')
+        break
+      }
+      case 'json':
+      case 'xml':
+        soft.push('[卡片消息]')
+        break
+      default:
+        // 不认识的段：留个占位，别装作没发生
+        if (type) soft.push(`[${type}]`)
+        break
+    }
+  }
+
+  // 非文字段接在正文后面。用空格隔开，避免和正文黏在一起念不清。
+  if (soft.length) out.text = `${out.text}${out.text ? ' ' : ''}${soft.join(' ')}`.trim()
+  return out
+}
+
+/**
+ * 只取文字（兼容旧调用方）。
+ * 新代码请用 parseMessage —— 它连图/语音/引用一起带出来。
  */
 export function extractText(message) {
   if (typeof message === 'string') return message
@@ -130,20 +278,32 @@ export function outbound(reply = {}, where = {}) {
     : { type: 'private', id: String(where.userId ?? '') }
   if (!target.id) return { ok: false, code: 'not_allowed', error: '没有发送目标' }
 
-  // OneBot v11 的图片段格式：
-  //   [{ type:'image', data:{ file:'base64://...' } }]  或  data:{ path } / data:{ url }
-  // 统一转成 file 字段，交给连接层组装
+  /**
+   * 媒体段统一处理。图片走 base64，文件/视频优先走路径或 URL
+   * （Base64 传大文件会撑爆 WS 帧，NapCat 那边也会拒）。
+   */
+  const toBase64 = (bytes) => {
+    const b = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
+    return `base64://${b.toString('base64')}`
+  }
+
   const images = media
     .filter((m) => m && (m.kind === 'image' || m.type === 'image'))
     .map((m) => {
-      // 有 bytes 就转 base64（本地文件发不出去，QQ 那边要的是数据或可访问地址）
-      if (m.bytes) {
-        const b = Buffer.isBuffer(m.bytes) ? m.bytes : Buffer.from(m.bytes)
-        return `base64://${b.toString('base64')}`
-      }
-      // 没有字节时退到路径/URL：让连接层自己想办法（本机部署常见）
+      if (m.bytes) return toBase64(m.bytes)
       return String(m.path ?? m.url ?? '')
     })
+    .filter(Boolean)
+
+  // 文件与视频：只认路径/URL。没有就不发，不假装发了。
+  const files = media
+    .filter((m) => m && (m.kind === 'file' || m.type === 'file'))
+    .map((m) => ({ file: String(m.path ?? m.url ?? ''), name: String(m.name ?? '') }))
+    .filter((f) => f.file)
+
+  const videos = media
+    .filter((m) => m && (m.kind === 'video' || m.type === 'video'))
+    .map((m) => String(m.path ?? m.url ?? ''))
     .filter(Boolean)
 
   return {
@@ -155,20 +315,54 @@ export function outbound(reply = {}, where = {}) {
       parts: Array.isArray(reply.parts) && reply.parts.length ? reply.parts : (text ? [text] : []),
       // 图单独给一份，连接层按顺序「先图后字」或「先字后图」都行
       images,
+      files,
+      videos,
       // 要念的话。合成在连接层做（那里才知道 QQ 要 silk 还是 wav）
       voice: voice || null,
-      replyTo: reply.replyTo ?? null,
+      // 引用回复：带上就发 reply 段
+      replyTo: reply.replyTo ?? where.replyTo ?? null,
+      // 表情回应（给这条消息贴表情）
+      reactTo: reply.reactTo ?? null,
+      reactCode: reply.reactCode ?? null,
+      // 合并转发：节点数组，连接层组 forward 段
+      forwardNodes: Array.isArray(reply.forwardNodes) ? reply.forwardNodes : null,
     },
   }
 }
 
-/** 通道能力：QQ 支持图片和语音（语音要本机合成，见 core/voice.js） */
+/**
+ * 通道能力：对齐旧版 15 项。
+ *
+ * 每一项在这里写 true，就必须在 qq-link.js 里真有对应的 API 调用 ——
+ * 旧版把这张表写成「按模式硬编码」，NapCat 关了什么它也不会变，
+ * 面板显示 15/15 全绿但实际用不了。这里宁可据实写。
+ */
 export const capabilities = Object.freeze({
   ...defaultCapabilities(),
   images: true,
   voice: true,
   recall: true,
-  react: false,
+  react: true,
+
+  // ---- 与旧版 capabilities.js 对齐的 15 项 ----
+  groupAllMessages: true, // 群全量消息
+  groupCard: true, // 群名片（sender.card）
+  memberList: true, // 群成员列表
+  recallEvent: true, // 撤回事件
+  pokeEvent: true, // 戳一戳
+  mergedForwardIn: true, // 合并转发（入）
+  reactionEvent: true, // 表情回应事件
+  quoteOut: true, // 引用回复（出）
+  voiceOut: true, // 语音发送（出）
+  fileOut: true, // 文件发送
+  videoOut: true, // 视频发送
+  groupAdmin: true, // 群管理
+  realUsage: true, // 真实用量
+  stt: true, // 语音转写
+  roster: true, // 名册（群/好友列表）
+
+  // 合并转发（出）
+  mergedForwardOut: true,
 })
 
 /** 适配器对象（交给 registry.registerChannel） */

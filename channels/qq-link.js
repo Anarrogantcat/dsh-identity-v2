@@ -29,6 +29,32 @@ export const STATE = Object.freeze({
 const ACTIONS = Object.freeze({
   sendGroup: 'send_group_msg',
   sendPrivate: 'send_private_msg',
+  sendGroupForward: 'send_group_forward_msg',
+  sendPrivateForward: 'send_private_forward_msg',
+  sendLike: 'send_like',
+  setEmojiLike: 'set_msg_emoji_like',
+  deleteMsg: 'delete_msg',
+  getMsg: 'get_msg',
+  getForwardMsg: 'get_forward_msg',
+  getGroupMemberInfo: 'get_group_member_info',
+  getGroupMemberList: 'get_group_member_list',
+  getGroupList: 'get_group_list',
+  getFriendList: 'get_friend_list',
+  getGroupInfo: 'get_group_info',
+  getStrangerInfo: 'get_stranger_info',
+  setGroupBan: 'set_group_ban',
+  setGroupKick: 'set_group_kick',
+  setGroupWholeBan: 'set_group_whole_ban',
+  setGroupCard: 'set_group_card',
+  setGroupName: 'set_group_name',
+  uploadGroupFile: 'upload_group_file',
+  uploadPrivateFile: 'upload_private_file',
+  setRestart: 'set_restart',
+  getImage: 'get_image',
+  getRecord: 'get_record',
+  getCookies: 'get_cookies',
+  canSendImage: 'can_send_image',
+  canSendRecord: 'can_send_record',
 })
 
 /**
@@ -56,6 +82,8 @@ export function createLink(opts = {}) {
   const logger = opts.logger ?? console
   const onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {}
   const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {}
+  /** 撤回 / 戳一戳 / 表情回应这类 notice：不是"消息"，走单独回调 */
+  const onNotice = typeof opts.onNotice === 'function' ? opts.onNotice : () => {}
   const wsImpl = opts.wsImpl ?? globalThis.WebSocket
   const now = opts.now ?? (() => Date.now())
 
@@ -150,6 +178,35 @@ export function createLink(opts = {}) {
     if (msg.post_type === 'meta_event') {
       if (msg.meta_event_type === 'lifecycle') {
         logger.log?.('[qq-link] 生命周期：', msg.sub_type)
+      }
+      return
+    }
+
+    // 2.5) notice 事件：撤回 / 戳一戳 / 表情回应 / 群成员变动
+    //
+    // v2 以前完全不管这些，于是：
+    //   别人撤回了一条她说过的消息 → 她还当那条在
+    //   有人戳她 → 她一点反应都没有
+    //   有人给她贴表情 → 不知道
+    // 这些不进核心的 Event 管道（它们不是"消息"），而是走单独的回调，
+    // 由上层决定要不要理 —— 保持 core 不认识 QQ 事件类型这条铁律。
+    if (msg.post_type === 'notice') {
+      const kind = String(msg.notice_type ?? msg.sub_type ?? '')
+      const n = {
+        kind,
+        subType: String(msg.sub_type ?? ''),
+        groupId: msg.group_id != null ? String(msg.group_id) : null,
+        userId: msg.user_id != null ? String(msg.user_id) : null,
+        operatorId: msg.operator_id != null ? String(msg.operator_id) : null,
+        targetId: msg.target_id != null ? String(msg.target_id) : null,
+        messageId: msg.message_id != null ? String(msg.message_id) : null,
+        at: Number(msg.time) ? Number(msg.time) * 1000 : Date.now(),
+        raw: msg,
+      }
+      try {
+        onNotice(n)
+      } catch (err) {
+        logger.error?.('[qq-link] onNotice 炸了：', err?.message ?? err)
       }
       return
     }
@@ -335,6 +392,8 @@ export function createLink(opts = {}) {
 
     const action = o.data.target.type === 'group' ? ACTIONS.sendGroup : ACTIONS.sendPrivate
     const images = Array.isArray(o.data.images) ? o.data.images.filter(Boolean) : []
+    const videos = Array.isArray(o.data.videos) ? o.data.videos.filter(Boolean) : []
+    const files = Array.isArray(o.data.files) ? o.data.files.filter(Boolean) : []
 
     // 语音：本机合成成 silk 再发。合成失败**不许**把整条回复吞掉 ——
     // 文字照发，只是没有声音，并且把原因带回去（调用方/审计能看到）。
@@ -370,18 +429,18 @@ export function createLink(opts = {}) {
       }
     }
 
-    let message
-    if (images.length || record) {
-      // 有媒体：组成消息段数组。文字在前、语在图前、图在后，读起来自然
-      const segs = []
-      if (o.data.text) segs.push({ type: 'text', data: { text: o.data.text } })
-      if (record) segs.push({ type: 'record', data: { file: record } })
-      for (const f of images) segs.push({ type: 'image', data: { file: f } })
-      message = segs
-    } else {
-      // 没媒体：保持旧行为，纯字符串
-      message = o.data.text
-    }
+    // 组装消息段。顺序：引用 → 文字 → 语音 → 图 → 视频
+    // 引用必须排第一，OneBot 规定 reply 段要在最前面。
+    const segs = []
+    if (o.data.replyTo) segs.push({ type: 'reply', data: { id: String(o.data.replyTo) } })
+    if (o.data.text) segs.push({ type: 'text', data: { text: o.data.text } })
+    if (record) segs.push({ type: 'record', data: { file: record } })
+    for (const f of images) segs.push({ type: 'image', data: { file: f } })
+    for (const v of videos) segs.push({ type: 'video', data: { file: v } })
+    for (const f of files) segs.push({ type: 'file', data: { file: f.file, name: f.name || undefined } })
+
+    // 只有纯文字且没有任何附加段时，保持字符串形式（老行为，最省事也最兼容）
+    const message = segs.length === 1 && segs[0].type === 'text' ? o.data.text : segs
 
     const params = {
       message,
@@ -395,8 +454,11 @@ export function createLink(opts = {}) {
       return {
         ok: true,
         data: {
-          messageId: res?.message_id ?? null,
+          messageId: res?.message_id ?? res?.message_id === 0 ? res?.message_id : null,
           images: images.length,
+          videos: videos.length,
+          files: files.length,
+          quoted: Boolean(o.data.replyTo),
           voiced: Boolean(record),
           voiceError,
           raw: res,
@@ -405,6 +467,215 @@ export function createLink(opts = {}) {
     } catch (err) {
       return { ok: false, code: 'error', error: String(err?.message ?? err) }
     }
+  }
+
+  /* ---------------- 其余能力（对齐旧版 15 项）---------------- */
+
+  /** 撤回。只能撤自己发的，或管理员撤别人的。 */
+  async function recall(messageId) {
+    try {
+      await call(ACTIONS.deleteMsg, { message_id: Number(messageId) })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 给一条消息贴表情（默认 76 = 点赞）。 */
+  async function react(messageId, code = 76) {
+    try {
+      await call(ACTIONS.setEmojiLike, { message_id: Number(messageId), emoji_id: String(code), set: true })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 点头像赞（一天有次数限制，NapCat 会拒）。 */
+  async function like(userId, times = 1) {
+    try {
+      await call(ACTIONS.sendLike, { user_id: Number(userId), times: Number(times) || 1 })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 戳一戳。需要 OneBot 实现支持 send_poke 或 group_poke。 */
+  async function poke(userId, groupId) {
+    const act = groupId ? 'group_poke' : 'friend_poke'
+    const params = groupId
+      ? { group_id: Number(groupId), user_id: Number(userId) }
+      : { user_id: Number(userId) }
+    try {
+      await call(act, params)
+      return { ok: true }
+    } catch (err) {
+      // 有些实现只认 send_poke（带 message_type），再试一次
+      try {
+        await call('send_poke', { ...params, ...(groupId ? { group_id: Number(groupId) } : {}) })
+        return { ok: true }
+      } catch {
+        return { ok: false, code: 'error', error: String(err?.message ?? err) }
+      }
+    }
+  }
+
+  /** 展开一条合并转发，拿到里面每个节点的内容。 */
+  async function forwardContent(id) {
+    try {
+      const res = await call(ACTIONS.getForwardMsg, { id: String(id) })
+      const nodes = Array.isArray(res?.messages) ? res.messages : (Array.isArray(res) ? res : [])
+      return {
+        ok: true,
+        data: nodes.map((n) => {
+          const p = n?.sender ?? {}
+          return {
+            name: String(p.card || p.nickname || ''),
+            userId: p.user_id != null ? String(p.user_id) : null,
+            time: Number(n?.time) || null,
+            text: typeof n?.message === 'string'
+              ? n.message
+              : (Array.isArray(n?.message) ? n.message.map((s) => (s?.type === 'text' ? String(s.data?.text ?? '') : `[${s?.type}]`)).join('') : ''),
+          }
+        }),
+      }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 取一条消息的原始内容（撤回事件里常要用它找回原文）。 */
+  async function messageContent(messageId) {
+    try {
+      const res = await call(ACTIONS.getMsg, { message_id: Number(messageId) })
+      return { ok: true, data: res ?? null }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 群成员列表 / 群列表 / 好友列表（名册能力）。 */
+  async function roster(kind = 'group', id) {
+    try {
+      if (kind === 'members') {
+        const res = await call(ACTIONS.getGroupMemberList, { group_id: Number(id) })
+        return { ok: true, data: Array.isArray(res) ? res : [] }
+      }
+      if (kind === 'friends') {
+        const res = await call(ACTIONS.getFriendList, {})
+        return { ok: true, data: Array.isArray(res) ? res : [] }
+      }
+      if (kind === 'groups') {
+        const res = await call(ACTIONS.getGroupList, {})
+        return { ok: true, data: Array.isArray(res) ? res : [] }
+      }
+      if (kind === 'member') {
+        // id 形如 [groupId, userId]
+        const [g, u] = Array.isArray(id) ? id : String(id).split(',')
+        const res = await call(ACTIONS.getGroupMemberInfo, { group_id: Number(g), user_id: Number(u), no_cache: false })
+        return { ok: true, data: res ?? null }
+      }
+      return { ok: false, code: 'bad_request', error: `未知名册类型：${kind}` }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 群管理：禁言 / 踢人 / 全体禁言 / 改名片 / 改群名。 */
+  async function admin(op, params = {}) {
+    const map = {
+      ban: ACTIONS.setGroupBan,
+      kick: ACTIONS.setGroupKick,
+      wholeBan: ACTIONS.setGroupWholeBan,
+      card: ACTIONS.setGroupCard,
+      rename: ACTIONS.setGroupName,
+    }
+    const action = map[op]
+    if (!action) return { ok: false, code: 'bad_request', error: `未知管理操作：${op}` }
+    try {
+      await call(action, params)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 发文件（群/私聊）。只接受本机路径或 URL。 */
+  async function sendFile(target, file, name) {
+    const isGroup = target?.groupId != null
+    const action = isGroup ? ACTIONS.uploadGroupFile : ACTIONS.uploadPrivateFile
+    const params = isGroup
+      ? { group_id: Number(target.groupId), file: String(file), name: String(name || ''), folder: '' }
+      : { user_id: Number(target.userId), file: String(file), name: String(name || '') }
+    try {
+      await call(action, params)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /** 发合并转发。nodes: [{ name, userId, text }] */
+  async function sendForward(target, nodes) {
+    if (!Array.isArray(nodes) || nodes.length === 0) {
+      return { ok: false, code: 'bad_request', error: '没有节点可转发' }
+    }
+    const messages = nodes.map((n) => ({
+      type: 'node',
+      data: {
+        name: String(n.name ?? '鲸鱼娘'),
+        uin: Number(n.userId ?? cfg.selfId ?? 0),
+        content: String(n.text ?? ''),
+      },
+    }))
+    const isGroup = target?.groupId != null
+    const action = isGroup ? ACTIONS.sendGroupForward : ACTIONS.sendPrivateForward
+    const params = isGroup
+      ? { group_id: Number(target.groupId), messages }
+      : { user_id: Number(target.userId), messages }
+    try {
+      const res = await call(action, params)
+      return { ok: true, data: { messageId: res?.message_id ?? null } }
+    } catch (err) {
+      return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /**
+   * 能力探测：问 NapCat 到底支不支持这几样。
+   *
+   * 为什么不写死：旧版把能力表按模式硬编码成 15/15 全绿，
+   * NapCat 那边关了什么它也不知道，面板看着全可用、实际发不出去。
+   * 这里真的去问，拿不到就当 false。
+   */
+  async function probeCapabilities() {
+    const out = {}
+    const safe = async (key, fn) => {
+      try {
+        const r = await fn()
+        out[key] = Boolean(r)
+      } catch {
+        out[key] = false
+      }
+    }
+    await safe('canSendImage', async () => {
+      const r = await call(ACTIONS.canSendImage, {}, 3000)
+      return r?.yes === true
+    })
+    await safe('canSendRecord', async () => {
+      const r = await call(ACTIONS.canSendRecord, {}, 3000)
+      return r?.yes === true
+    })
+    await safe('groupList', async () => {
+      const r = await call(ACTIONS.getGroupList, {}, 5000)
+      return Array.isArray(r)
+    })
+    await safe('friendList', async () => {
+      const r = await call(ACTIONS.getFriendList, {}, 5000)
+      return Array.isArray(r) || (r && typeof r === 'object')
+    })
+    return out
   }
 
   /**
@@ -468,10 +739,37 @@ export function createLink(opts = {}) {
   }
 
   function status() {
-    return { state, attempts, lastError, backlog: backlog.length, url: cfg.url ? maskUrl(cfg.url) : '' }
+    // selfId 必须带上：上层判断「有人戳的是不是我」要用它。
+    // 以前这里没给，导致所有戳一戳都被当成"戳别人"，一点反应都没有。
+    return {
+      state,
+      attempts,
+      lastError,
+      backlog: backlog.length,
+      url: cfg.url ? maskUrl(cfg.url) : '',
+      selfId: cfg.selfId || null,
+    }
   }
 
-  return { start, stop, send, status, call }
+  return {
+    start,
+    stop,
+    send,
+    status,
+    call,
+    // ---- 对齐旧版 15 项能力的接口 ----
+    recall, // 撤回
+    react, // 表情回应
+    like, // 名片赞
+    poke, // 戳一戳
+    forwardContent, // 展开合并转发
+    messageContent, // 取消息原文
+    roster, // 群/好友/成员名册
+    admin, // 群管理：ban / kick / wholeBan / card / rename
+    sendFile, // 发文件
+    sendForward, // 发合并转发
+    probeCapabilities, // 真的去问 NapCat 支持什么
+  }
 }
 
 /** 打日志时把 token 遮掉 */
