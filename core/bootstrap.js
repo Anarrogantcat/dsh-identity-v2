@@ -189,7 +189,26 @@ export async function bootstrap(opts = {}) {
       if (r?.ok === false) problems.push(`vitality tick 未注册：${r.error}`)
       else started.push('tick:vitality.sweep')
     } catch (err) {
-      problems.push(`vitality 接线失败：${String(err?.message ?? err)}`)
+      // 注意：这条消息**不要**只有 message —— 宿主的模块解析错误常带
+      // code / path / stack，只留 message 会被脱敏成「Cannot find module '[路径]'」，
+      // 什么都看不出来。把 code 和 stack 头几行一起带上，写进单独的诊断文件（不脱敏）。
+      const detail = {
+        at: Date.now(),
+        stage: 'vitality',
+        message: String(err?.message ?? err),
+        code: err?.code ?? null,
+        path: err?.path ?? null,
+        stack: String(err?.stack ?? '').split('\n').slice(0, 6).join('\n'),
+        dir: import.meta.url,
+      }
+      problems.push(`vitality 接线失败：${String(err?.message ?? err)}${err?.code ? `（code=${err.code}）` : ''}`)
+      try {
+        const { dataPath } = await import('./infra/store.js')
+        const { putJson } = await import('./infra/writequeue.js')
+        await putJson(dataPath('boot-error.json'), detail)
+      } catch {
+        /* 诊断写不下去也不能挡住启动 */
+      }
     }
 
     if (typeof sched.startScheduler === 'function') {
