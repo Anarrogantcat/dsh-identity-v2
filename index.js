@@ -78,6 +78,19 @@ import { loadConfig, saveConfig } from './core/infra/config.js'
 import { grouped, validate, toPatch, describe } from './core/settings.js'
 
 /**
+ * 当前活着的 QQ 连接 与 日志器。
+ *
+ * 为什么用模块级变量：onEvent 是个裸回调，宿主调它时不带任何上下文。
+ * 而发回消息需要连接对象 —— 这两个值在 apply() 里才有，
+ * 只能在 apply 时写进这里，回调里再读。
+ *
+ * 只有一份插件实例，不存在多连接并存的问题；
+ * 卸载时置空，避免回调拿到已经停掉的连接。
+ */
+let activeLink = null
+let ctxLogger = console
+
+/**
  * 插件 id。
  *
  * 注意这里是 **dsh-identity-v2**，不是 dsh-identity。
@@ -520,6 +533,67 @@ export function mountRoutes(ctx, opts = {}) {
 }
 
 /**
+ * 一条进来的消息 → 处理 → 发回去。
+ *
+ * 这是整条链路最后接上的一根线。
+ * 之前 bootstrap 收到的 onEvent 默认是 `() => {}`，
+ * 于是消息**全都进来了，被扔进空函数**：她不回、审计也不留痕。
+ * 这种断法最难查 —— 每一段单独看都正常，只是中间没接。
+ *
+ * 三条原则：
+ *   1 处理失败不许把连接带崩（外面包 try）
+ *   2 用回执（echo）确认真的发出去了，不靠"调用没报错"就当成功
+ *   3 回执失败要说出来，不能静默
+ */
+async function handleOne(ev) {
+  const logger = ctxLogger
+  try {
+    const { handle } = await import('./core/mind.js')
+    const r = await handle(ev, {})
+
+    // data 为 null 是合法的「不说话」：被白名单拦、意图判断为不回、空回复
+    if (!r?.ok) {
+      logger?.warn?.('[identity] 处理失败：', r?.code, r?.error)
+      return
+    }
+    if (r.data == null) return
+
+    // 发回去。通道层负责组消息段（图/语音/文字）。
+    const link = activeLink
+    if (!link || typeof link.send !== 'function') {
+      logger?.error?.('[identity] 有回复但没有可用连接，发不出去')
+      return
+    }
+
+    const m = /^(group|dm):(.+)$/.exec(String(ev.scope ?? ''))
+    if (!m) {
+      logger?.warn?.('[identity] scope 拆不开，不知道发到哪：', ev.scope)
+      return
+    }
+    const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
+
+    const sent = await link.send(r.data, where)
+    if (!sent?.ok) {
+      logger?.error?.('[identity] 发送失败：', sent?.code, sent?.error)
+      void audit('reply.fail', {
+        scope: ev.scope,
+        code: sent?.code ?? 'unknown',
+        error: String(sent?.error ?? '').slice(0, 120),
+        eventClass: 'decision',
+      })
+    }
+  } catch (err) {
+    // 处理一条消息炸了，不许把 WS 连接带崩 —— 下一条还得收
+    logger?.error?.('[identity] 处理消息抛错：', String(err?.message ?? err))
+    void audit('reply.fail', {
+      scope: ev?.scope ?? '',
+      error: String(err?.message ?? err).slice(0, 120),
+      eventClass: 'decision',
+    })
+  }
+}
+
+/**
  * 插件入口。
  *
  * @param {object} ctx
@@ -553,11 +627,18 @@ export async function apply(ctx, config = {}) {
   // 这一步会连 QQ。没配 url 就是不连，不是错误。
   try {
     const { bootstrap } = await import('./core/bootstrap.js')
-    const b = await bootstrap({ logger })
+    ctxLogger = logger
+    const b = await bootstrap({ logger, onEvent: handleOne })
+    // 让回调用得上这条连接，才能把回复发回去
+    activeLink = b.link ?? null
+
     if (b.started?.length) started.push(...b.started)
     if (b.problems?.length) problems.push(...b.problems)
     // 同上：effect 只收一个回调
-    ctx?.effect?.(() => () => b.stop?.())
+    ctx?.effect?.(() => () => {
+      activeLink = null
+      b.stop?.()
+    })
   } catch (err) {
     problems.push(`boot 失败：${err?.message ?? err}`)
   }

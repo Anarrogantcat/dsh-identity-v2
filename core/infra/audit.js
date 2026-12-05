@@ -32,6 +32,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   'promise.failed': 'state-change',
   'reply.out': 'decision',
   'reply.blocked': 'decision',
+  // 发送/处理失败。必须登记 —— 不登记就是「调了 audit 但一个字节都不写」，
+  // 而这类失败恰恰最需要留痕（消息进来了却没回出去）。
+  'reply.fail': 'decision',
   'persona.build': 'decision',
   'tick.fail': 'noise',
   'tick.catchup': 'noise',
