@@ -142,7 +142,12 @@ export async function bootstrap(opts = {}) {
         })
         const r = await link.start()
         if (r.ok) started.push('transport:qq')
-        else problems.push(`QQ 连接失败：${r.error}`)
+        else {
+          // r.error 可能是空的（连接层在某些失败路径上只给了 code）。
+          // 只写 `QQ 连接失败：` 等于什么都没说 —— 把 code 也带上，别让人猜。
+          const why = r?.error || r?.code || '未知原因'
+          problems.push(`QQ 连接失败：${why}（${String(qq.url ?? '')}）`)
+        }
       } catch (err) {
         problems.push(`QQ 连接层加载失败：${String(err?.message ?? err)}`)
       }
