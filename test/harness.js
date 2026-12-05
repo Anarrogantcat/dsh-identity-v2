@@ -1187,7 +1187,9 @@ export async function stage8Test() {
     // 发送：要真的发出去，并等 echo
     const sendP = l.send({ text: '在的' }, { groupId: '12345' })
     await new Promise((r) => setTimeout(r, 10))
-    const sentFrame = fake.sent[0]
+    // 注意：连上之后会先发一条 get_login_info 问自己的号，
+    // 所以不能取 sent[0]，要按 action 找真正的发送帧。
+    const sentFrame = fake.sent.find((x) => x?.action === 'send_group_msg')
     all = line(
       sentFrame?.action === 'send_group_msg' && sentFrame?.params?.group_id === 12345,
       '发送动作与目标正确',

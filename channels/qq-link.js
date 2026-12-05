@@ -218,6 +218,9 @@ export function createLink(opts = {}) {
         logger.log?.('[qq-link] 已连上', cfg.url)
         flushBacklog()
         startHeartbeat()
+        // 连上之后，如果配置里没填自己的号，就问一次。
+        // 有人填了就不问 —— 少一次请求，也让测试/假连接不必回它。
+        if (!cfg.selfId) void probeSelfId()
         if (!settled) {
           settled = true
           resolve({ ok: true, data: { state: STATE.open } })
@@ -386,6 +389,30 @@ export function createLink(opts = {}) {
       }
     } catch (err) {
       return { ok: false, code: 'error', error: String(err?.message ?? err) }
+    }
+  }
+
+  /**
+   * 问 NapCat「我这个号是谁」，把 selfId 补上。
+   *
+   * 为什么不让人手填：填错不会报错，只会让「自己发的不回」这道闸失效，
+   * 于是她对着自己的消息回话 —— 群里会看到自问自答刷屏。
+   * 问到了就以服务器为准，覆盖配置里那个。
+   */
+  async function probeSelfId() {
+    try {
+      // 超时给短一点，而且**不 await**（调用方也是 void 掉的）：
+      // 假连接/慢服务器不认这个接口时，不能让一个后台请求吊住进程退出。
+      const r = await call('get_login_info', {}, 1500)
+      const id = r?.user_id ?? r?.data?.user_id
+      if (id != null && String(id).trim()) {
+        cfg.selfId = String(id)
+        logger.log?.('[qq-link] 自己的号：', cfg.selfId)
+        setState(STATE.open, { selfId: cfg.selfId })
+      }
+    } catch (err) {
+      // 问不到不算错：可能 NapCat 版本不认这个接口。保留配置里的值。
+      logger.warn?.('[qq-link] 取不到自己的 QQ 号，沿用配置：', String(err?.message ?? err))
     }
   }
 
