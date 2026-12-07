@@ -222,6 +222,8 @@ export const DEFAULTS = Object.freeze({
       'username',
     ],
     filenamePrefix: 'her',
+    // 画布长边（像素）。2K=2048，提示词里说 2K/高清/1K/小图 会覆盖它
+    canvasLongEdge: 2048,
     // 单张最多等多久（毫秒）。双段精修很慢，默认 8 分钟
     timeoutMs: 480000,
     // LoRA 账本

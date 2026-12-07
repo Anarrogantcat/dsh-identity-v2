@@ -67,6 +67,16 @@ export const SCHEMA = Object.freeze([
     maxLen: 200,
   },
   {
+    id: 'draw.canvasLongEdge',
+    group: 'draw',
+    type: 'number',
+    label: '画布长边',
+    hint: '2K=2048（默认）；说「小图/草稿」会临时降到 1024，这里只管默认',
+    min: 512,
+    max: 2560,
+    step: 32,
+  },
+  {
     id: 'draw.workflowFile',
     group: 'draw',
     type: 'string',

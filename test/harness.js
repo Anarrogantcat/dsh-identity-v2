@@ -6742,6 +6742,15 @@ async function stage48Test() {
   const { outbound } = await import('../channels/qq.js')
   const commands = await import('../core/commands.js')
   const reg = await import('../core/registry.js')
+  const canvas48 = draw48.pickCanvas
+  const c2k = canvas48('画你，2K')
+  line(c2k.width === 1536 && c2k.height === 2048, '2K 直出（长边 2048）', c2k.width + 'x' + c2k.height)
+  const c1k = canvas48('小图 草稿')
+  line(Math.max(c1k.width, c1k.height) === 1024, '说「小图/草稿」降到 1K', c1k.width + 'x' + c1k.height)
+  const cwide = canvas48('2K 横屏 风景')
+  line(cwide.width === 2048 && cwide.height === 1152, '2K 横屏按构图给 16:9', cwide.width + 'x' + cwide.height)
+  const cclose = canvas48('特写 高清')
+  line(cclose.width === 1536 && cclose.height === 2048, '特写 2K 竖图', cclose.width + 'x' + cclose.height)
 
   // ---- A 分支：真的换文件、显式选择、不回落 ----
   const branches = ['fast', 'fine', 'anime', 'duo', 'scene']

@@ -119,13 +119,21 @@ async function loadLoraArch() {
   return map
 }
 
-/** 画布预设：按构图猜，猜不出用默认 */
+/** 画布预设：长边 2K（2048），按构图猜；说 1K/小图 降档 */
 export const CANVAS = Object.freeze({
-  portrait: { width: 768, height: 1024, why: '竖图' },
-  landscape: { width: 1024, height: 768, why: '横图' },
-  square: { width: 896, height: 896, why: '方图' },
-  default: { width: 768, height: 1024, why: '默认竖图' },
+  portrait: { width: 1536, height: 2048, why: '竖图 2K' },
+  closeup: { width: 1536, height: 2048, why: '特写 2K' },
+  landscape: { width: 2048, height: 1152, why: '横图 2K' },
+  square: { width: 1536, height: 1536, why: '方图 2K' },
+  default: { width: 1536, height: 2048, why: '默认竖图 2K' },
 })
+
+function r32(n) { return Math.max(256, Math.min(2560, Math.round(Number(n) / 32) * 32)) }
+function sized(ratio, longEdge, why) {
+  const [a, b] = ratio
+  const L = Math.max(512, Math.min(2560, Number(longEdge) || 2048))
+  return { width: r32(a >= b ? L : (L * a) / b), height: r32(b >= a ? L : (L * b) / a), why: why + ` · 长边 ${L}` }
+}
 
 /** 判断构图的关键词 */
 const LANDSCAPE_WORDS = ['风景', '全景', '横', '场景', 'landscape', 'background', 'cityscape']
@@ -142,10 +150,16 @@ export function pickCanvas(text, override = {}) {
     return { width: Number(override.width), height: Number(override.height), why: '显式指定' }
   }
   const t = String(text ?? '').toLowerCase()
-  if (LANDSCAPE_WORDS.some((w) => t.includes(w))) return { ...CANVAS.landscape }
-  if (SQUARE_WORDS.some((w) => t.includes(w))) return { ...CANVAS.square }
-  if (PORTRAIT_WORDS.some((w) => t.includes(w))) return { ...CANVAS.portrait }
-  return { ...CANVAS.default }
+  // 「2K / 高清 / 大图」→ 长边 2048（原生上限）；「1K / 小图 / 草稿」→ 1024，省时间
+  const wants2k = /(2k|2Ｋ|2千|2048|高清|高分辨率|大图|大尺寸)/i.test(t)
+  const wants1k = /(1k|1Ｋ|1024|小图|草稿|低分辨率|省点时间)/i.test(t)
+  const longEdge = Number(override.longEdge) || (wants2k ? 2048 : wants1k ? 1024 : 2048)
+  const le = Math.max(512, Math.min(2560, longEdge))
+  if (LANDSCAPE_WORDS.some((w) => t.includes(w))) return sized([16, 9], le, '横图')
+  if (/(特写|大头|面部|closeup|close-up|headshot)/i.test(t)) return sized([3, 4], le, '特写')
+  if (SQUARE_WORDS.some((w) => t.includes(w))) return sized([1, 1], le, '方图')
+  if (PORTRAIT_WORDS.some((w) => t.includes(w))) return sized([3, 4], le, '人像竖图')
+  return sized([3, 4], le, '默认竖图')
 }
 
 /**
@@ -412,8 +426,8 @@ async function drawOnce(input = {}) {
     return { ok: false, stage: 'prompt', code: built.code, error: built.error }
   }
 
-  // 3 画布
-  const canvas = pickCanvas(text, input.canvas ?? {})
+  // 3 画布：显式指定 > 提示词里的 2K/1K/构图 > 配置长边（默认 2K）
+  const canvas = pickCanvas(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
 
   // 4 工作流：显式模板 / 配置模板 / 分支文件，三种来源都要过节点白名单。
   // 「手写模板」尤其不能成为绕过校验的后门 —— 那正是别人塞自定义节点的路径。
@@ -457,13 +471,20 @@ async function drawOnce(input = {}) {
   }
 
   const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
+  // 精修分支自带 1.5 倍潜伏放大：底图按目标 2K 反推，别出 3K 巨图
+  let buildCanvas = canvas
+  if ((resolved.branch || '') === 'fine' && Math.max(canvas.width, canvas.height) > 1500) {
+    const k = 1365 / Math.max(canvas.width, canvas.height)
+    const r = (n) => Math.max(256, Math.round((n * k) / 32) * 32)
+    buildCanvas = { ...canvas, width: r(canvas.width), height: r(canvas.height), why: canvas.why + '（底图，放大后 2K）' }
+  }
   let workflow
   try {
     workflow = resolved.builder({
       prompt: built.data.prompt,
       negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
       loras: loraList,
-      canvas,
+      canvas: buildCanvas,
       arch: input.arch ?? d.arch ?? 'krea2',
       seed,
       cfg,
