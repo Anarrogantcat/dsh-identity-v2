@@ -235,6 +235,26 @@ export function pickCanvas(text, override = {}) {
  *
  * @returns {Promise<{ok:boolean, builder?:Function, branch?:string|null, source?:string|null, error?:string}>}
  */
+/**
+ * 动漫意图时把默认组里「写实画风」类 LoRA 拿掉（2026-12-08 主人）。
+ *
+ * 判据只认 name/label/desc 能判出 real 标签的条目（RealisticSnapshot / photoreal 这类），
+ * 判不出来的一律留着 —— 宁可不关，也不静默丢主人配的东西。
+ */
+async function dropRealDefaults(list) {
+  const items = Array.isArray(list) ? list : []
+  if (!items.length) return { kept: items, dropped: [] }
+  let entries = []
+  try {
+    entries = (await readNotes()).map((n) => ({ name: n.name, label: n.label, desc: n.desc, arch: n.arch }))
+  } catch {
+    entries = []
+  }
+  const dropped = items.filter((x) => classify(x, entries).includes('real'))
+  const kept = items.filter((x) => !dropped.includes(x))
+  return { kept, dropped }
+}
+
 export async function loadWorkflow(input, cfg) {
   if (typeof input?.workflow === 'function') return { ok: true, builder: input.workflow }
 
@@ -402,6 +422,23 @@ async function drawOnce(input = {}) {
         eventClass: 'decision',
       })
     }
+  }
+
+  // 2026-12-08 主人问「写实的细节 LoRA 画动漫会不会自动关」：之前不关，写实细节跟动漫底模
+  // 互相拉扯，出来像半写实。现在只要这次意在画动漫（走 anime 分支，或描述里带动漫/二次元/
+  // anime/卡通/chibi），默认组里「写实画风」类条目自动让位；角色 LoRA 和用户 #lora 点名的
+  // 不动（点名的有冲突检测兜底，不会静默丢）。
+  const animeIntent = branch === 'anime' || /(动漫|二次元|anime|卡通|chibi)/i.test(text)
+  const animeDropped = animeIntent
+    ? await dropRealDefaults(panelDefaults)
+    : { kept: panelDefaults, dropped: [] }
+  panelDefaults = animeDropped.kept
+  if (animeDropped.dropped.length) {
+    void audit('draw.loraDrop', {
+      drop: animeDropped.dropped.map((x) => ({ name: x.name, why: '动漫分支：写实画风默认组自动让位' })),
+      total: animeDropped.dropped.length,
+      eventClass: 'decision',
+    })
   }
 
   // 叠层冲突检测：叠层不能和默认组/角色/风格 LoRA 同类冲突（身体、角色、
@@ -870,6 +907,22 @@ export function selfTest() {
   cases.push({
     name: '显式画布优先',
     pass: pickCanvas('画风景', { width: 512, height: 512 }).why === '显式指定',
+  })
+  // 2026-12-08 主人问「写实细节 LoRA 画动漫会不会自动关」：判据是 classify 的 real 标签
+  cases.push({
+    name: '写实细节 LoRA 判成 real（动漫时会被拿掉）',
+    pass: classify({ name: 'RealisticSnapshotKrea2V2.safetensors' }).includes('real'),
+    got: JSON.stringify(classify({ name: 'RealisticSnapshotKrea2V2.safetensors' })),
+  })
+  cases.push({
+    name: 'photoreal 类也判成 real',
+    pass: classify({ name: 'photoreal_epoch_10e9.safetensors' }).includes('real'),
+    got: JSON.stringify(classify({ name: 'photoreal_epoch_10e9.safetensors' })),
+  })
+  cases.push({
+    name: '身材/文本融合 LoRA 不会被误判成 real',
+    pass: !classify({ name: 'krea2-Cc-天魔-身材.safetensors' }).includes('real') && !classify({ name: 'Krea2_TextFusion_Refusal_Reduction.safetensors' }).includes('real'),
+    got: `${classify({ name: 'krea2-Cc-天魔-身材.safetensors' })}|${classify({ name: 'Krea2_TextFusion_Refusal_Reduction.safetensors' })}`,
   })
   // 2026-12-08 主人报「2K 电脑壁纸（2560x1440）16:9」出成竖图：显式像素/比例/壁纸量词都得认
   {
