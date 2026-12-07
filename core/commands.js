@@ -21,7 +21,7 @@ export const PREFIXES = Object.freeze(['#', '＃'])
 export const COMMANDS = Object.freeze([
   { name: '绑定', alias: ['bind'], usage: '#绑定 <8位绑定码>', desc: '用面板生成的码把自己/本群加进白名单' },
   { name: '状态', alias: ['status'], usage: '#状态', desc: '看她现在的状态' },
-  { name: '帮助', alias: ['help', '?'], usage: '#帮助', desc: '列出所有命令' },
+  { name: '帮助', alias: ['help', '?'], usage: '#帮助 [画|记忆|人设|状态]', desc: '总帮助图/主题帮助图（图卡）' },
   { name: '白名单', alias: ['whitelist'], usage: '#白名单', desc: '看当前白名单（只给主人）' },
 
   // ---- 记忆 ----
@@ -105,6 +105,26 @@ export function helpText() {
   return lines.join('\n')
 }
 
+/** 主题 → 帮助图卡（assets/help/*.png，由 docs/help/build-cards.mjs 生成） */
+const HELP_CARDS = Object.freeze({
+  '': 'help-main.png',
+  '画': 'draw-help.png',
+  '画图': 'draw-help.png',
+  '生图': 'draw-help.png',
+  '记忆': 'memory-help.png',
+  '人设': 'persona-help.png',
+  '状态': 'status-help.png',
+  '诊断': 'status-help.png',
+  '排查': 'status-help.png',
+})
+
+function helpCard(topic = '') {
+  const file = HELP_CARDS[String(topic ?? '').trim()]
+  if (!file) return null
+  const p = fileURLToPath(new URL(`../assets/help/${file}`, import.meta.url))
+  return existsSync(p) ? { type: 'image', path: p, name: '帮助.png' } : null
+}
+
 /** 简洁状态文本（不查磁盘，只回答「在不在」这类基本问题） */
 export function statusText(ctx = {}) {
   const g = codeStats()
@@ -137,13 +157,17 @@ export async function dispatch(req = {}) {
   }
 
   switch (p.name) {
-    case '帮助':
+    case '帮助': {
+      // 有图卡就回图卡（主人 2026-12-08：对应指令也要有帮助图）。
+      const card = helpCard(p.args)
+      if (card) return { handled: true, ok: true, say: '', media: [card] }
       if (p.args === '') return { handled: true, ok: true, say: helpText() }
       // 「#帮助 种子」= 只出一张独立小卡（旧插件行为），这里退化成单条说明
       {
         const one = COMMANDS.find((c) => c.name === p.args || (c.alias ?? []).includes(p.args))
         return { handled: true, ok: true, say: one ? `${one.usage}\n  ${one.desc}` : `没有这个命令：${p.args}。发 #帮助 看全部。` }
       }
+    }
 
     case '状态':
       return {
@@ -658,7 +682,7 @@ export async function selfTest() {
   // ---- dispatch：不需要配置的 ----
   {
     const r = await dispatch({ ev: { text: '#帮助' }, cfg: {} })
-    c('帮助能执行', r.handled === true && r.ok === true && /#绑定/.test(r.say))
+    c('帮助能执行', r.handled === true && r.ok === true && ((Array.isArray(r.media) && r.media.length > 0) || /#绑定/.test(r.say ?? '')))
   }
   {
     const r = await dispatch({ ev: { text: '闲聊' }, cfg: {} })

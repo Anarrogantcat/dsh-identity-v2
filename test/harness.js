@@ -4273,7 +4273,7 @@ export async function stage29Test() {
   /* ---- 2 #帮助 走完整链路 ---- */
   {
     const r = await mind.handle({ scope: 'dm:u1', channel: 'fake', text: '#帮助', who: 'u1' }, { cfg: closed({ scope: { dmUsers: ['u1'] } }) })
-    all = line(r.data?.text && /#绑定/.test(r.data.text), '帮助能回出来', r.data?.text?.slice(0, 30)) && all
+    all = line((Array.isArray(r.data?.media) && r.data.media.length > 0) || (r.data?.text && /#绑定/.test(r.data.text)), '帮助能回出来', JSON.stringify(r.data?.media?.map((m) => m.path) ?? r.data?.text?.slice(0, 30))) && all
   }
 
   /* ---- 3 #状态 ---- */
@@ -6897,6 +6897,13 @@ async function stage48Test() {
     const hp = helped?.media?.[0]?.path ?? ''
     const hpOk = await (await import('node:fs/promises')).access(hp).then(() => true, () => false);
     line(helped.ok && /draw-help\.png$/.test(hp) && hpOk, '画帮助 → 返回图片卡（真文件）', hp)
+    const helpedMain = await commands.dispatch({ ev: { text: '#帮助' }, cfg: {} })
+    const hm = helpedMain?.media?.[0]?.path ?? ''
+    line(helpedMain.ok && /help-main\.png$/.test(hm) && (await (await import('node:fs/promises')).access(hm).then(() => true, () => false)), '帮助 → 总帮助图卡', hm)
+    const helpedMem = await commands.dispatch({ ev: { text: '#帮助 记忆' }, cfg: {} })
+    line(/memory-help\.png$/.test(helpedMem?.media?.[0]?.path ?? ''), '#帮助 记忆 → 记忆图卡')
+    const helpedOne = await commands.dispatch({ ev: { text: '#帮助 种子' }, cfg: {} })
+    line(!helpedOne.media?.length && /没有这个命令/.test(helpedOne.say), '#帮助 <无图主题> 退化成文字说明')
   }
 
   if (all) console.log('[汇总] 阶段 48 全部通过')
