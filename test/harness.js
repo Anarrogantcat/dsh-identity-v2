@@ -5200,6 +5200,135 @@ export async function stage37Test() {
   return all
 }
 
+/* ---------------- 阶段 38：关系层 S2-c（people 卡 / owner 文件 / aboutWho / 代价接线） ---------------- */
+
+export async function stage38Test() {
+  console.log('\n[阶段 38 验收]')
+  let all = true
+  const BASE = Date.now()
+  const { dataPath } = await import('../core/infra/store.js')
+  const { promises: fsp } = await import('node:fs')
+
+  /* ---- A. 账本与文件布局（直连 API） ---- */
+  {
+    const h = await createHarness({})
+    try {
+      const people = await import('../core/people.js')
+      const bond = await import('../core/bond.js')
+
+      const ps = people.selfTest()
+      all = line(ps.ok && ps.cases.length === 3, 'people 自检 3 条全过', JSON.stringify(ps.cases)) && all
+
+      all = line((await bond.score('owner')).data.score === 3, 'owner 初始 3（字面量口径保留）', String((await bond.score('owner')).data.score)) && all
+      all = line((await bond.score('u_zz')).data.score === 0, '普通人初始 0', String((await bond.score('u_zz')).data.score)) && all
+      // S2-c：真主人的 who 是 QQ 号，靠 opts.owner 判，不再靠字面量
+      all = line((await bond.score('boss', { owner: true })).data.score === 3, '真主人 who 带 owner 标记时初始 3', String((await bond.score('boss', { owner: true })).data.score)) && all
+
+      // owner 卡固定 people/owner.json；结构里必须有 sharedHistory / judgments
+      await people.remember({ who: 'owner', display: '张三', what: '一起看电影', howItFelt: '开心', at: BASE })
+      const p = dataPath('people', 'owner.json')
+      const exists = await fsp.access(p).then(() => true, () => false)
+      const raw = exists ? JSON.parse(await fsp.readFile(p, 'utf8')) : null
+      all = line(exists && raw?.who === 'owner' && raw?.display === '张三', 'owner 卡落在 people/owner.json 且存 display', JSON.stringify(raw)) && all
+      all = line(Array.isArray(raw?.sharedHistory) && raw.sharedHistory[0].what === '一起看电影', 'owner 卡有共享经历', JSON.stringify(raw?.sharedHistory)) && all
+      all = line(Array.isArray(raw?.judgments) && raw.judgments.length === 0, 'owner 卡有「被推翻」的位置（judgments 数组）', JSON.stringify(raw?.judgments)) && all
+
+      await people.pointJudgment({ who: 'owner', text: '有点靠谱', at: BASE + 1 })
+      const one = await people.oneLine('owner')
+      all = line(one.data.line.includes('你在我这儿') && one.data.line.includes('有点靠谱'), 'judgment 优先于共享经历', one.data.line) && all
+
+      const roster = await people.roster()
+      all = line(roster.data.items[0]?.who === '张三', 'roster 显示 display 而不是内部 id', JSON.stringify(roster.data.items)) && all
+      all = line(!/[0-9]/.test(JSON.stringify(roster.data.items.map((x) => x.relation))), '关系只报词不报数（G42）', JSON.stringify(roster.data.items)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- B. traits.aboutWho：主人的偏好单独归类，别人的不混进来 ---- */
+  {
+    const h = await createHarness({})
+    try {
+      const traits = await import('../core/traits.js')
+      for (let i = 0; i < 3; i++) {
+        await traits.observe({ source: 'chat', topic: '游戏', quote: '我常玩游戏', text: '我常玩游戏', relation: 'owner', aboutWho: 'owner', at: BASE + i * 1000 })
+        await traits.observe({ source: 'chat', topic: '动漫', quote: '我爱看动漫', text: '我爱看动漫', relation: 'familiar', aboutWho: 'u_x', at: BASE + i * 1000 })
+      }
+      const own = (await traits.primary(8, { aboutWho: 'owner' })).data.map((x) => x.topic)
+      const any = (await traits.primary(8)).data.map((x) => x.topic)
+      all = line(own.includes('游戏'), '带 aboutWho=owner 的偏好能在 owner 视角筛到', JSON.stringify(own)) && all
+      all = line(!own.includes('动漫'), '别人的偏好不进主人视角', JSON.stringify(own)) && all
+      all = line(any.includes('动漫') && any.includes('游戏'), '默认视角仍能看到全部（兼容）', JSON.stringify(any)) && all
+      const items = (await traits.all()).data.items
+      all = line(items.find((x) => x.topic === '游戏')?.aboutWho === 'owner', 'aboutWho 落盘', JSON.stringify(items.find((x) => x.topic === '游戏'))) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- C. 生产接线：被凶 → 好感降 + 共同经历；被夸 → 好感回；facts 不删 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: { name: 'gen', async generate(req) { seen.push(req); return { text: '嗯' } } },
+    })
+    try {
+      const bond = await import('../core/bond.js')
+      const people = await import('../core/people.js')
+      const traits = await import('../core/traits.js')
+
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g38', who: 'boss', mentionsMe: true }
+
+      // 凶她之前先学一条 fact（凶之后它必须还在）
+      for (let i = 0; i < 3; i++) {
+        await traits.observe({ source: 'chat', topic: '代码', quote: '我常写代码', text: '我常写代码', relation: 'owner', aboutWho: 'owner', at: BASE + i * 1000 })
+      }
+      const factsBefore = (await traits.all()).data.items.filter((x) => x.status === 'primary').length
+
+      await h.feed('大肥鱼 烦死了，你真笨', where)
+      const s1 = (await bond.score('boss', { owner: true })).data.score
+      all = line(s1 === 1, '被凶 → 好感 3 → 1（−2）', String(s1)) && all
+      const hist = (await bond.history('boss', { owner: true })).data.items
+      all = line(hist[0]?.kind === 'angered' && hist[0]?.delta === -2 && hist[0]?.reason.includes('被凶'), '好感流水记 → 被凶 −2', JSON.stringify(hist[0])) && all
+      all = line((await people.oneLine('owner')).data.line.includes('被凶了'), 'owner 卡记一条「被凶了」的共同经历', (await people.oneLine('owner')).data.line) && all
+
+      const factsAfter = (await traits.all()).data.items.filter((x) => x.status === 'primary').length
+      all = line(factsAfter === factsBefore, '凶她不动 facts（no_facts_change）', `before=${factsBefore} after=${factsAfter}`) && all
+
+      // 被夸 → 回 2（对称：做对也有正分）
+      await h.feed('大肥鱼 谢谢，你真好', where)
+      const s2 = (await bond.score('boss', { owner: true })).data.score
+      all = line(s2 === 3, '被夸 → 好感回 2（−2 之后再 +2）', String(s2)) && all
+      const hist2 = (await bond.history('boss', { owner: true })).data.items
+      all = line(hist2[0]?.kind === 'praised' && hist2[0]?.delta === 2, '好感流水记 → 被夸 +2', JSON.stringify(hist2[0])) && all
+
+      // 下一次回话：人设里带「我还记着…我当时被夸了」
+      await h.feed('大肥鱼 在吗', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(sys.includes('我还记着') && sys.includes('我当时被夸了'), 'owner 印象缝进人设（ownerLine）', sys.split('\n').filter((l) => l.includes('我还记着')).join()) && all
+
+      // 中性句不记好感
+      const n = (await bond.history('boss', { owner: true })).data.items.length
+      await h.feed('大肥鱼 今天下雨了', where)
+      const n2 = (await bond.history('boss', { owner: true })).data.items.length
+      all = line(n2 === n, '中性句不记好感（不多记）', `before=${n} after=${n2}`) && all
+
+      // 陌生人：不学也不记代价
+      const where2 = { groupId: 'g38', who: 'u_stranger_38', mentionsMe: true }
+      await h.feed('你真笨', where2)
+      all = line((await bond.score('u_stranger_38')).data.score === 0, '陌生人不记好感', String((await bond.score('u_stranger_38')).data.score)) && all
+
+      const health = await h.health()
+      all = line(health.stubs?.people === false, 'health 里 people 不再是 stub', JSON.stringify(health.stubs)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -5283,6 +5412,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage36'
                                       : process.argv.includes('--stage37')
                                         ? 'stage37'
+                                      : process.argv.includes('--stage38')
+                                        ? 'stage38'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5322,6 +5453,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage35') ok = (await stage35Test()) && ok
   if (mode === 'stage36') ok = (await stage36Test()) && ok
   if (mode === 'stage37') ok = (await stage37Test()) && ok
+  if (mode === 'stage38') ok = (await stage38Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

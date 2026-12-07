@@ -50,9 +50,9 @@ async function save(state) {
   return putJson(traitsPath(), { ...state, version: 1 })
 }
 
-/** 去重键：同一个源 + 同一个话题 */
-function keyOf(source, topic) {
-  return `${source}::${String(topic ?? '').trim().toLowerCase()}`
+/** 去重键：同一个源 + 同一个话题 + 同一个人（S2-c：aboutWho 只有 owner 才带值） */
+function keyOf(source, topic, aboutWho) {
+  return `${source}::${String(topic ?? '').trim().toLowerCase()}::${String(aboutWho ?? '').trim()}`
 }
 
 /** 观测发生在哪一天（UTC 日期）。用来数「不同的天」——条件 ④ 时间间隔的证据 */
@@ -72,7 +72,8 @@ function noteDay(days, at) {
  *   days    —— 出现过这个行为的日期（最多留 30 天）
  *
  * @param {{source:string, topic?:string, relation?:string, seven?:object, at?:number,
- *          quote?:string, judgment?:string, confidence?:number}} obs
+ *          quote?:string, judgment?:string, confidence?:number,
+ *          aboutWho?:string}} obs
  */
 export async function observe(obs = {}) {
   const source = String(obs.source ?? '')
@@ -84,14 +85,17 @@ export async function observe(obs = {}) {
   const quote = String(obs.quote ?? '').trim().slice(0, 200)
   const judgment = String(obs.judgment ?? '').trim().slice(0, 200)
   const confidence = Number.isFinite(obs.confidence) ? obs.confidence : null
+  // S2-c：这条习惯是「在谁面前」的。目前只有 owner 会带值（其他人不记人际偏好）
+  const aboutWho = String(obs.aboutWho ?? '').trim().slice(0, 40) || null
   const state = await load()
-  const k = keyOf(source, topic)
+  const k = keyOf(source, topic, aboutWho)
 
-  let item = state.items.find((t) => keyOf(t.source, t.topic) === k)
+  let item = state.items.find((t) => keyOf(t.source, t.topic, t.aboutWho) === k)
   if (!item) {
     item = {
       source,
       topic,
+      aboutWho,
       count: 0,
       weight: 0,
       status: 'candidate', // candidate | primary | dropped
@@ -232,11 +236,19 @@ export function hardCheck(item, opts = {}) {
   return { ok: true, code: 'ok' }
 }
 
-/** 只取已立住的特征（进人设用）。过不了六条硬校验的不进人设。 */
-export async function primary(limit = 8) {
+/**
+ * 只取已立住的特征（进人设用）。过不了六条硬校验的不进人设。
+ * S2-c：给 aboutWho 时，连同「不限定人的」一起返回（主人的偏好 + 她自己的习惯），
+ * 但不把别人的偏好混进来 —— 现在只有 owner 会带 aboutWho。
+ * @param {number} limit
+ * @param {{aboutWho?:string}} opts
+ */
+export async function primary(limit = 8, opts = {}) {
+  const aboutWho = String(opts?.aboutWho ?? '').trim()
   const state = await load()
   const items = state.items
     .filter((t) => t.status === 'primary')
+    .filter((t) => !aboutWho || !t.aboutWho || t.aboutWho === aboutWho)
     .sort((a, b) => b.weight - a.weight)
     .slice(0, limit)
     // trait 是给人设渲染用的显示串（如「我爱聊『游戏』」）；原始字段一个不动

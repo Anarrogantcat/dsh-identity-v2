@@ -21,6 +21,7 @@ import * as traits from './traits.js'
 import * as promise from './promise.js'
 import * as bond from './bond.js'
 import * as stance from './stance.js'
+import * as people from './people.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
@@ -112,6 +113,7 @@ const impl = {
   experience,
   bond,
   stance,
+  people,
   llm: null,
   capabilities: null,
 }
@@ -519,8 +521,10 @@ async function handleInner(raw, opts = {}) {
   }
 
   let traitItems = []
+  // S2-c：在主人面前学到的习惯带 aboutWho（其他人不记人际偏好）
+  const aboutWho = ev.relation === 'owner' ? 'owner' : null
   try {
-    const tr = await Promise.resolve(impl.traits.primary?.(6))
+    const tr = await Promise.resolve(impl.traits.primary?.(6, { aboutWho }))
     if (tr?.ok && Array.isArray(tr.data)) traitItems = tr.data
     else if (Array.isArray(tr)) traitItems = tr
   } catch {
@@ -562,7 +566,7 @@ async function handleInner(raw, opts = {}) {
   let bondLine = ''
   try {
     if (ev.who && typeof impl.bond?.score === 'function') {
-      const bs = await Promise.resolve(impl.bond.score(ev.who))
+      const bs = await Promise.resolve(impl.bond.score(ev.who, { owner: ev.relation === 'owner' }))
       const sc = bs?.ok ? bs.data?.score : null
       if (typeof sc === 'number' && sc < 0) {
         let why = ''
@@ -578,6 +582,18 @@ async function handleInner(raw, opts = {}) {
     }
   } catch {
     bondLine = ''
+  }
+
+  // 主人段（S2-c）：对「这个人是谁」有一句话的印象（judgment 优先，否则最近共同经历）。
+  // 只对 owner 注入；其他人不往人设里写「我对你有印象」——那会变成对谁都熟。
+  let ownerLine = ''
+  try {
+    if (ev.relation === 'owner' && typeof impl.people?.oneLine === 'function') {
+      const ol = await Promise.resolve(impl.people.oneLine('owner'))
+      ownerLine = ol?.ok ? String(ol.data?.line ?? '').trim() : ''
+    }
+  } catch {
+    ownerLine = ''
   }
 
   // 立场段（阶段 2 / S2-b）：对「什么事」有态度。没有就空串，不硬凑。
@@ -597,6 +613,7 @@ async function handleInner(raw, opts = {}) {
     moodLine,
     bondLine,
     stanceLine,
+    ownerLine,
     promiseLine,
     recentLine,
     budget: cfg?.persona?.maxChars ?? 1400,
@@ -717,6 +734,51 @@ async function handleInner(raw, opts = {}) {
   try {
     if (ev.text && ev.relation !== 'stranger') {
       const cand = topicOf(ev.text)
+      const emo = mood.appraise(ev.text, { role: ev.relation })
+
+      // 阶段 2 / S2-c：代价与关系层（四层独立的第三层）。**不依赖话题**：
+      // 被凶/被夸不一定带着封闭词表里的事（「烦死了」「谢谢」），代价不能因此漏记。
+      //   · 被凶（anger+disgust 够重）→ 好感 −2 + 一条共同经历
+      //   · 被夸（joy+love 够重）→ 好感 +2 + 一条共同经历
+      //   · owner 的卡固定 people/owner.json，真实名字存 display
+      if (ev.who) {
+        const owner = ev.relation === 'owner'
+        const d = emo.delta ?? {}
+        const anger = (d.anger ?? 0) + (d.disgust ?? 0)
+        const nice = (d.joy ?? 0) + (d.love ?? 0)
+        if (anger >= 0.2) {
+          await impl.bond?.change?.({
+            who: ev.who,
+            owner,
+            kind: 'angered',
+            reason: `被凶：${ev.text.slice(0, 20)}`,
+            at,
+          })
+          await impl.people?.remember?.({
+            who: owner ? 'owner' : ev.who,
+            display: owner ? ev.who : undefined,
+            what: ev.text,
+            howItFelt: '被凶了',
+            at,
+          })
+        } else if (nice >= 0.2) {
+          await impl.bond?.change?.({
+            who: ev.who,
+            owner,
+            kind: 'praised',
+            reason: `被夸：${ev.text.slice(0, 20)}`,
+            at,
+          })
+          await impl.people?.remember?.({
+            who: owner ? 'owner' : ev.who,
+            display: owner ? ev.who : undefined,
+            what: ev.text,
+            howItFelt: '被夸了',
+            at,
+          })
+        }
+      }
+
       if (cand) {
         const snap = await impl.mood.snapshot?.({ now: at })
         // snapshot 有裸对象和 {ok,data} 两种返回形状（阶段 0~4 一路改过），两种都认
@@ -729,11 +791,11 @@ async function handleInner(raw, opts = {}) {
           relation: ev.relation,
           seven,
           at,
+          aboutWho,
         })
         // 阶段 2 / S2-b：同一条观测也喂立场。
         //   ① 同类事反复负面情绪 → 形成立场；③ 后来正面情绪 → 记一笔「被推翻」。
         //   ② 「不要这样」的纠正只在私聊里立（群里说一句不算），场景不靠词表。
-        const emo = mood.appraise(ev.text, { role: ev.relation })
         const valence = stance.deltaValence(emo.delta)
         if (valence !== 0) await impl.stance.learn?.({ topic: cand.topic, delta: valence, at })
         if (sceneOf(ev.scope) === 'c2c' && /不要这样|别这样|别总这样/.test(ev.text)) {
@@ -774,6 +836,7 @@ export async function health() {
       experience: !impl.experience?.record,
       bond: !impl.bond?.score,
       stance: !impl.stance?.learn,
+      people: !impl.people?.oneLine,
     },
   }
 }

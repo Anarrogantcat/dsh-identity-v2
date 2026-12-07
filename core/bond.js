@@ -50,9 +50,11 @@ function clamp(n) {
   return Math.max(MIN, Math.min(MAX, Math.round(n)))
 }
 
-/** 初始值：owner 3（默认站主人这边，v12 §5.3），其他人 0 */
-function initialOf(who) {
-  return who === 'owner' ? 3 : 0
+/** 初始值：owner 3（默认站主人这边，v12 §5.3），其他人 0。
+ * S2-c：谁是「主人」由调用方标（opts.owner），不再只认字面量 who==='owner' ——
+ * 真主人的 who 是 QQ 号/用户名，字面量判断永远不中。 */
+function initialOf(who, owner = false) {
+  return owner || who === 'owner' ? 3 : 0
 }
 
 /**
@@ -69,10 +71,10 @@ function decayed(entry, now) {
 }
 
 /** 读：坏文件按空账重来，不让一条脏数据挡住登录 */
-async function load(who) {
+async function load(who, opts = {}) {
   const { data } = await readJson(bondPath(who), null)
   if (!data || typeof data !== 'object' || !Number.isFinite(Number(data.score))) {
-    return { version: 1, who, score: initialOf(who), lastDecayAt: 0, events: [] }
+    return { version: 1, who, score: initialOf(who, Boolean(opts.owner)), lastDecayAt: 0, events: [] }
   }
   const events = Array.isArray(data.events)
     ? data.events.filter((x) => x && x.kind && typeof x.reason === 'string')
@@ -116,7 +118,7 @@ export async function change(opts = {}) {
   }
 
   const at = Number(opts.at) || Date.now()
-  const state = await load(who)
+  const state = await load(who, { owner: Boolean(opts.owner) })
   if (state.lastDecayAt) state.score = decayed(state, at).score
   state.score = clamp(state.score + delta)
   state.lastDecayAt = at
@@ -159,7 +161,7 @@ export async function score(who, opts = {}) {
   const w = String(who ?? '').trim()
   if (!w) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
   const now = Number(opts.now) || Date.now()
-  const state = await load(w)
+  const state = await load(w, { owner: Boolean(opts.owner) })
   const d = state.lastDecayAt ? decayed(state, now) : { score: state.score, at: now }
   return { ok: true, data: { who: w, score: d.score, events: state.events.length } }
 }
@@ -173,7 +175,7 @@ export async function history(who, opts = {}) {
   const w = String(who ?? '').trim()
   if (!w) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
   const limit = Math.max(1, Math.min(HISTORY_CAP, Math.round(Number(opts.limit) || 20)))
-  const state = await load(w)
+  const state = await load(w, { owner: Boolean(opts.owner) })
   return { ok: true, data: { items: state.events.slice(0, limit) } }
 }
 
