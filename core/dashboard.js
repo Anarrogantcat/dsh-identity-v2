@@ -17,6 +17,7 @@
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import { dataPath } from './infra/store.js'
+import * as thinking from './thinking.js'
 
 /** 关系好不好，用词不用分（G42：面板也不报数字） */
 function relationWord(score) {
@@ -68,7 +69,7 @@ export async function dashboardSummary(opts = {}) {
   const auditMod = await import('./infra/audit.js').catch(() => null)
   const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     // 不带 scope 时 stats() 返回全库聚合（scopes/total/active）——面板记忆卡要一直有数，
@@ -103,6 +104,8 @@ export async function dashboardSummary(opts = {}) {
     safe('values', () => valuesMod?.readAll?.(), null),
     // 判据四的倾向：两次之后看次数（现在只看「说实话 vs 不伤人」这一条）
     safe('values.tendency', () => valuesMod?.tendencyOf?.('honesty_vs_kindness'), null),
+    // 「她怎么想」：最近三次真实思考链（读最近两天的全文，不依赖 index 的 40 字摘要）
+    safe('thinking', () => thinking?.panelRecent?.({ limit: 3 }), null),
   ])
 
   // 模型卡（S8）：显示的必须是**生效档位**，不是配置里那串字。
@@ -349,6 +352,10 @@ export async function dashboardSummary(opts = {}) {
     channel,
     llm: llmCardRes,
     ticks,
+    // 「她怎么想」：最近三次思考的永久摘要（没有 gist 的短思考不入 index）
+    thoughts: Array.isArray(think?.data?.items)
+      ? think.data.items.map((t) => ({ at: t.at, gist: t.gist, topic: t.topic ?? null }))
+      : null,
     // 审计卡：事件登记了多少类、日志读不读得到（面板据此显示「未接审计」）
     audit: {
       registered: auditMod?.REGISTERED_EVENTS ? Object.keys(auditMod.REGISTERED_EVENTS).length : null,
@@ -363,7 +370,7 @@ export async function dashboardSummary(opts = {}) {
           .map((l) => ({ at: l.at, event: l.event, eventClass: l.eventClass }))
       : null,
     // 哪些项取不到：面板据此显示「取不到」，而不是把 null 当 0
-    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes]
+    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think]
       .filter((x) => x && typeof x === 'object' && x.__error)
       .map((x) => x.__error),
     // 数据来源标注，让面板知道自己拿到的是真数据还是降级结果

@@ -94,6 +94,10 @@ window.__ModuleLoader__.load({
       .idn7-sub{color:var(--dim);font-size:11.5px;margin-top:8px}
       .idn7-sub.warn{color:var(--warn)}
       .idn7-empty{color:var(--idle);font-size:12px;font-style:normal}
+      .idn7-thoughts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+      .idn7-thoughts li{display:flex;gap:10px;font-size:12px;line-height:1.6}
+      .idn7-when{flex:none;font-family:var(--dsw-alias-font-mono);font-size:11px;color:var(--dim);padding-top:2px}
+      .idn7-gist{color:var(--label2,var(--dim))}
 
       /* 状态徽标 */
       .idn7-badge{font-size:10px;line-height:1.5;padding:1px 6px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
@@ -512,9 +516,15 @@ window.__ModuleLoader__.load({
        ④ 她怎么想
        =================================================================== */
 
-    function ThoughtsCard() {
-      return h(Card, { title: '最近三次', field: 'thoughts[]', badge: '阶段 3.5', badgeKind: 'new' },
-        h('p', { className: 'idn7-empty' }, '还没有思考链落盘。思考「数字对不上」→ 决定「群里不说」→ 私聊再说，三段都看得见，才叫「她是怎么想的」。'),
+    function ThoughtsCard({ sum }) {
+      const items = Array.isArray(sum?.thoughts) ? sum.thoughts : null
+      return h(Card, { title: '最近三次' },
+        !items || items.length === 0
+          ? h('p', { className: 'idn7-empty' }, '还没有思考链落盘。思考「数字对不上」→ 决定「群里不说」→ 私聊再说，三段都看得见，才叫「她是怎么想的」。')
+          : h('ul', { className: 'idn7-thoughts' }, items.map((t, i) => h('li', { key: i },
+              h('span', { className: 'idn7-when' }, fmtTime(t.at)),
+              h('span', { className: 'idn7-gist' }, t.gist || t.topic || '（这次想得短，没留摘要）'),
+            ))),
       )
     }
 
@@ -534,9 +544,19 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ValuesCard() {
-      return h(Card, { title: '三观', field: 'values[]', badge: '阶段 4', badgeKind: 'new' },
-        h('p', { className: 'idn7-empty' }, '还没有形成。要等记得住的人和事够多，才谈得上「她怎么看」。'),
+    function ValuesCard({ sum }) {
+      const v = sum?.layers?.herMind?.values ?? null
+      const t = v?.tendency ?? null
+      const lean = !t ? '—' : t.leans === 'a' ? `偏说实话（${t.a} : ${t.b}）` : t.leans === 'b' ? `偏不伤人（${t.a} : ${t.b}）` : `各半（${t.a} : ${t.b}）`
+      return h(Card, { title: '三观' },
+        !v
+          ? h('p', { className: 'idn7-empty' }, '还没有形成。要等记得住的人和事够多，才谈得上「她怎么看」。')
+          : h('table', { className: 'idn7-table' },
+              h('tbody', null,
+                h('tr', null, h('td', null, '自己的判断'), h('td', { className: 'num' }, `${fmtNum(v.behaviors)} 条`)),
+                h('tr', null, h('td', null, '两难选择'), h('td', { className: 'num' }, `${fmtNum(v.choices)} 次`)),
+                h('tr', null, h('td', null, '说实话 / 不伤人'), h('td', null, lean)),
+              )),
       )
     }
 
@@ -923,11 +943,11 @@ window.__ModuleLoader__.load({
         ),
         h(Section, { idx: '④', title: '她怎么想', cite: 'N11 思考链 / N12 我知道谁是谁 / N13 / N14' },
           h('div', { className: 'idn7-grid' },
-            h(ThoughtsCard),
+            h(ThoughtsCard, { sum }),
             h(PersonaCard, { sum }),
           ),
           h('div', { className: 'idn7-grid' },
-            h(ValuesCard),
+            h(ValuesCard, { sum }),
             h(StanceCard, { sum }),
           ),
         ),

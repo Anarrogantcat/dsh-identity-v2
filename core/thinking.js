@@ -153,6 +153,26 @@ export async function recent({ scope = '', limit = 20, now = Date.now() } = {}) 
   return { ok: true, data: { items } }
 }
 
+/** 面板「最近三次」：读最近两天的全文（不是 index），把真实思考链给出来 */
+export async function panelRecent({ limit = 3, now = Date.now(), days = 2 } = {}) {
+  const out = []
+  for (let i = 0; i < Math.max(1, Number(days) || 2); i++) {
+    const { lines } = await readJsonl(dayFile(Number(now) - i * 86400000))
+    if (Array.isArray(lines)) out.push(...lines)
+  }
+  const items = out
+    .filter((x) => x && String(x.reasoning ?? '').trim())
+    .filter((x) => Number(x.at) <= Number(now))
+    .sort((a, b) => Number(b.at) - Number(a.at))
+    .slice(0, Math.max(1, Number(limit) || 3))
+    .map((x) => ({
+      at: x.at,
+      gist: gistOf(x.reasoning),
+      text: String(x.text ?? '').slice(0, 80),
+    }))
+  return { ok: true, data: { items } }
+}
+
 /** 按时间列出（UI 阶段 9 用；可按 scope / since 过滤） */
 // gate:deferred: 阶段 9 UI「她怎么想」时间轴接它；本阶段只留 API 与数据（阶段 3.5 §6）
 export async function timeline({ since = 0, scope = '', limit = 50, now = Date.now() } = {}) {
