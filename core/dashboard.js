@@ -148,12 +148,16 @@ export async function dashboardSummary(opts = {}) {
 
   /* ---- 记忆占用 ---- */
   const memData = mem?.data ?? mem ?? null
+  const injectedToday = logs && !logs.__error ? (logs.today?.['memory.inject'] ?? 0) : null
   const memCard = memData
     ? {
         count: Number(memData.count ?? memData.total ?? 0) || 0,
         cap: Number(memData.cap ?? memData.limit ?? cfg?.memory?.maxItems ?? 0) || 0,
+        // 注入计量：审计里今天的 memory.inject 次数（面板「注入条数/注入率」用它，不硬编 0）
+        injectedToday,
       }
     : null
+  if (memData && memData.scopes != null && memCard) memCard.scopes = memData.scopes
 
   /* ---- 四层（S2-d）：§5.7.5 顺序：你和她 → 她活着吗 → 其他人 → 她怎么想 ---- */
   const bondScore = ownerBond?.data?.score ?? null
@@ -323,7 +327,10 @@ export async function dashboardSummary(opts = {}) {
           newestAt: logs.newestAt,
           byClass: logs.byClass,
           byEvent: logs.byEvent,
-          limits: logs.limits,
+          // 上限字段名对齐面板契约（auditStats 用 maxLines/maxBytes/keepDays）
+          limits: logs.limits
+            ? { lines: logs.limits.maxLines, bytes: logs.limits.maxBytes, days: logs.limits.keepDays }
+            : null,
           over: logs.over,
           // 最近的状态变更：面板「最近」区块要显示的就是这个。
           // 只取 state-change，不取 noise —— 否则时间轴全是面板自己的刷新记录。
@@ -483,6 +490,11 @@ async function channelCard({ cfg, auditMod }) {
   }
   const chans = reg?.listChannels?.() ?? []
   const qqChan = reg?.getChannel?.('qq') ?? chans.find((c) => c?.id === 'qq') ?? null
+  // 能力是对象（text:true, image:true...），面板要的是「开了哪些」的数组；
+  // 没连上时 registry 里没有适配器 → null（面板显示「未连接，能力未知」，不是假装有）
+  const caps = qqChan?.capabilities && typeof qqChan.capabilities === 'object'
+    ? Object.entries(qqChan.capabilities).filter(([, v]) => v).map(([k]) => k)
+    : null
   return {
     // 没配 url = 明确 off；配了但没状态可读 = unknown（不是假装正常）
     state: String(st?.state ?? (url ? 'unknown' : 'off')),
@@ -490,8 +502,8 @@ async function channelCard({ cfg, auditMod }) {
     selfId: String(qq.selfId ?? '') || null,
     attempts: Number(st?.attempts) || 0,
     backlog: Number(st?.backlog) || 0,
-    // 适配器能力：bootstrap 连 QQ 时注册进 registry；没连上就是空对象
-    caps: qqChan?.capabilities ?? {},
+    // 适配器能力：bootstrap 连 QQ 时注册进 registry；没连上就是 null
+    caps,
     lastSeenAt,
   }
 }

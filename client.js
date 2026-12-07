@@ -617,13 +617,16 @@ window.__ModuleLoader__.load({
       const mem = sum?.memory ?? {}
       const used = Number(mem.count) || 0
       const cap = Number(mem.cap) || 1200
+      const injected = Number(mem.injectedToday ?? 0) || 0
+      const replies = Number(sum?.today?.replies ?? 0) || 0
+      const rate = replies > 0 ? Math.round((injected / replies) * 100) : 0
       return h(Card, { title: '记忆', field: 'memory.{used,cap,domains}', badge: '已接', badgeKind: 'have' },
         h(BarRow, { name: '占用', value: used, max: cap, text: `${fmtNum(used)} / ${fmtNum(cap)}` }),
         h('table', { className: 'idn7-table', style: { marginTop: '8px' } },
           h('tbody', null,
-            h('tr', null, h('td', null, '分域数'), h('td', { className: 'num' }, mem.domains == null ? '—' : fmtNum(mem.domains))),
-            h('tr', null, h('td', null, '注入条数'), h('td', { className: 'num' }, '0 / 3')),
-            h('tr', null, h('td', null, '注入率'), h('td', { className: 'num' }, '0%（目标 10~20%）')),
+            h('tr', null, h('td', null, '分域数'), h('td', { className: 'num' }, mem.scopes != null ? fmtNum(mem.scopes) : '—')),
+            h('tr', null, h('td', null, '注入条数'), h('td', { className: 'num' }, `${injected} / 3`)),
+            h('tr', null, h('td', null, '注入率'), h('td', { className: 'num' }, `${rate}%（目标 10~20%）`)),
           ),
         ),
         h('div', { className: 'idn7-sub' }, '注入率是健康指标：太低说明「记了不用」，太高说明塞太多会降智。'),
@@ -650,19 +653,35 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const TICK_NAMES = {
+      'tick:audit': '审计清理',
+      'tick:mood': '情绪衰减',
+      'tick:memory': '记忆蒸馏',
+      'tick:traits': '人格复盘',
+      'tick:promise': '承诺催办',
+    }
+
+    function everyText(ms) {
+      const n = Number(ms) || 0
+      if (n <= 0) return '—'
+      if (n % 3600000 === 0) return `每 ${n / 3600000} 小时`
+      if (n % 60000 === 0) return `每 ${n / 60000} 分钟`
+      return `每 ${Math.round(n / 1000)} 秒`
+    }
+
     function CronCard({ sum }) {
       const ticks = Array.isArray(sum?.ticks) ? sum.ticks : null
       return h(Card, { title: '定时任务', field: 'scheduler.tasks[]', badge: '已接', badgeKind: 'have' },
         ticks && ticks.length
           ? h('table', { className: 'idn7-table' },
-              h('thead', null, h('tr', null, h('th', null, '任务'), h('th', null, '间隔'), h('th', null, '下次'))),
+              h('thead', null, h('tr', null, h('th', null, '任务'), h('th', null, '间隔'), h('th', null, '上次跑'))),
               h('tbody', null, ticks.map((t, i) => h('tr', { key: i },
-                h('td', null, t.name ?? t.id ?? `#${i}`),
-                h('td', null, t.everyMs != null ? `${Math.round(Number(t.everyMs) / 1000)}s` : (t.every ?? '—')),
-                h('td', null, fmtTime(t.nextAt)),
+                h('td', null, TICK_NAMES[t.id] ?? t.name ?? t.id ?? `#${i}`),
+                h('td', null, everyText(t.everyMs)),
+                h('td', null, fmtTime(t.lastRunAt)),
               ))),
             )
-          : h('p', { className: 'idn7-empty' }, 'scheduler 没给出任务清单。'),
+          : h('p', { className: 'idn7-empty' }, '定时任务还没武装 —— 插件启动时才注册 tick；预览/脚本里没启动就不显示，真机重启后这里会有行。'),
       )
     }
 
@@ -936,9 +955,6 @@ window.__ModuleLoader__.load({
           h('div', { className: 'idn7-grid' },
             h(MoodCard, { sum }),
             h(NeedsCard, { sum }),
-          ),
-          h('div', { className: 'idn7-grid' },
-            h(GrowthCard, { sum }),
           ),
         ),
         h(Section, { idx: '④', title: '她怎么想', cite: 'N11 思考链 / N12 我知道谁是谁 / N13 / N14' },
