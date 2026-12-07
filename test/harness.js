@@ -6887,12 +6887,16 @@ async function stage48Test() {
       { name: 'e.safetensors', label: '动漫风格' },
       { name: 'f.safetensors', label: '写实摄影' },
     ]
-    const hard = L.checkConflicts([{ name: 'a.safetensors' }, { name: 'b.safetensors' }], ents)
-    line(hard.hard.length === 1 && hard.hard[0].tag === 'body', '冲突检测：胸部+体态 → 硬冲突 body', JSON.stringify(hard.hard))
+    const bodyPair = L.checkConflicts([{ name: 'a.safetensors' }, { name: 'b.safetensors' }], ents)
+    line(bodyPair.hard.length === 0 && bodyPair.soft.some((x) => x.tag === 'body'), '冲突检测：胸部+体态 可共存（只软提醒）', JSON.stringify(bodyPair))
     const soft = L.checkConflicts([{ name: 'c.safetensors' }, { name: 'd.safetensors' }], ents)
     line(soft.soft.length === 1 && soft.soft[0].tag === 'upscale', '冲突检测：两条细节/放大 → 软提醒 upscale')
     const mix = L.checkConflicts([{ name: 'e.safetensors' }, { name: 'f.safetensors' }], ents)
     line(mix.hard.some((x) => x.tag === 'style'), '冲突检测：写实 vs 动漫 → 硬冲突')
+    const dup = L.checkConflicts([{ name: 'a.safetensors' }, { name: 'a.safetensors' }], ents)
+    line(dup.hard.some((x) => x.tag === 'duplicate'), '冲突检测：同一条重复 → 硬冲突')
+    const twoChar = L.checkConflicts([{ name: 'g.safetensors', label: '角色甲' }, { name: 'h.safetensors', label: '角色乙' }])
+    line(twoChar.hard.some((x) => x.tag === 'character'), '冲突检测：两个角色 → 硬冲突')
     const helped = await commands.dispatch({ ev: { text: '#画帮助' }, cfg: {} })
     const hp = helped?.media?.[0]?.path ?? ''
     const hpOk = await (await import('node:fs/promises')).access(hp).then(() => true, () => false);

@@ -554,7 +554,7 @@ async function runLora(args, req) {
     next = [{ name: pickItem.name, strength }]
   }
 
-  // 冲突检测：身体类/角色/文本融合同类只能留一条；写实与动漫互斥。
+  // 冲突检测：只拦真冲突（两个角色/写实vs动漫/同一条重复）；身材类可共存（主人 2026-12-08 纠正）。
   // 叠之前就拦，别等出图走形了才说「好像不太对」。
   const { checkConflicts: conflictsOf } = await import('../capability/lora-catalog.js')
   const defaults = Array.isArray(drawLoras.defaults) ? drawLoras.defaults : []

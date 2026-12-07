@@ -120,7 +120,9 @@ const TAGS = [
   { tag: 'text', re: /textfusion|文本融合|t5|文本/i, label: '文本融合' },
 ]
 
-const HARD_TAGS = new Set(['body', 'character', 'text'])
+// 主人 2026-12-08 纠正：身材类（胸/臀/体态）本来就能共存，默认组里就在用。
+// 只有「两个角色抢主体」「写实 vs 动漫」「同一条重复」才算真冲突。
+const HARD_TAGS = new Set(['character'])
 
 /** 给一条 LoRA 打标签（name/label/desc 都看） */
 export function classify(item, entries = null) {
@@ -146,9 +148,18 @@ export function checkConflicts(items, entries = null) {
       const tb = new Set(classify(list[j], entries))
       const common = TAGS.filter((t) => ta.has(t.tag) && tb.has(t.tag))
       for (const t of common) {
-        const pair = { a: list[i].name, b: list[j].name, tag: t.tag, reason: `${t.label}类只能留一条` }
+        const pair = {
+          a: list[i].name,
+          b: list[j].name,
+          tag: t.tag,
+          reason: HARD_TAGS.has(t.tag) ? `${t.label}类只能留一条` : `${t.label}类可以共存，注意总强度别叠过头`,
+        }
         if (HARD_TAGS.has(t.tag)) hard.push(pair)
         else soft.push(pair)
+      }
+      // 同一条重复：真冲突
+      if (list[i].name === list[j].name) {
+        hard.push({ a: list[i].name, b: list[j].name, tag: 'duplicate', reason: '同一条 LoRA 重复了' })
       }
       // 写实 vs 动漫：直接互斥，算 hard
       if ((ta.has('real') && tb.has('anime')) || (ta.has('anime') && tb.has('real'))) {
