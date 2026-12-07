@@ -6869,8 +6869,9 @@ async function stage48Test() {
   line(cat.entries.some((e) => e.name === 'Dafeiyu_v1.safetensors' && e.arch === 'sd15'), '说明表带架构（大肥鱼本体 = sd15）')
   const noarg = await commands.dispatch({ ev: { text: '#lora' }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
   line(noarg.ok && /本机|说明表/.test(noarg.say) && /【角色】/.test(noarg.say), '#lora 出清单（有分组）')
-  const sd = await commands.dispatch({ ev: { text: '#lora 1' }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
-  line(sd.ok && /sd15 架构/.test(sd.say), '#lora 1 → 拒绝 sd15 角色 LoRA（挂不到 krea2）', sd.say)
+  const sdIdx = cat.entries.findIndex((e) => e.name === 'Dafeiyu_v1.safetensors')
+  const sd = await commands.dispatch({ ev: { text: `#lora ${sdIdx + 1}` }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
+  line(sd.ok && /sd15 架构/.test(sd.say), '#lora <sd15 序号> → 拒绝 sd15 角色 LoRA（挂不到 krea2）', sd.say)
   const oob = await commands.dispatch({ ev: { text: '#lora 9999' }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
   line(oob.ok && /没这条/.test(oob.say), '超界序号明说没有')
   const kIdx = cat.entries.findIndex((e) => e.arch === 'krea2')
@@ -7452,6 +7453,7 @@ const mode = process.argv.includes('--smoke')
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
 
 
 

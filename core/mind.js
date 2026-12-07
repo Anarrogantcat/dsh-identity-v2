@@ -184,6 +184,26 @@ const DRAW_FAIL_LINE = {
   run: '出图的时候出岔子了。',
 }
 
+/* ---------------- 画前询问（主人 2026-12-08 定） ---------------- */
+// 只说「画」不直接出图：先问尺寸/快慢/张数。下一句补了参数就画；2 分钟内有效。
+const drawAsk = new Map()
+const ASK_TTL_MS = 120 * 1000
+const SPEC_RE = /(\d\s*k|小图|草图|草稿|标清|高清|精修|细画|快跑|优质|高质量|张数|抽卡|画\s*[1-3]\s*张|[1-3]\s*张)/i
+const ASK_LINE = '想画什么？说清：尺寸 1K/2K、快跑还是精修、几张（1-3）。说清了我就画。'
+
+function askKeyOf(ev) {
+  return `${ev?.scope ?? ''}|${ev?.who ?? ''}`
+}
+
+/** 从一句话里取要画几张：1-3。抽卡没说张数时给 2。 */
+export function countOf(text) {
+  const s = String(text ?? '')
+  const m = s.match(/(?:抽卡\s*|画\s*)?([1-3])\s*张/)
+  if (m) return Number(m[1])
+  if (/抽卡|多张/.test(s)) return 2
+  return 1
+}
+
 /**
  * 执行一次画图请求。
  *
@@ -205,8 +225,10 @@ const DRAW_FAIL_LINE = {
  */
 async function replyDrawInBackground(ev, opts = {}) {
   void audit('draw.queued', { scope: ev.scope, target: opts.target ?? 'none', eventClass: 'decision' })
-  const task = runDraw(ev, { cfg: opts.cfg, at: opts.at, target: opts.target, draw: opts.draw })
-    .then((out) => {
+  const count = Math.max(1, Math.min(3, Number(opts.count) || 1))
+  const task = (async () => {
+    for (let i = 0; i < count; i += 1) {
+      const out = await runDraw(ev, { cfg: opts.cfg, at: opts.at, target: opts.target, draw: opts.draw })
       if (!out?.ok || !out.data) {
         // 失败也要有下文：她刚说完「我去画」，用户不能只等到沉默。
         // 把 stage 对应的人话发回去；没有出口时记 drop，不假装发出了。
@@ -221,7 +243,7 @@ async function replyDrawInBackground(ev, opts = {}) {
         } else if (say) {
           void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
         }
-        return
+        break
       }
       if (typeof opts.deliver === 'function') {
         try {
@@ -232,15 +254,16 @@ async function replyDrawInBackground(ev, opts = {}) {
         }
       } else {
         void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
+        break
       }
-    })
-    .catch((err) => {
-      void audit('draw.fail', { stage: 'background', error: String(err?.message ?? err), eventClass: 'decision' })
-    })
+    }
+  })().catch((err) => {
+    void audit('draw.fail', { stage: 'background', error: String(err?.message ?? err), eventClass: 'decision' })
+  })
   // 明确不 await：这就是「转后台」本身
   void task
 
-  const quick = makeReply({ text: '好，我去画。' })
+  const quick = makeReply({ text: count > 1 ? `好，我去画 ${count} 张。` : '好，我去画。' })
   return { ok: true, data: quick.ok ? quick.data : null }
 }
 
@@ -600,11 +623,42 @@ async function handleInner(raw, opts = {}) {
   // 生图依赖 capability/，但这里是**动态 import** —— core 静态依赖 capability
   // 会让「只用聊天」的部署也被迫带着 ComfyUI 那一摊。
   if (ev.text) {
+    const askKey = askKeyOf(ev)
+    const pend = drawAsk.get(askKey)
+    const spec = SPEC_RE.test(ev.text)
+    // 上一句在等参数、这句补了参数（1K/精修/2张）→ 接着画
+    if (pend && Date.now() - pend.at < ASK_TTL_MS && spec) {
+      drawAsk.delete(askKey)
+      return replyDrawInBackground(
+        { ...ev, text: `${pend.text}，${ev.text}` },
+        {
+          cfg,
+          at,
+          target: pend.target,
+          draw: opts.draw ?? impl.draw,
+          deliver: opts.deliver,
+          count: countOf(ev.text),
+        },
+      )
+    }
     const d = isDrawRequest(ev.text)
     if (d.data.draw) {
+      // 没说尺寸/快慢/张数 → 先问，不直接画（主人 2026-12-08 定）
+      if (!spec) {
+        drawAsk.set(askKey, { text: ev.text, at: Date.now(), target: d.data.target })
+        const asked = makeReply({ text: ASK_LINE })
+        return { ok: true, data: asked.ok ? asked.data : null }
+      }
       // v12 §8.4：25 秒说的是「回一句话」的预算，画一张图要几十秒。
       // 先回一句「我去画」，图转到后台画完再发 —— 不许把整条回复卡在生图上。
-      return replyDrawInBackground(ev, { cfg, at, target: d.data.target, draw: opts.draw ?? impl.draw, deliver: opts.deliver })
+      return replyDrawInBackground(ev, {
+        cfg,
+        at,
+        target: d.data.target,
+        draw: opts.draw ?? impl.draw,
+        deliver: opts.deliver,
+        count: countOf(ev.text),
+      })
     }
   }
 
