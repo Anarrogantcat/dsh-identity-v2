@@ -6909,8 +6909,10 @@ async function stage48Test() {
     line(/memory-help\.png$/.test(helpedMem?.media?.[0]?.path ?? ''), '#帮助 记忆 → 记忆图卡')
     const helpedLora = await commands.dispatch({ ev: { text: '#帮助 lora' }, cfg: {} })
     line(/lora-help\.png$/.test(helpedLora?.media?.[0]?.path ?? ''), '#帮助 lora → LoRA 图卡')
-    const helpedOne = await commands.dispatch({ ev: { text: '#帮助 种子' }, cfg: {} })
-    line(!helpedOne.media?.length && /没有这个命令/.test(helpedOne.say), '#帮助 <无图主题> 退化成文字说明')
+    const helpedSeed = await commands.dispatch({ ev: { text: '#帮助 种子' }, cfg: {} })
+    line(/draw-help\.png$/.test(helpedSeed?.media?.[0]?.path ?? ''), '#帮助 种子 → 生图卡（参数也归这张）')
+    const helpedUnknown = await commands.dispatch({ ev: { text: '#帮助 不存在的主题' }, cfg: {} })
+    line(!helpedUnknown.media?.length && /没有这个命令/.test(helpedUnknown.say), '#帮助 <无图主题> 退化成文字说明')
   }
 
   if (all) console.log('[汇总] 阶段 48 全部通过')

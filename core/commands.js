@@ -121,6 +121,11 @@ const HELP_CARDS = Object.freeze({
   '叠层': 'lora-help.png',
   '画状态': 'draw-help.png',
   '画历史': 'draw-help.png',
+  '种子': 'draw-help.png',
+  '风格': 'draw-help.png',
+  '张数': 'draw-help.png',
+  '去噪': 'draw-help.png',
+  '负面': 'draw-help.png',
 })
 
 function helpCard(topic = '') {

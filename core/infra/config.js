@@ -200,13 +200,26 @@ export const DEFAULTS = Object.freeze({
     negative: [
       'worst quality',
       'low quality',
+      'lowres',
+      'jpeg artifacts',
+      'blurry',
       'bad anatomy',
+      'bad proportions',
+      'deformed',
+      'mutated',
+      'disfigured',
       'extra limbs',
       'missing limbs',
+      'extra fingers',
+      'fused fingers',
+      'poorly drawn face',
+      'poorly drawn hands',
       'bad hands',
       'text',
       'watermark',
       'signature',
+      'logo',
+      'username',
     ],
     filenamePrefix: 'her',
     // 单张最多等多久（毫秒）。双段精修很慢，默认 8 分钟
@@ -318,6 +331,12 @@ function repairLegacy(cfg) {
       legacyLoras.characterReplaces = [...DEFAULTS.draw.loras.characterReplaces]
       repaired = true
     }
+  }
+  // 4. draw.negative 旧默认（9 条）：补成新的「生图必备负向」组；只认恰好等于旧默认的形态
+  const legacyNeg = ['worst quality', 'low quality', 'bad anatomy', 'extra limbs', 'missing limbs', 'bad hands', 'text', 'watermark', 'signature']
+  if (Array.isArray(cfg?.draw?.negative) && cfg.draw.negative.length === legacyNeg.length && legacyNeg.every((x, i) => cfg.draw.negative[i] === x)) {
+    cfg.draw.negative = [...DEFAULTS.draw.negative]
+    repaired = true
   }
   return repaired
 }
