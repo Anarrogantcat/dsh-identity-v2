@@ -195,6 +195,21 @@ export async function query(q = {}) {
 }
 
 /**
+ * 只读：这个域里有没有关于某个人的记忆。
+ *
+ * 阶段 0 §5.2 判断「认得的人」用它。**不许拿 query() 代替** ——
+ * query() 会给命中的记忆 hits+1、重置半衰并落盘，判个关系不该改记忆。
+ */
+export async function knows(scope, who) {
+  const s = String(scope ?? '')
+  const w = String(who ?? '')
+  if (!s || !w) return { ok: true, data: false }
+  const bucket = await loadBucket(s)
+  const hit = bucket.items.some((m) => m.scope === s && m.who === w && m.status === 'active')
+  return { ok: true, data: hit }
+}
+
+/**
  * 跨域例外：pinned 且 owner 的记忆可以跨域取。
  * 这是写死的唯一例外，不许运行时放宽。
  */

@@ -603,6 +603,35 @@ export async function stage2Test() {
     })
     const tickOut = await h.tick('memory.sweep')
     all = line(tickOut.ok, 'memory.sweep tick 能跑') && all
+
+    // ---- relation 真算（阶段 0 §5.2）----
+    // 15 knows 只读：不许像 query 那样 hits+1 改记忆
+    await m.add({ scope: 'group:KN', text: '认得你', who: 'u-know' })
+    const k1 = await m.knows('group:KN', 'u-know')
+    all = line(k1.ok && k1.data === true, 'knows 认得出写过记忆的人', JSON.stringify(k1)) && all
+    const kNo = await m.knows('group:KN', 'u-never')
+    all = line(kNo.ok && kNo.data === false, 'knows 不认识的返回 false', JSON.stringify(kNo)) && all
+    // 负控：knows 之后再 query，hits 必须是 1（说明 knows 没加），否则就是「判关系顺手改记忆」
+    const afterKnows = await m.query({ scope: 'group:KN' })
+    all = line(
+      afterKnows.data[0]?.hits === 1,
+      'knows 不产生副作用（hits 仍是 1，不是 2）',
+      `hits=${afterKnows.data[0]?.hits}`,
+    ) && all
+
+    // 16 relationOf 三档（主人 > 认得的人 > 陌生人）
+    const mindMod = await import('../core/mind.js')
+    const rOwner = await mindMod.relationOf({ who: 'boss', scope: 'group:KN', cfg: { roles: { owners: ['boss'] } }, memory: m })
+    all = line(rOwner === 'owner', '在 owners 里 → owner（主人身份来自设置）', rOwner) && all
+    const rFam = await mindMod.relationOf({ who: 'u-know', scope: 'group:KN', cfg: { roles: { owners: ['boss'] } }, memory: m })
+    all = line(rFam === 'familiar', '本域有记忆 → familiar', rFam) && all
+    const rStr = await mindMod.relationOf({ who: 'u-never', scope: 'group:KN', cfg: { roles: { owners: ['boss'] } }, memory: m })
+    all = line(rStr === 'stranger', '哪边都不沾 → stranger', rStr) && all
+    const rNoWho = await mindMod.relationOf({ who: null, scope: 'group:KN', cfg: { roles: { owners: ['boss'] } }, memory: m })
+    all = line(rNoWho === 'stranger', '没 who 不给身份（机器人自己发言不算认人）', rNoWho) && all
+    // 负控：owners 换了人，owner 判定必须跟着变（证明不是写死 'owner'）
+    const rOther = await mindMod.relationOf({ who: 'boss', scope: 'group:KN', cfg: { roles: { owners: ['someone-else'] } }, memory: m })
+    all = line(rOther === 'stranger', '不在 owners 里的人不许判成 owner', rOther) && all
   } finally {
     await h.cleanup()
   }
@@ -1171,6 +1200,37 @@ export async function stage7Test() {
       r3.result.ok === false && r3.result.code === 'quota' && blockedLines.length > 0,
       '模型失败代码穿透到调用方并记 reply.blocked(reason=llm-error)',
       `ok=${r3.result.ok} code=${r3.result.code} blocked=${blockedLines.length}`,
+    ) && all
+
+    // ---- relation 接线（阶段 0 §5.2）：只测 relationOf 是真空绿 ----
+    //
+    // 必须证明 handle 真的把算出来的 relation 交给了记忆 —— 可见物是 pinned 与
+    // importance 的 owner 加分（memory.js:127 / importanceOf）。
+    const memMod = await import('../core/memory.js')
+    mind.install({ llm: { name: 'rel-ok', async generate() { return { text: '嗯' } } } })
+    await mind.handle(
+      { source: 'chat', channel: 'qq', scope: 'group:rel', who: 'boss', text: '记住我是主人', mentionsMe: true },
+      { cfg: { roles: { owners: ['boss'] }, scope: { groups: [], dmUsers: [] }, llm: {} } },
+    )
+    const relItems = (await memMod.query({ scope: 'group:rel' })).data
+    const ownerItem = relItems.find((x) => x.text.includes('记住我是主人'))
+    all = line(
+      ownerItem?.pinned === true && ownerItem?.importance === 0.6,
+      '主人事件经 handle 进记忆：pinned=true、importance=0.6（relation=owner 真的生效）',
+      `pinned=${ownerItem?.pinned} imp=${ownerItem?.importance}`,
+    ) && all
+
+    // 负控：同一个 who、owners 里没有他 → 必须落成 stranger（pinned=false、0.4）
+    await mind.handle(
+      { source: 'chat', channel: 'qq', scope: 'group:rel', who: 'boss', text: '记住我是路人', mentionsMe: true },
+      { cfg: { roles: { owners: [] }, scope: { groups: ['rel'], dmUsers: [] }, llm: {} } },
+    )
+    const relItems2 = (await memMod.query({ scope: 'group:rel' })).data
+    const plainItem = relItems2.find((x) => x.text.includes('记住我是路人'))
+    all = line(
+      plainItem?.pinned === false && plainItem?.importance === 0.4,
+      '同一人不在 owners 里就落成 stranger（不是写死 owner）',
+      `pinned=${plainItem?.pinned} imp=${plainItem?.importance}`,
     ) && all
   } finally {
     await h.cleanup()

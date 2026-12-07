@@ -53,6 +53,9 @@ export const memoryStub = {
   query() {
     return []
   },
+  knows() {
+    return { ok: true, data: false }
+  },
   sweep() {
     return { dropped: 0 }
   },
@@ -113,6 +116,35 @@ export function install(partial = {}) {
 
 export function currentImpl() {
   return { ...impl }
+}
+
+/* ---------------- relation 真算 ---------------- */
+
+/**
+ * relation 真算（阶段 0 §5.2 的最小版）。
+ *
+ * 只回答一件事：这个人对她来说是主人、认得的人、还是陌生人。
+ * 好感 / 关系四层是阶段 2 的事（v12 §12.1），这里**不做**。
+ *
+ * 判定顺序（kickoff §5.3「甲」口径）：
+ *   1. 没有 who → stranger（机器人自己发的事件不该算认得了谁）
+ *   2. who 在 `cfg.roles.owners` 里 → owner（主人身份来自设置，不靠猜）
+ *   3. 本域里有过这个人的记忆 → familiar
+ *   4. 其余 → stranger
+ *
+ * 用 `memory.knows` 而不是 `memory.query`：后者会 hits+1 并重置半衰，判关系不该改记忆。
+ */
+export async function relationOf({ who, scope, cfg, memory } = {}) {
+  if (who == null || String(who) === '') return 'stranger'
+  const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners : []
+  if (owners.some((o) => String(o) === String(who))) return 'owner'
+  try {
+    const k = await memory?.knows?.(scope, who)
+    if (k?.ok && k.data) return 'familiar'
+  } catch {
+    /* 记忆坏了只影响「认得」判断，不许把整条链路带崩 */
+  }
+  return 'stranger'
 }
 
 /* ---------------- 主流程 ---------------- */
@@ -319,6 +351,13 @@ async function handleInner(raw, opts = {}) {
 
   const cfg = opts.cfg ?? (await loadConfig())
   const at = Number(opts.now) || ev.at || Date.now()
+
+  // 1.3) relation 真算。显式给的照用；没给的按 主人 > 认得的人 > 陌生人 推。
+  //      以前这里恒为 'stranger'，所以 memory 的 pinned / importance 的 owner 加分
+  //      永远拿不到，面板「谁对她好」也永远「没有人物卡」（阶段 0 §5.1）。
+  if (raw?.relation == null) {
+    ev.relation = await relationOf({ who: ev.who, scope: ev.scope, cfg, memory: impl.memory })
+  }
 
   // 1.4) 指令层必须**排在白名单之前**。
   //      理由很实在：一个人还没绑定时，白名单会把他拦掉；

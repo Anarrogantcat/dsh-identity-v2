@@ -12,7 +12,7 @@
 |---|---|---|
 | 聊天 | ❌ | **模型契约不匹配：`llm/index.js:159` 返回 `{ok,data:{text}}`，`core/reply.js:147` 读 `draft?.text` → 她一个字都不说。** 实测 `compose 输出 {"text":""}` |
 | 情绪 | ✅ | 七情，会起来也会回落，`decay()` 真在跑（面板可见六维在变） |
-| 记忆 | ⚠️ | 按 `group:/dm:/web:` 分域隔离、写得进；但 `query()` **零调用** —— 只写不读，她记不住谁是谁 |
+| 记忆 | ⚠️ | 按 `group:/dm:/web:` 分域隔离、写得进；`knows()` 已接进关系判定（2026-12-07 18:14），但 `query()` **仍是零调用** —— 她还不会「想起」旧事，只是分得清谁是谁 |
 | 人格 | ⚠️ | 三级状态机 `candidate → primary → dropped` 在；但 `observe()` **零调用** —— 人格长不出来 |
 | 承诺 | ❌ | `promise.make()` / `fail()` **零调用** —— 一条承诺都产生不了 |
 | 生图 | ⚠️ | 代码侧有客户端 / LoRA / 队列 / 诊断（`capability/` 8 个文件、4,117 行，实测）；**工作流本身今天才有设计**（[`docs/comfyui-workflow.md`](docs/comfyui-workflow.md)），未实机验证。不依赖模型余额这条是真的 |
