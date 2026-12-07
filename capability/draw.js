@@ -770,6 +770,8 @@ async function drawOnce(input = {}) {
       busyProbe: input.busyProbe,
       // 轮到了的通知（「轮到你了」）由上层给，队列只负责在对的时候喊一声
       onTurn: input.onTurn,
+      // 排队那一刻的通知（「排上了，前面还有 N 张」）—— 2026-12-08 主人问「数量会随队列更新吗」
+      onDefer: input.onDefer,
       // 把 client 交给排队层，让它先问一句 /queue 再决定收不收
       client,
       run: () => client.run({ workflow, timeoutMs: Number(d.timeoutMs) || undefined }),

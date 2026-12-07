@@ -248,9 +248,25 @@ async function replyDrawInBackground(ev, opts = {}) {
     const ahead = Number(info?.aheadBefore) || 0
     // 没排队：直接开跑，不提醒（提醒只用来解释「为什么还没出图」）
     if (ahead <= 0) return
-    // 2026-12-08 主人要「忙的时候自动排上」：话术从「轮到你了」改成「排上了」——
-    // 这时候她还没开始画，说「轮到你了」会被理解成已经在画。
-    const text = `排上了，前面还有 ${ahead} 张，轮到你就画。`
+    // 2026-12-08 06:44 主人问「数量会根据排队数量更新吗」：
+    // 数字是**排进来那一刻**的快照，不会随队伍滚动刷新（刷屏又慢）；
+    // 轮到时报的是「前面都画完了」，不再报一个过时数字。
+    const text = `轮到你了，这就画。`
+    deliver(text)
+  }
+  /**
+   * 排上那一刻的确认（ComfyUI 自己在忙时）。
+   *
+   * 以前这时候什么都不说，人要等几分钟才知道「原来排上了」；
+   * 现在排进队立刻回一句，数字是**当时**前面还有几个（快照，不滚动）。
+   */
+  const onDefer = (info) => {
+    const reason = String(info?.reason ?? '')
+    if (!reason.endsWith('-queued')) return // 只报「排上了」，纯 defer（没排）走别的文案
+    const ahead = Number(info?.ahead) || 0
+    deliver(ahead > 0 ? `排上了，前面还有 ${ahead} 张，轮到你就画。` : `排上了，这就画。`)
+  }
+  function deliver(text) {
     if (typeof opts.deliver !== 'function') {
       // 没有出口时如实记一笔，不假装发出去了
       void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
@@ -376,6 +392,8 @@ async function runDraw(ev, opts = {}) {
       media: Array.isArray(ev.media) ? ev.media : undefined,
       // 「轮到你了」的通知一路上传：mind 决定说什么，队列决定什么时候说
       onTurn: typeof opts.onTurn === 'function' ? opts.onTurn : undefined,
+      // 排上那一刻的确认（ComfyUI 自己忙时）也由 mind 说
+      onDefer: typeof opts.onDefer === 'function' ? opts.onDefer : undefined,
       // 排队/忙闲/ComfyUI 都由 draw 内部按配置构造
     })
   } catch (err) {

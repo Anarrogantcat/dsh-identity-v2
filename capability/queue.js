@@ -342,6 +342,9 @@ export function createQueue(opts = {}) {
       return { ok: false, code: 'not_allowed', error: 'job.run 不是函数' }
     }
     const scene = job.scene ?? 'group'
+    // 每次提交可以自带 onDefer（draw 就是这样把「排上了」通知递上来的），
+    // 没给才回落到队列级（createQueue({onDefer})）。
+    const onDefer = job.onDefer ?? opts.onDefer
 
     // 1 频次
     const rate = checkRate(job.userKey, job.groupKey, scene)
@@ -368,7 +371,7 @@ export function createQueue(opts = {}) {
         return { ok: false, code: 'busy', error: `现在不方便画：${busy.detail}` }
       }
       // defer：记一笔，等空了再排；这里不阻塞等，交给上层决定多久后重试
-      opts.onDefer?.({ reason: busy.reason, detail: busy.detail, at: now() })
+      onDefer?.({ reason: busy.reason, detail: busy.detail, at: now() })
       return {
         ok: false,
         code: 'busy-deferred',
@@ -397,9 +400,11 @@ export function createQueue(opts = {}) {
       // 以前这里直接 defer（只回一句「等一下再画」），人还得手动重发。
       if (c.waitRemote !== false && (remote.known || c.remoteFailMode !== 'fail-closed')) {
         const ahead = remote.known ? remote.running + remote.pending : 0
-        opts.onDefer?.({
+        onDefer?.({
           reason: remote.known ? 'comfy-busy-queued' : 'comfy-unknown-queued',
           detail: remote.detail,
+          // 排上那一刻前面有几个（ComfyUI 那边的），给上层报个数
+          ahead,
           at: now(),
         })
         // 记一笔「进来时前面有几个（在出图那边）」，轮到时报给用户
@@ -409,7 +414,7 @@ export function createQueue(opts = {}) {
           c.maxDeferMs,
           remote.known ? 30_000 : Math.min(c.maxDeferMs, 60_000),
         )
-        opts.onDefer?.({
+        onDefer?.({
           reason: remote.known ? 'comfy-busy' : 'comfy-unknown',
           detail: remote.detail,
           at: now(),
@@ -813,18 +818,26 @@ export function selfTest() {
     })
 
     const remoteQueuedTurns = []
+    const remoteQueuedDefers = []
     const remoteQueued = await createQueue({
       cfg: { draw: { queue: { waitRemote: true } } },
     }).submit({
       ...okRun,
       userKey: 'r0',
       onTurn: (j) => remoteQueuedTurns.push(j),
+      onDefer: (d) => remoteQueuedDefers.push(d),
       client: { queueState: async () => ({ ok: true, data: { running: 1, pending: 2 } }) },
     })
     cases.push({
       name: 'waitRemote=true：ComfyUI 忙着也排上（不丢单）',
       pass: remoteQueued?.ok === 1,
       got: JSON.stringify(remoteQueued),
+    })
+    cases.push({
+      name: '排上时 onDefer 报「前面还有几个」的快照（含远端）',
+      pass:
+        remoteQueuedDefers[0]?.reason === 'comfy-busy-queued' && remoteQueuedDefers[0]?.ahead === 3,
+      got: JSON.stringify(remoteQueuedDefers[0]),
     })
     cases.push({
       name: '排上时 aheadBefore 把 ComfyUI 前面的任务也算进去',
