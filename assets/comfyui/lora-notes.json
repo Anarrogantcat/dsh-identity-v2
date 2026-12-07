@@ -1,6 +1,13 @@
 [
   {
     "group": "角色",
+    "name": "E998BFE59388.57b36071bf33f9e4ab69d897b7f5787e.safetensors",
+    "label": "阿哈 COS（崩铁）",
+    "desc": "崩铁阿哈这个角色的 COS 服 LoRA；ai-toolkit 训的 1000 步 / 6 轮；K2 系；训练 tag 是「1_Aha」，触发词用 Aha，权重 0.8-1 试；文件原名是哈希；和别的角色 LoRA 互斥（只能留一条角色）",
+    "arch": "krea2"
+  },
+  {
+    "group": "角色",
     "name": "Dafeiyu_v1.safetensors",
     "label": "大肥鱼本体",
     "desc": "18 张设定图训的，画她自己最像（SD1.5）",

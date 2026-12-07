@@ -392,6 +392,16 @@ async function drawOnce(input = {}) {
       autoLoras = resolveAuto(input.text ?? '', rules, catEntries).filter(
         (a) => !overlay.some((x) => x?.name === a.name) && !charLoras.some((x) => x?.name === a.name),
       )
+      // 自动补的角色 LoRA 和已有角色 LoRA 抢主体：留已有的，自动那条让位（两个角色叠必出怪像）
+      const autoChar = autoLoras.filter((a) => classify(a, catEntries).includes('character'))
+      if (autoChar.length && charLoras.length) {
+        autoLoras = autoLoras.filter((a) => !autoChar.includes(a))
+        void audit('draw.loraDrop', {
+          names: autoChar.map((x) => x.name),
+          why: '角色冲突：已有角色 LoRA，自动补的角色让位',
+          eventClass: 'decision',
+        })
+      }
       if (autoLoras.length) {
         void audit('draw.autoLora', {
           names: autoLoras.map((x) => x.name),

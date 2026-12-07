@@ -263,6 +263,7 @@ loraRules: [
       { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
       { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
       { when: '胸围|大胸|胸部尺寸', lora: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.3 },
+      { when: '阿哈|Aha', lora: 'E998BFE59388.57b36071bf33f9e4ab69d897b7f5787e.safetensors', strength: 0.9 },
     ],
     // 排队
     queue: {
