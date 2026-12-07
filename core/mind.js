@@ -368,6 +368,7 @@ async function runDraw(ev, opts = {}) {
       cfg,
       scene,
       userKey,
+      who: userKey,
       groupKey,
       seed,
       media: Array.isArray(ev.media) ? ev.media : undefined,

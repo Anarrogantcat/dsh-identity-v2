@@ -61,6 +61,8 @@ export function capabilityEntries() {
           // 存盘分类靠这三样：群聊图进「群-<id>」、私聊进「私聊-<id>」。
           // 不传 → saveDrawing 按 web 处理 → 全落「群-0」（2026-12-08 的坑）。
           userKey: params?.userKey ?? ev?.who,
+          // 谁在画：角色库按 owner 分库（群友各有各的脸库）
+          who: params?.userKey ?? ev?.who,
           groupKey: params?.groupKey ?? (scene === 'group' ? String(ev?.scope ?? '').replace(/^group:/, '') : ''),
           // 分支由命令层选（#画 快速 … / #生图场景 …），能力层不猜
           branch: params?.branch,
@@ -124,54 +126,72 @@ export function capabilityEntries() {
     {
       id: '定妆',
       provider: 'comfyui',
-      desc: '锁角色脸：#定妆 林月（带图或取最近一张）→ 之后画林月/画这个角色都带上它；#定妆 列表；#定妆 林月 清空',
+      desc: '锁角色脸（每人一个脸库）：#定妆 林月（带图或取最近一张）→ 之后画林月/画这个角色都带上它；#定妆 列表；#定妆 林月 清空',
       async run({ cfg, params }) {
         const text = String(params?.text ?? '').trim()
         const ev = params?.ev ?? {}
+        const me = String(ev.who ?? '')
+        const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
+        const isOwner = me !== '' && owners.includes(me)
         const { readdir, stat, copyFile, mkdir } = await import('node:fs/promises')
         const path = await import('node:path')
         const { dataPath } = await import('../core/infra/store.js')
         const { saveConfig } = await import('../core/infra/config.js')
         const { registerRoot } = await import('../core/privacy.js')
 
-        const characters = Array.isArray(cfg?.draw?.characters) ? cfg.draw.characters : []
+        const all = Array.isArray(cfg?.draw?.characters) ? cfg.draw.characters : []
         const roots = () => (Array.isArray(cfg?.privacy?.fileRoots) ? cfg.privacy.fileRoots : [])
         const slug = (n) => String(n).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 32)
+        // 自己看得见的：自己的 + 主人锁的公共角色
+        const visible = all.filter((c) => !c.owner || String(c.owner) === me)
+        const canEdit = (c) => (c.owner ? String(c.owner) === me : isOwner)
 
-        // 列表：她 + 角色
+        // 列表：她 + 自己可见的角色
         if (/^(列表|名单|ls)$/i.test(text)) {
           const lines = []
           if (cfg?.draw?.character) lines.push('她的脸：已定妆')
-          if (characters.length) lines.push(`角色（${characters.length}）：\n${characters.map((c) => `  ${c.name}`).join('\n')}`)
+          if (visible.length) {
+            lines.push(`角色（${visible.length}）：`)
+            for (const c of visible) lines.push(`  ${c.name}${c.owner ? '' : '（公共）'}`)
+          }
           return { ok: true, data: { say: lines.length ? lines.join('\n') : '还没锁过任何脸。' } }
         }
 
-        // 全部清空
+        // 全部清空：主人清全部（含她自己的脸）；别人只清自己的角色
         if (/^(全部清空|清空全部|都清掉|全都忘了)$/.test(text)) {
+          if (!isOwner) {
+            const left = all.filter((c) => String(c.owner) !== me)
+            const r = await saveConfig({ draw: { characters: left } })
+            return r?.ok
+              ? { ok: true, data: { say: `好，你自己的角色脸都清掉了（公共角色还在）。` } }
+              : { ok: false, code: 'save_failed', error: '角色配置没写进去' }
+          }
           const r = await saveConfig({ draw: { character: '', characters: [] } })
           return r?.ok
             ? { ok: true, data: { say: '好，她的脸和所有角色都忘掉了。' } }
             : { ok: false, code: 'save_failed', error: '没能清掉定妆图（配置没写进去）' }
         }
 
-        // 「林月 清空」/「清空 林月」→ 只删这个角色
+        // 「林月 清空」/「清空 林月」→ 只删这个角色（只能删自己的；公共的只有主人能删）
         const namedClear =
           text.match(/^(.{1,12}?)\s*(?:清空|取消|删掉|忘了|忘掉)$/) ||
           text.match(/^(?:清空|取消|删掉|忘了|忘掉)\s*(.{1,12})$/)
         if (namedClear) {
           const name = namedClear[1].trim()
-          const left = characters.filter((c) => c.name !== name)
-          if (left.length === characters.length) {
+          const hit = all.filter((c) => c.name === name && canEdit(c))
+          if (!hit.length) {
             return { ok: false, code: 'not_found', error: `没锁过「${name}」（#定妆 列表 看有哪些）` }
           }
+          const left = all.filter((c) => !(c.name === name && canEdit(c)))
           const r = await saveConfig({ draw: { characters: left } })
           return r?.ok
             ? { ok: true, data: { say: `好，忘了「${name}」。` } }
             : { ok: false, code: 'save_failed', error: '角色配置没写进去' }
         }
 
-        // 光说清空 → 清掉她的脸
+        // 光说清空 → 清掉她的脸（只给主人：那是她自己的脸）
         if (/^(清空|取消|忘了|忘掉)$/.test(text)) {
+          if (!isOwner) return { ok: false, code: 'not-allowed', error: '她的脸只有主人能改；要清自己的角色写「#定妆 名字 清空」。' }
           const r = await saveConfig({ draw: { character: '' } })
           return r?.ok
             ? { ok: true, data: { say: '好，忘了那张脸：以后按描述画。' } }
@@ -230,13 +250,18 @@ export function capabilityEntries() {
         registerRoot(cfg, dir)
 
         if (isHer) {
+          if (!isOwner) {
+            return { ok: false, code: 'not-allowed', error: '她的脸只有主人能改：换一张图 + 名字（#定妆 林月）锁角色吧。' }
+          }
           const r = await saveConfig({ draw: { character: dst }, privacy: { fileRoots: roots() } })
           if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
           return { ok: true, data: { say: '记住了，这张脸以后「画你 / 画大肥鱼」都会带上它（#定妆 清空 可取消）。' } }
         }
 
-        const left = characters.filter((c) => c.name !== name)
-        left.push({ name, path: dst, at: Date.now() })
+        // 角色分库：主人锁的是公共角色（owner 空，谁都能画），群友锁的是自己的（只有自己看得见）
+        const owner = isOwner ? '' : me
+        const left = all.filter((c) => !(c.name === name && String(c.owner ?? '') === owner))
+        left.push({ name, path: dst, at: Date.now(), owner })
         const r = await saveConfig({ draw: { characters: left }, privacy: { fileRoots: roots() } })
         if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
         return {

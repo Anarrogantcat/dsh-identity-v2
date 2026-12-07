@@ -68,8 +68,11 @@ const ROLE_PRONOUNS = /这个角色|这个人物|同一个人|还是她|继续�
  * @param {Array<{name:string,path:string,at?:number}>} characters
  * @returns {{name:string,path:string}|null}
  */
-export function pickCharacter(text, characters) {
-  const list = Array.isArray(characters) ? characters.filter((c) => c && c.name && c.path) : []
+export function pickCharacter(text, characters, who = '') {
+  const me = String(who ?? '')
+  const list = Array.isArray(characters)
+    ? characters.filter((c) => c && c.name && c.path && (!c.owner || String(c.owner) === me))
+    : []
   if (!list.length) return null
   const s = String(text ?? '')
   const words = s.replace(/\s/g, '')
@@ -78,7 +81,7 @@ export function pickCharacter(text, characters) {
     const n = String(c.name).replace(/\s/g, '')
     if (n && words.includes(n) && (!best || n.length > best.name.length)) best = c
   }
-  if (best) return { name: String(best.name), path: String(best.path) }
+  if (best) return { name: String(best.name), path: String(best.path), owner: String(best.owner ?? '') }
   if (!ROLE_PRONOUNS.test(s)) return null
   // 最近锁的那个：at 越大越近，没 at 的按数组顺序（后加的算近）
   const recent = [...list].sort((a, b) => (Number(b.at ?? 0) - Number(a.at ?? 0)) || 0)[0]
@@ -182,7 +185,7 @@ export function branchFromText(text) {
   const s = String(text ?? '')
   if (!s) return null
   if (/(nvfp4|加速)/i.test(s)) return 'fast_nvfp4'
-  if (/(动漫|二次元|anime)/i.test(s)) return 'anime'
+  if (/(动漫|二次元|anime|轻小说|漫画风)/i.test(s)) return 'anime'
   if (/(双人|两个人|两人|情侣)/.test(s)) return 'duo'
   if (/(分镜|文字场景|场景图|镜头脚本)/.test(s)) return 'scene'
   if (/(精修|高清|两段|细修|高质量)/.test(s)) return 'fine'
@@ -485,7 +488,7 @@ async function drawOnce(input = {}) {
   // 互相拉扯，出来像半写实。现在只要这次意在画动漫（走 anime 分支，或描述里带动漫/二次元/
   // anime/卡通/chibi），默认组里「写实画风」类条目自动让位；角色 LoRA 和用户 #lora 点名的
   // 不动（点名的有冲突检测兜底，不会静默丢）。
-  const animeIntent = branch === 'anime' || /(动漫|二次元|anime|卡通|chibi)/i.test(text)
+  const animeIntent = branch === 'anime' || /(动漫|二次元|anime|卡通|chibi|轻小说|漫画风)/i.test(text)
   const animeDropped = animeIntent
     ? await dropRealDefaults(panelDefaults)
     : { kept: panelDefaults, dropped: [] }
@@ -949,7 +952,7 @@ export async function draw(input = {}) {
   if (!input.referenceDir && !input.branch) {
     const text = String(input.text ?? '')
     const chars = Array.isArray(input.cfg?.draw?.characters) ? input.cfg.draw.characters : []
-    const role = pickCharacter(text, chars)
+    const role = pickCharacter(text, chars, String(input.who ?? input.userKey ?? ''))
     const face = !role && wantsHerFace(text) ? String(input.cfg?.draw?.character ?? '') : ''
     const anchor = role?.path || face
     if (anchor) {
@@ -1435,6 +1438,27 @@ export function selfTest() {
         pass: pickCharacter('画她', []) === null,
         got: String(pickCharacter('画她', [])),
       })
+      // 2026-12-08 主人说「群友要有对应的脸库」：按 owner 分库，各人只认自己的 + 公共的
+      {
+        const lib = [
+          { name: '林月', path: 'C:/a.png', at: 1, owner: '' },
+          { name: '小鹿', path: 'C:/x.png', at: 2, owner: 'u1' },
+          { name: '阿离', path: 'C:/y.png', at: 3, owner: 'u2' },
+        ]
+        cases.push({
+          name: '脸库按 owner 隔离：u1 看不见 u2 的角色',
+          pass:
+            pickCharacter('画小鹿', lib, 'u1')?.path === 'C:/x.png' &&
+            pickCharacter('画小鹿', lib, 'u2') === null &&
+            pickCharacter('画小鹿', lib, 'u1')?.owner === 'u1',
+          got: `${pickCharacter('画小鹿', lib, 'u1')?.name ?? 'null'}/${pickCharacter('画小鹿', lib, 'u2')?.name ?? 'null'}`,
+        })
+        cases.push({
+          name: '公共角色谁都能用，owner 空的白名单外也能看见',
+          pass: pickCharacter('画林月', lib, 'u2')?.path === 'C:/a.png',
+          got: String(pickCharacter('画林月', lib, 'u2')?.name),
+        })
+      }
     }
     cases.push({
       name: '说了其他画风时不抢定妆',
