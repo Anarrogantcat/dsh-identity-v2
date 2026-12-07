@@ -2606,6 +2606,39 @@ export async function stage19Test() {
       all = line(e === null || Number.isFinite(e), '精力不会是 NaN', String(e)) && all
     }
 
+    /* ---- 4.5 数据源卡：draw/voice/channel/ticks/audit/recent ---- */
+    {
+      const r = await dash.dashboardSummary({ scope: 'group:h19', now: 1_800_000_000_000 })
+      for (const k of ['draw', 'voice', 'channel', 'ticks', 'audit', 'recent']) {
+        all = line(k in r.data, `结果含 ${k} 字段`, String(r.data[k])) && all
+      }
+      // 出图卡：数字或 null，不许 NaN（面板会把它渲染成「NaN 张」）
+      for (const k of ['quota', 'used', 'concurrency', 'maxPending', 'loras']) {
+        const v = r.data.draw?.[k]
+        all = line(v === null || Number.isFinite(v), `draw.${k} 是数字或 null`, String(v)) && all
+      }
+      all = line(Array.isArray(r.data.ticks), 'ticks 是数组', String(r.data.ticks?.length)) && all
+      all = line(
+        r.data.audit == null || (Number.isFinite(r.data.audit.registered) && Array.isArray(r.data.audit.classes)),
+        '审计卡字段结构对',
+        JSON.stringify(r.data.audit),
+      ) && all
+      all = line(
+        r.data.voice == null || (typeof r.data.voice.engine === 'boolean' && typeof r.data.voice.silk === 'boolean'),
+        '语音卡字段是布尔',
+        JSON.stringify(r.data.voice),
+      ) && all
+      // 带 token 的地址进面板必须打码（这是「别把密钥带出去」的实测）
+      const r2 = await dash.dashboardSummary({
+        scope: 'group:h19',
+        cfg: { transport: { qq: { url: 'ws://h:1/ws?access_token=secret123', selfId: '1' } } },
+      })
+      all = line(
+        !String(r2.data.channel?.url || '').includes('secret123'),
+        '通道卡 url 已脱敏',
+        String(r2.data.channel?.url),
+      ) && all
+    }
     /* ---- 5 客户端确实读了真数据通道 ---- */
     {
       const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')

@@ -16,6 +16,7 @@
 
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
+import { dataPath } from './infra/store.js'
 
 /**
  * 取一次面板快照。
@@ -50,8 +51,9 @@ export async function dashboardSummary(opts = {}) {
   const promise = await import('./promise.js').catch(() => null)
   const mind = await import('./mind.js').catch(() => null)
   const auditMod = await import('./infra/audit.js').catch(() => null)
+  const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     safe('memory', () => (scope ? memory?.stats?.(scope) : Promise.resolve(null)), null),
@@ -61,6 +63,18 @@ export async function dashboardSummary(opts = {}) {
     safe('audit', () => auditMod?.auditStats?.(), null),
     // 最近 40 条，面板只挑 state-change 显示（noise 会淹没真正有意义的变化）
     safe('audit.recent', () => auditMod?.readAudit?.({ tail: 40 }), null),
+    // 出图额度：读频率文件（只读），拿不到就是空 —— 面板显示 0 而不是白屏
+    safe('draw', () => drawCard({ cfg, at }), null),
+    // TTS：诊断要加载引擎，第一次会慢一点；包在 safe 里，挂了不拖累别的卡
+    safe('voice', () => voiceCard(), null),
+    // 通道：配置 + 传输状态 + 适配器能力（适配器由 bootstrap 注册进 registry）
+    safe('channel', () => channelCard({ cfg, auditMod }), null),
+    // tick 表：面板要看清「哪几个定时任务真的挂着、上次几点跑的」
+    safe('ticks', () => {
+      const t = schedMod?.listTicks?.()
+      if (!Array.isArray(t)) throw new Error('scheduler 没有 listTicks')
+      return t
+    }, null),
   ])
 
   /* ---- 状态卡 ---- */
@@ -138,8 +152,25 @@ export async function dashboardSummary(opts = {}) {
             : null,
         }
       : null,
+    draw,
+    voice,
+    channel,
+    ticks,
+    // 审计卡：事件登记了多少类、日志读不读得到（面板据此显示「未接审计」）
+    audit: {
+      registered: auditMod?.REGISTERED_EVENTS ? Object.keys(auditMod.REGISTERED_EVENTS).length : null,
+      classes: auditMod?.EVENT_CLASSES ?? null,
+      readable: Boolean(logs && !logs.__error),
+    },
+    // 最近 5 条状态变更（顶层，面板「最近」区块用；logs.recent 保留给日志卡）
+    recent: Array.isArray(recent)
+      ? recent
+          .filter((l) => l?.eventClass === 'state-change')
+          .slice(-5)
+          .map((l) => ({ at: l.at, event: l.event, eventClass: l.eventClass }))
+      : null,
     // 哪些项取不到：面板据此显示「取不到」，而不是把 null 当 0
-    degraded: [m, tr, mem, pr, health, logs, recent]
+    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks]
       .filter((x) => x && typeof x === 'object' && x.__error)
       .map((x) => x.__error),
     // 数据来源标注，让面板知道自己拿到的是真数据还是降级结果
@@ -150,6 +181,10 @@ export async function dashboardSummary(opts = {}) {
       promise: pr != null && !pr.__error,
       health: health != null && !health.__error,
       audit: logs != null && !logs.__error,
+      draw: draw != null && !draw.__error,
+      voice: voice != null && !voice.__error,
+      channel: channel != null && !channel.__error,
+      ticks: Array.isArray(ticks),
     },
   }
 
@@ -178,6 +213,94 @@ function pick(record) {
     n += 1
   }
   return out
+}
+
+/** 出图额度卡：只读频率文件，不做任何记账 */
+async function drawCard({ cfg, at }) {
+  const q = await import('../capability/queue.js').catch(() => null)
+  if (!q?.loadQuota || !q?.quotaToObject) return null
+  const quotaFile = cfg?.draw?.quotaFile ?? dataPath(q.QUOTA_FILE)
+  const obj = q.quotaToObject(q.loadQuota(quotaFile), at)
+  const hits = obj?.hits ?? {}
+  let used = 0
+  for (const arr of Object.values(hits)) used += Array.isArray(arr) ? arr.length : 0
+  const defaults = q.QUEUE_DEFAULTS ?? {}
+  const qcfg = cfg?.draw?.queue ?? {}
+  const pickNum = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb)
+  return {
+    // 每人每天上限（群聊口径；私聊另有 perUserPerDayDm，面板当前只显示主口径）
+    quota: pickNum(qcfg.perUserPerDay ?? defaults.perUserPerDay, null),
+    // 24 小时内已记账的请求数（所有 key 合计；不是「今天已用」）
+    used,
+    concurrency: pickNum(qcfg.concurrency ?? defaults.concurrency, null),
+    maxPending: pickNum(qcfg.maxPending ?? defaults.maxPending, null),
+    // 同时最多几组 LoRA
+    loras: Number(cfg?.draw?.loras?.max) || null,
+    ok: true,
+  }
+}
+
+/** 语音卡：engine/silk 是否就绪，模型路径给面板显示 */
+async function voiceCard() {
+  const v = await import('./voice.js').catch(() => null)
+  const d = (await v?.diagnose?.()) ?? null
+  if (!d) return null
+  return {
+    engine: d.engine === true,
+    silk: d.silk === true,
+    model: String(d.model ?? ''),
+    sampleRate: Number(d.sampleRate) || null,
+    ok: true,
+  }
+}
+
+/** 通道卡：配置 + 最近一次传输状态 + 适配器能力（只读，不发起连接） */
+async function channelCard({ cfg, auditMod }) {
+  const [reg, boot] = await Promise.all([
+    import('./registry.js').catch(() => null),
+    import('./bootstrap.js').catch(() => null),
+  ])
+  const qq = cfg?.transport?.qq ?? {}
+  const url = String(qq.url ?? '').trim()
+  let st = boot?.getTransportStatus?.() ?? null
+  let lastSeenAt = Number(st?.at) || null
+  // 进程刚起、还没连过时，回审计里找最近一次状态 ——
+  // 否则面板会把「上次其实连上了」显示成「未知」，等于让人以为坏了。
+  if (!st && url) {
+    const lines = (await auditMod?.readAudit?.({ tail: 60 })) ?? []
+    const last = [...lines].reverse().find(
+      (l) => l?.event === 'transport.status' || l?.event === 'transport.offline',
+    )
+    if (last) {
+      st = last.event === 'transport.offline'
+        ? { state: 'offline', ...pick(last) }
+        : { ...pick(last) }
+      lastSeenAt = Number(last.at) || null
+    }
+  }
+  const chans = reg?.listChannels?.() ?? []
+  const qqChan = chans.find((c) => c?.id === 'qq') ?? null
+  return {
+    // 没配 url = 明确 off；配了但没状态可读 = unknown（不是假装正常）
+    state: String(st?.state ?? (url ? 'unknown' : 'off')),
+    url: maskUrl(url),
+    selfId: String(qq.selfId ?? '') || null,
+    attempts: Number(st?.attempts) || 0,
+    backlog: Number(st?.backlog) || 0,
+    // 适配器能力：bootstrap 连 QQ 时注册进 registry；没连上就是空对象
+    caps: qqChan?.capabilities ?? {},
+    lastSeenAt,
+  }
+}
+
+/** URL 脱敏：只留协议+主机端口，路径/查询/账号口令全部打码 */
+function maskUrl(url) {
+  const s = String(url ?? '').trim()
+  if (!s) return ''
+  const m = /^([a-z]+:\/\/[^/?#]+)([^?#]*)(?:\?[^#]*)?(?:#.*)?$/i.exec(s)
+  if (!m) return '…'
+  const host = m[1].replace(/\/\/.*@/, '//***@')
+  return m[2] ? `${host}/…` : host
 }
 
 /** 从七维里挑最突出的那个（绝对值最大） */
@@ -236,6 +359,11 @@ export function selfTest() {
   push('pickLevel 空实现多时报警', pickLevel({ health: { stubs: { a: true, b: true, c: false } } }) === 'warn')
   push('pickLevel 强负面情绪报警', pickLevel({ seven: { fear: 0.9 } }) === 'warn')
   push('pickLevel 一切正常时 ok', pickLevel({ health: { stubs: { a: false } }, seven: { joy: 0.5 } }) === 'ok')
+
+  // 通道卡脱敏：token/账号口令绝不能出现在面板返回值里
+  push('maskUrl 去掉查询串', maskUrl('ws://127.0.0.1:3001/ws?access_token=secret') === 'ws://127.0.0.1:3001/…')
+  push('maskUrl 打码账号口令', maskUrl('ws://u:p@host:1/x') === 'ws://***@host:1/…')
+  push('maskUrl 空 url 返回空串', maskUrl('') === '')
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }

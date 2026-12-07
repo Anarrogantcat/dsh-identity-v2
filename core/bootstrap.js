@@ -22,7 +22,21 @@ import * as mood from './mood.js'
 import * as memory from './memory.js'
 import * as traits from './traits.js'
 import * as promise from './promise.js'
-import { registerSource } from './registry.js'
+import { registerChannel, registerSource } from './registry.js'
+
+/**
+ * 最近一次 QQ 传输状态。
+ *
+ * 连接层（qq-link）的状态只在它自己的闭包里，bootstrap 建完 link 就把句柄
+ * 丢在返回值里了；面板拿不到，只能看审计猜。这里存一份最近快照，
+ * 给面板「通道」卡读 —— 没连过就是 null，不编一个 idle 骗人。
+ */
+let transportStatus = null
+
+/** 取最近一次传输状态；没连过返回 null */
+export function getTransportStatus() {
+  return transportStatus
+}
 
 /**
  * 有 tick 的模块。顺序即注册顺序，方便日志对照。
@@ -130,6 +144,16 @@ export async function bootstrap(opts = {}) {
     if (!String(qq.url ?? '').trim()) {
       problems.push('要连 QQ 但没配 transport.qq.url')
     } else {
+      // 适配器注册进 registry：面板读「通道能力」要有地方取。
+      // 以前只在测试里注册，生产进程 registry 永远是空的。
+      try {
+        const { adapter } = await import('../channels/qq.js')
+        const rc = registerChannel(adapter)
+        if (rc.ok) started.push(`channel:${adapter.id}`)
+        else problems.push(`qq 适配器未注册：${rc.error}`)
+      } catch (err) {
+        problems.push(`qq 适配器加载失败：${String(err?.message ?? err)}`)
+      }
       try {
         const factory =
           opts.qqLinkFactory ?? (await import('../channels/qq-link.js')).createLink
@@ -146,12 +170,21 @@ export async function bootstrap(opts = {}) {
             void audit('transport.notice', { kind: n.kind, scope: n.groupId ? `group:${n.groupId}` : (n.userId ? `dm:${n.userId}` : ''), eventClass: 'noise' })
           }),
           onStatus: (s) => {
-            // 状态变化记审计，但失败不影响连接
+            // 留一份给面板；状态变化也记审计（失败不影响连接）
+            transportStatus = { ...s, at: Date.now() }
             void audit('transport.status', { ...s, eventClass: 'noise' })
           },
           logger,
         })
         const r = await link.start()
+        // 连上/没连上都把最新状态存一份（面板读得到），
+        // 且不依赖 onStatus —— 假连接器/某些状态跃迁不触发回调。
+        try {
+          const st = link?.status?.()
+          if (st && typeof st === 'object') transportStatus = { ...st, at: Date.now() }
+        } catch {
+          /* 拿不到状态不影响启动 */
+        }
         if (r.ok) started.push('transport:qq')
         else {
           // 连不上**不算插件故障**。
