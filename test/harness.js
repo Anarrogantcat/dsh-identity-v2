@@ -1627,11 +1627,12 @@ export async function stage9Test() {
         return { ok: true }
       },
     }
+    // 期望值从「全绿接一遍」实测推出来，再减掉被炸的那个：
+    // 一个模块可能注册多个 tick（阶段 5 起 promise 有 sweep + due），按模块数推会假红。
+    const probeSeen = []
+    boot.bindTicks({ registerTick(t) { probeSeen.push(t.id); return { ok: true } } })
+    const wantSeen = probeSeen.length - 1
     const br = boot.bindTicks(halfBroken)
-    // 这里原本硬编码 seen.length === 3，是数错了：TICK_MODULES 有 5 个（audit/mood/memory/traits/promise），
-    // 炸掉 memory 之后应该剩 4 个。硬编码会在「多接一个 tick」时假红，所以改成从模块清单推。
-    // 2026-12-07 13:05 实测：改前 stage9 退出码 1、改后 0。
-    const wantSeen = boot.TICK_MODULES.length - 1
     all = line(br.ok === false && seen.length === wantSeen, '一个 tick 炸了其余仍接上', `接了${seen.length}，应为 ${wantSeen}`) && all
     all = line(br.data.failed[0]?.id === 'memory', '挂掉的是哪个记得清', br.data.failed[0]?.id) && all
 
@@ -6115,6 +6116,164 @@ export async function stage44Test() {
 }
 
 
+/* ============================================================
+ * 阶段 5：会承诺（v12 §6.4）
+ * 判据一 能办 → 答应；判据二 办不了 → 明说；判据三 不确定 → 带条件答应。
+ * 执行链：到点 → 执行器 → 办完主动说 / 办不成认账（fail + N10 代价）。
+ * ============================================================ */
+async function stage45Test() {
+  console.log('\n[阶段 5] 会承诺（v12 §6.4）')
+  const t0 = Date.now()
+  const HOUR = 3600_000
+  const { dataPath, writeJsonNow, readJson } = await import('../core/infra/store.js')
+  const promise = await import('../core/promise.js')
+  const bond = await import('../core/bond.js')
+  let all = true
+  const line = (ok, name, got = '') => {
+    if (!ok) all = false
+    console.log(`${ok ? '  ✓' : '  ✗'} ${name}${got ? `  [${got}]` : ''}`)
+    return ok
+  }
+
+  /* ---------- A 入口判断（判据一/二/三） ---------- */
+  console.log('[A] 入口判断')
+  {
+    const st = promise.selfTest()
+    line(st.ok, '入口判断自检（accept/decline/conditional/none）', st.cases?.filter((c) => !c.pass).map((c) => c.name).join('|') || '')
+    const dec = promise.consider({ text: '帮我转账给张三 200 块', at: t0 })
+    line(dec.data?.decision === 'decline', '能力外：当场说办不了', dec.data?.reason)
+    line(/办不了/.test(dec.data?.reason ?? ''), '拒绝理由说清楚')
+    const acc = promise.consider({ text: '明天下午提醒我交电费', at: t0 })
+    line(
+      acc.data?.decision === 'accept' && acc.data?.draft?.what === '交电费' && acc.data?.draft?.when > t0,
+      '能办：答应并算出期限',
+      `what=${acc.data?.draft?.what} when+${Math.round((acc.data?.draft?.when - t0) / HOUR)}h`,
+    )
+    line(acc.data?.draft?.action === 'remind', '「提醒我」判成提醒动作', acc.data?.draft?.action)
+    line(promise.consider({ text: '帮我看看那个问题', at: t0 }).data?.decision === 'conditional', '不确定：带条件答应')
+    line(promise.consider({ text: '今天天气不错', at: t0 }).data?.decision === 'none', '不是请求不记')
+  }
+
+  /* ---------- B 到点真办 + 办完主动说 ---------- */
+  console.log('[B] 到点真办 + 办完主动说')
+  {
+    const h = await createHarness()
+    try {
+      const scope = 'dm:b-s5'
+
+      // 1) 真记一条（走 make，不是测试手写 JSON）
+      const mk = await promise.make({ scope, who: 'boss', what: '交电费', action: 'remind', when: t0 + 10, at: t0 })
+      line(mk.ok, 'make 记下一条承诺（强校验全过）', mk.error ?? mk.data?.item?.id)
+      const opened = (await promise.all()).data.items.filter((p) => p.scope === scope && p.status === 'open')
+      line(opened.length === 1, '落盘为 open')
+
+      // 2) 到点：due 真去办（注入执行器，模拟能力层），并主动说
+      const sent = []
+      promise.setDeliver(async ({ text }) => { sent.push(text); return { ok: true } })
+      const due1 = await promise.due({ now: t0 + 60_000, executor: async () => ({ ok: true, text: '提醒已发出' }) })
+      line(due1.ok && due1.data.done === 1, 'due 到点执行了一次', JSON.stringify(due1.data))
+      const doneItem = (await promise.all()).data.items.find((p) => p.scope === scope && p.status === 'done')
+      line(Boolean(doneItem), '状态变 done')
+      line(doneItem?.doneAt === t0 + 60_000 && /提醒已发出/.test(doneItem?.result ?? ''), '记下完成时间与交代', doneItem?.result)
+      line(sent.length === 1 && /办好了/.test(sent[0] ?? ''), '办完主动说（deliver 真调用）', sent[0])
+
+      // 3) 幂等：再跑一次不会办第二遍
+      const again = await promise.due({ now: t0 + 120_000, executor: async () => { throw new Error('不该再跑') } })
+      line(again.ok && again.data.done === 0, '已完成的不会再执行（幂等）')
+
+      // 4) 办不成：执行器返回 ok:false → failed + 认账 + 好感负分（N10 只扣一次）
+      const scope2 = 'dm:b-s5-fail'
+      await promise.make({ scope: scope2, who: 'boss', what: '查一下天气', action: 'text', when: t0 + 10, at: t0 })
+      const bondBefore = (await bond.score('boss')).data?.score ?? 0
+      const sent2 = []
+      promise.setDeliver(async ({ text }) => { sent2.push(text); return { ok: true } })
+      const due2 = await promise.due({ now: t0 + 60_000, executor: async () => ({ ok: false, error: '网络断了' }) })
+      line(due2.ok && due2.data.failed === 1, '办不成走 fail()（技术验收「fail 有调用点」）', JSON.stringify(due2.data))
+      const f1 = (await promise.all()).data.items.find((p) => p.scope === scope2)
+      line(f1?.status === 'failed' && /网络断了/.test(f1?.failReason ?? ''), '失败记了原因', f1?.failReason)
+      line(sent2.length === 1 && /没办成/.test(sent2[0] ?? '') && /对不起/.test(sent2[0] ?? ''), '办不成主动认账', sent2[0])
+      const bondAfter = (await bond.score('boss')).data?.score ?? 0
+      line(bondAfter < bondBefore, '食言扣好感（N10 只扣一次）', `${bondBefore}→${bondAfter}`)
+
+      // 5) 执行超时：doing 超过 2×5min → 退 open 重试一次；再超 → failed
+      const scope3 = 'dm:b-s5-timeout'
+      await promise.make({ scope: scope3, who: 'boss', what: '取一下快递', action: 'text', when: t0 + 10, at: t0 })
+      const file = dataPath('promises.json')
+      const patchDoing = async (claimedAt) => {
+        const st = await readJson(file)
+        const data = st.data ?? { items: [] }
+        const it = data.items.find((x) => x.scope === scope3)
+        it.status = 'doing'
+        it.claimedAt = claimedAt
+        await writeJsonNow(file, data)
+      }
+      await patchDoing(t0 - 20 * 60_000)
+      const r1 = await promise.due({ now: t0 })
+      const retried = (await promise.all()).data.items.find((p) => p.scope === scope3)
+      line(r1.data.retried === 1 && retried?.status === 'open' && retried?.retry === 1, '超时一次：退 open 重试', `retry=${retried?.retry}`)
+      await patchDoing(t0 - 20 * 60_000)
+      const r2 = await promise.due({ now: t0 + 60_000 })
+      const timedOut = (await promise.all()).data.items.find((p) => p.scope === scope3)
+      line(r2.data.failed === 1 && timedOut?.status === 'failed' && /超时/.test(timedOut?.failReason ?? ''), '再超时：认账（fail）', timedOut?.failReason)
+
+      // 6) 面板：没办完的才算（done/failed 不再占坑）
+      const { dashboardSummary } = await import('../core/dashboard.js')
+      const dash = await dashboardSummary({ now: t0 + 120_000, scope })
+      const op = dash.data?.today?.openPromises
+      line(op === 0, '面板不再把办完/办不成的算进未办', `openPromises=${op}`)
+
+      // 7) 到点 tick 已注册
+      const tids = []
+      const fakeSched = { registerTick: (t) => { tids.push(t.id); return { ok: true } } }
+      promise.registerTicks(fakeSched)
+      line(tids.includes('promise.due') && tids.includes('promise.sweep'), 'promise.due / promise.sweep 都注册', tids.join(','))
+    } finally {
+      promise.setDeliver(null)
+      promise.setExecutor(null)
+      await h.cleanup()
+    }
+  }
+
+  /* ---------- C 真消息进链路（mind 8.7 接线） ---------- */
+  console.log('[C] 真消息进链路（mind 8.7）')
+  {
+    const mindMod = await import('../core/mind.js')
+    const h = await createHarness()
+    try {
+      if (!h.cfg.roles) h.cfg.roles = {}
+      h.cfg.roles.owners = ['boss']
+
+      // 主人请求：答应并记下
+      await h.feed('大肥鱼 明天下午提醒我交电费', { groupId: 'g45', who: 'boss', mentionsMe: true })
+      const mine = (await promise.all()).data.items.filter((p) => p.scope === 'group:g45')
+      const p1 = mine.find((p) => p.what === '交电费')
+      line(Boolean(p1), '真消息被记成承诺（判据一）', p1?.id)
+      line(p1?.action === 'remind' && p1?.who === 'boss', '动作/答应对象对', `${p1?.action}/${p1?.who}`)
+
+      // 能力外的请求：当场拒，不记
+      await h.feed('大肥鱼 帮我转账给张三 200 块', { groupId: 'g45', who: 'boss', mentionsMe: true })
+      const p2 = (await promise.all()).data.items.filter((p) => p.scope === 'group:g45')
+      line(p2.length === 1, '能力外的请求不记承诺（判据二）', `count=${p2.length}`)
+
+      // 陌生人的请求：不承诺
+      await h.feed('大肥鱼 提醒我明天交电费', { groupId: 'g45b', who: 'u-str', mentionsMe: true })
+      const p3 = (await promise.all()).data.items.filter((p) => p.scope === 'group:g45b')
+      line(p3.length === 0, '陌生人请求不记承诺')
+
+      // 自检：promise 不再是 stub
+      const hh = await mindMod.health({ now: t0 })
+      line(hh?.stubs?.promise === false, '健康检查：promise 已接上', JSON.stringify(hh?.stubs))
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  if (all) console.log('[汇总] 阶段 5 全部通过')
+  else console.log('[汇总] 阶段 5 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -6212,6 +6371,8 @@ const mode = process.argv.includes('--smoke')
                                          ? 'stage43'
                                        : process.argv.includes('--stage44')
                                          ? 'stage44'
+                                        : process.argv.includes('--stage45')
+                                          ? 'stage45'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6257,7 +6418,8 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage41') ok = (await stage41Test()) && ok
   if (mode === 'stage42') ok = (await stage42Test()) && ok
   if (mode === 'stage43') ok = (await stage43Test()) && ok
-    else if (mode === 'stage44') ok = (await stage44Test()) && ok
+    if (mode === 'stage44') ok = (await stage44Test()) && ok
+  if (mode === 'stage45') ok = (await stage45Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

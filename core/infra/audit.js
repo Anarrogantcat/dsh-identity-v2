@@ -48,6 +48,14 @@ export const REGISTERED_EVENTS = Object.freeze({
   'promise.add': 'state-change',
   'promise.done': 'state-change',
   'promise.failed': 'state-change',
+  // 阶段 5 执行链真正在写的事件名（以前只登记了 add/done/failed，
+  // 代码里写的却是 make/settle —— 不登记就一个字节都不落，等于承诺全程无账）。
+  'promise.make': 'state-change',
+  'promise.settle': 'state-change',
+  'promise.claim': 'state-change',
+  'promise.retry': 'state-change',
+  'promise.deliver': 'state-change',
+  'promise.decline': 'decision',
   'bond.update': 'state-change',
   // 思考链留痕（阶段 3.5）。noise：一次回话一条，不该淹没时间轴；
   // 但必须可查——「她想了什么」的落盘动作本身要有账。

@@ -909,6 +909,34 @@ async function handleInner(raw, opts = {}) {
     /* 三观记录坏了不影响回话 */
   }
 
+  // 8.7) 承诺入口（阶段 5，v12 §6.4）：
+  //   判据一 能办 → 答应；判据二 办不了 → 明说；判据三 不确定 → 带条件答应。
+  //   只对熟人/主人记（陌生人的请求不进承诺；v12 N3 也没要求对陌生人承诺）。
+  //   入口坏了不影响回话（和观测同一个纪律）。
+  try {
+    if (ev.text && ev.relation !== 'stranger' && ev.who) {
+      // 群聊里的消息带「大肥鱼 」前缀（@/叫到她的形式），先剥掉再判断请求，
+      // 否则 extractWhat 会把整句当成「要办的事」。
+      const ptext = ev.text.replace(/^大肥鱼[\s:：,，]*/, '')
+      const dec = promise.consider({ text: ptext, at, who: ev.who, scope: ev.scope })
+      if (dec?.ok && (dec.data.decision === 'accept' || dec.data.decision === 'conditional')) {
+        const d = dec.data.draft ?? {}
+        await impl.promise?.make?.({
+          scope: ev.scope,
+          who: ev.who,
+          what: d.what,
+          action: d.action,
+          when: d.when,
+          condition: Boolean(d.condition),
+          sourceText: ev.text,
+          at,
+        })
+      }
+    }
+  } catch {
+    /* 承诺入口坏了不影响回话 */
+  }
+
   void audit('reply.out', {
     scope: ev.scope,
     len: out.text.length,
@@ -930,7 +958,7 @@ export async function health() {
       mood: impl.mood === moodStub,
       memory: impl.memory === memoryStub,
       traits: impl.traits === traitsStub,
-      promise: impl.promise === promiseStub,
+      promise: !impl.promise?.make || !impl.promise?.consider,
       intent: impl.intent === intentStub,
       reply: impl.reply === replyStub,
       // 口径和其他键一致：true = 还是 stub。以前这里算成「有没有 record」，

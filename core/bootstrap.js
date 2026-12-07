@@ -177,6 +177,23 @@ export async function bootstrap(opts = {}) {
           logger,
         })
         const r = await link.start()
+
+        // 承诺办完的「主动说」得真发得出去：把 link.send 接给 promise。
+        // 没连 QQ 时不接 —— 执行链照跑，只是最后说不了话（deliver 记 sent:false）。
+        if (typeof promise.setDeliver === 'function') {
+          promise.setDeliver(async ({ scope, text, id }) => {
+            const m = /^(group|dm):(.+)$/.exec(String(scope ?? ''))
+            if (!m) return { ok: false, error: 'scope 不合法' }
+            const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
+            try {
+              await link.send({ text }, where)
+              return { ok: true, id }
+            } catch (err) {
+              return { ok: false, error: String(err?.message ?? err).slice(0, 80) }
+            }
+          })
+          started.push('promise:deliver')
+        }
         // 连上/没连上都把最新状态存一份（面板读得到），
         // 且不依赖 onStatus —— 假连接器/某些状态跃迁不触发回调。
         try {
@@ -325,7 +342,7 @@ export function selfTest() {
     pass: bare.ok === false && /scheduler/.test(bare.error),
   })
 
-  // 用假 scheduler 验五个 tick 都接上
+  // 用假 scheduler 验六个 tick 都接上（promise 现在有两个：sweep + due）
   const seen = []
   const fake = {
     registerTick(t) {
@@ -334,7 +351,7 @@ export function selfTest() {
     },
   }
   const b = bindTicks(fake)
-  cases.push({ name: '五个模块的 tick 全接上', pass: b.ok && seen.length === 5, got: seen.join(',') })
+  cases.push({ name: '五个模块的 tick 全接上', pass: b.ok && seen.length === 6, got: seen.join(',') })
   cases.push({
     name: 'tick id 与模块对应',
     pass:
@@ -342,7 +359,8 @@ export function selfTest() {
       seen.includes('mood.decay') &&
       seen.includes('memory.sweep') &&
       seen.includes('traits.review') &&
-      seen.includes('promise.sweep'),
+      seen.includes('promise.sweep') &&
+      seen.includes('promise.due'),
     got: seen.join(','),
   })
   // 日志清理必须排第一：它最该早起，晚起等于白天写的一整天没人管
@@ -364,7 +382,7 @@ export function selfTest() {
   const b2 = bindTicks(fake2)
   cases.push({
     name: '一个 tick 炸了其余照常接',
-    pass: b2.ok === false && seen2.length === 4 && b2.data.failed.length === 1,
+    pass: b2.ok === false && seen2.length === 5 && b2.data.failed.length === 1,
     got: `接了 ${seen2.length}`,
   })
 

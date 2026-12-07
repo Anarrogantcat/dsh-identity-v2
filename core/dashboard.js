@@ -121,7 +121,9 @@ export async function dashboardSummary(opts = {}) {
     replies: t ? (t['reply.out'] ?? 0) : null,
     // 她选择不说的次数：和「回了多少」并排显示，才不会被误读成「她坏了」
     silents: t ? (t['reply.silent'] ?? 0) : null,
-    openPromises: Array.isArray(pr) ? pr.filter((p) => p?.status === 'open').length : null,
+    // 没办完的都算：open（等着）+ overdue（黄了）+ doing（正在办）——
+    // 阶段 5 起新增 doing，不把「正在办」漏出这个卡，否则她明明在忙却显示 0。
+    openPromises: Array.isArray(pr?.data?.items) ? pr.data.items.filter((p) => ['open', 'overdue', 'doing'].includes(p?.status)).length : null,
   }
 
   /* ---- 风险卡 ---- */

@@ -23,8 +23,11 @@ import { loadConfig } from './infra/config.js'
 import * as bond from './bond.js'
 import * as experience from './experience.js'
 
-/** 承诺状态 */
-export const STATUS = Object.freeze(['open', 'overdue', 'done', 'failed', 'cancelled'])
+/** 承诺状态（doing = 执行中占位，防同一条被跑两次；阶段 5 S5-b） */
+export const STATUS = Object.freeze(['open', 'doing', 'overdue', 'done', 'failed', 'cancelled'])
+
+/** doing 占位超时：2× 这个值没回来 → 退回 open 重试一次（S5-b） */
+export const DOING_TIMEOUT_MS = 5 * 60 * 1000
 
 /** 允许的 when 解析结果上限：一年。超过一律当「没说清」 */
 const MAX_HORIZON_MS = 366 * 24 * 3600_000
@@ -159,6 +162,108 @@ export function looksConcrete(what) {
   return true
 }
 
+/* ---------------- 入口判断（阶段 5 / S5-a，v12 §6.4） ---------------- */
+
+/** 请求词：出现这些才可能是「她在被要求做事」 */
+const REQUEST_RE = /(帮我|提醒我|叫我|记得|记着|到时候|替我|拜托)/
+
+/**
+ * 能力外 / 危险：这些不是「不确定」，是**办不了**。
+ * 写死词表，不做语义猜测（语义判断归阶段 6/8）。
+ */
+const OUT_OF_REACH_RE =
+  /(转账|付钱|付款|打钱|借钱给|帮我买|帮我下单|下单|黑进|破解|盗|帮我删|删掉|删库|攻击|人肉|查开房|查身份证)/
+
+/** 从原文里抠出「答应干什么」：去掉请求词与开头的时间词 */
+export function extractWhat(text) {
+  let s = String(text ?? '').trim()
+  const lead = /^(?:(?:明天|后天|今晚|今天)\s*(?:上午|下午|晚上)?|(?:上午|下午|晚上))?\s*(?:提醒我|帮我|叫我|记得|记着|到时候|替我|拜托)+/
+  s = s.replace(lead, '').trim()
+  s = s.replace(/^[，,。！？!?：:\s]+|[，,。！？!?：:\s]+$/g, '')
+  return s.slice(0, 80)
+}
+
+/** 动作推断：写死词表。action 决定到点交给执行器干什么 */
+export function inferAction(what) {
+  const s = String(what ?? '')
+  if (/(提醒|叫我|别忘了|记得)/.test(s)) return 'remind'
+  if (/(查|搜|问|找|看看|看下|了解一下)/.test(s)) return 'lookup'
+  return 'text'
+}
+
+/**
+ * 入口判断：收到一句话，先判断「能办吗」。**只判断，不改库。**
+ *
+ *   accept      能办（说得清 + 有期限）
+ *   conditional 不确定 → 答应带条件（没说到时间，默认 24h 内给回音）
+ *   decline     办不了（当场说办不了，不记）
+ *   none        不是请求 / 说不清（不记）
+ *
+ * @returns {{ok:true, data:{decision, reason, draft?:{what,when,action,condition}}}}
+ */
+export function consider(p = {}) {
+  const text = String(p.text ?? '').trim()
+  const at = Number(p.at) || Date.now()
+
+  if (!text) return { ok: true, data: { decision: 'none', reason: '空消息' } }
+
+  // 只有一条消息里同时有「请求」意味才往下判断；纯陈述/感叹不产生承诺
+  if (!REQUEST_RE.test(text)) return { ok: true, data: { decision: 'none', reason: '不是请求' } }
+
+  // 办不了：先拒，不记（v12 §6.4「当场说办不了」）
+  if (OUT_OF_REACH_RE.test(text)) {
+    return { ok: true, data: { decision: 'decline', reason: '这个我办不了' } }
+  }
+
+  const what = extractWhat(text)
+  // 说不清干什么（「好的」「回头看看」类）→ 不记
+  if (!looksConcrete(what)) {
+    return { ok: true, data: { decision: 'none', reason: `没说要做什么（${what || '空'}）` } }
+  }
+
+  const when = parseWhen(text, at)
+  // 「提醒我/叫我」在请求词里已经被剥掉，但动作本身仍是提醒 —— 从原文判，不从 what 判
+  const action = /(提醒|叫我)/.test(text) ? 'remind' : inferAction(what)
+
+  // 说得清、有期限 → 答应
+  if (when) {
+    return { ok: true, data: { decision: 'accept', reason: '能办', draft: { what, when, action, condition: false } } }
+  }
+
+  // 说得清、没期限 → 带条件答应（默认 24h 内给回音）
+  return {
+    ok: true,
+    data: {
+      decision: 'conditional',
+      reason: '没说到什么时候，我试试，有结果跟你说',
+      draft: { what, when: at + 24 * 3600_000, action, condition: true },
+    },
+  }
+}
+
+/* ---------------- 主动回话出口（宿主注入，core 不 import channels） ---------------- */
+
+let deliverFn = null
+let executorFn = null
+
+/** 宿主接进来：承诺结果主动说出去（bootstrap 接 link.send；测试接收集器） */
+export function setDeliver(fn) {
+  deliverFn = typeof fn === 'function' ? fn : null
+  return { ok: true }
+}
+
+/** 执行器：到点真去做。默认占位（能力层阶段 7 接真通道） */
+// gate:test-only
+export function setExecutor(fn) {
+  executorFn = typeof fn === 'function' ? fn : null
+  return { ok: true }
+}
+
+function defaultExecutor(item) {
+  // 占位：本阶段只保证链路口径。真能力（查/提醒/发图）在阶段 7/7.5 接。
+  return { ok: true, text: `办好了：${item.what}` }
+}
+
 /* ---------------- 写入 ---------------- */
 
 /**
@@ -203,6 +308,14 @@ export async function make(p = {}) {
     when,
     at,
     status: 'open',
+    // 阶段 5（S5-a）：结构补齐 —— 到点什么去办、谁要的、原请求、是否带条件
+    requester: who,
+    action: String(p.action ?? '').trim() || inferAction(what),
+    asked: String(p.sourceText ?? what).slice(0, 200),
+    condition: Boolean(p.condition),
+    result: null,
+    claimedAt: null,
+    retry: 0,
     sourceText: String(p.sourceText ?? '').slice(0, 200),
     doneAt: null,
     failReason: null,
@@ -277,9 +390,12 @@ async function transition(scope, id, to, patch = {}) {
   return { ok: true, data: item }
 }
 
-/** 做完了 */
+/** 做完了。opts.result = 办完的交代（主动回话说的就是它） */
 export function done(scope, id, opts = {}) {
-  return transition(scope, id, 'done', { doneAt: Number(opts.at) || Date.now() })
+  return transition(scope, id, 'done', {
+    doneAt: Number(opts.at) || Date.now(),
+    ...(opts.result ? { result: String(opts.result).slice(0, 200) } : {}),
+  })
 }
 
 /** 没做到，自己认 */
@@ -323,6 +439,123 @@ export async function sweep(opts = {}) {
   // 每一条新超期的都要疼一次：她把事拖黄了，好感掉档、自己记一笔
   for (const item of overdue) await settleCost(item, 'overdue', now)
   return { ok: true, data: { overdue: overdue.length, items: overdue } }
+}
+
+/* ---------------- 执行链（阶段 5 / S5-b，v12 §6.4） ---------------- */
+
+/**
+ * 承诺到点 / 执行中：真去办，办完主动说。
+ *
+ * 幂等：先占位 doing 再调执行器 —— 同一条承诺不会被跑两次。
+ * 超时：doing 超过 2×DOING_TIMEOUT_MS 还没回来 → 退 open 重试一次 → 再超时 failed。
+ * 老实：失败走 fail()（技术验收「fail() 有调用点」），认账 + 代价（N10）。
+ *
+ * @param {{now?:number, scope?:string, executor?:Function}} opts
+ *   scope 不传 = 扫全部（tick 用）；测试可只扫一个 scope。
+ */
+export async function due(opts = {}) {
+  const now = Number(opts.now) || Date.now()
+  const scopeFilter = opts.scope ? String(opts.scope) : ''
+  const exec = typeof opts.executor === 'function' ? opts.executor : (executorFn ?? defaultExecutor)
+  const state = await load()
+
+  const claimed = []
+  const timeouts = []
+  let retried = 0
+
+  for (const item of state.items) {
+    // 1) 执行中超时：2×超时没回来 → 退 open 重试一次；再超时 → 判失败
+    if (item.status === 'doing') {
+      const claimedAt = Number(item.claimedAt) || Number(item.when) || now
+      if (now - claimedAt <= 2 * DOING_TIMEOUT_MS) continue
+      if ((Number(item.retry) || 0) < 1) {
+        item.status = 'open'
+        item.retry = (Number(item.retry) || 0) + 1
+        retried += 1
+        void audit('promise.retry', { id: item.id, scope: item.scope, eventClass: 'state-change' })
+      } else {
+        timeouts.push(item)
+      }
+      continue
+    }
+
+    // 2) 到点：先占位，再真做
+    if ((item.status === 'open' || item.status === 'overdue') && Number(item.when) <= now) {
+      if (scopeFilter && item.scope !== scopeFilter) continue
+      item.status = 'doing'
+      item.claimedAt = now
+      claimed.push(item)
+    }
+  }
+
+  await save(state)
+  for (const item of claimed) {
+    void audit('promise.claim', { id: item.id, scope: item.scope, action: item.action, eventClass: 'state-change' })
+  }
+
+  const out = { done: 0, failed: 0, retried, delivered: 0 }
+
+  // 3) 超时两次的：认账（fail 有调用点）+ 主动说
+  for (const item of timeouts) {
+    const f = await fail(item.scope, item.id, '执行超时，两次都没回来', { at: now })
+    if (f?.ok) {
+      out.failed += 1
+      const sent = await deliverResult(item, { ok: false, text: '执行超时，两次都没回来' }, now)
+      out.delivered += sent ? 1 : 0
+    }
+  }
+
+  for (const item of claimed) {
+    let result
+    try {
+      result = await exec(item)
+    } catch (err) {
+      result = { ok: false, error: String(err?.message ?? err).slice(0, 120) }
+    }
+    const ok = result?.ok === true
+    const text = ok ? String(result?.text ?? `办好了：${item.what}`) : String(result?.error ?? '没办成')
+    if (ok) {
+      const d = await done(item.scope, item.id, { at: now, result: text })
+      if (d.ok) out.done += 1
+    } else {
+      const f = await fail(item.scope, item.id, text, { at: now })
+      if (f.ok) out.failed += 1
+    }
+    const sent = await deliverResult(item, { ok, text }, now)
+    out.delivered += sent ? 1 : 0
+  }
+
+  return { ok: true, data: out }
+}
+
+/**
+ * 主动说结果：办好了/没办成/认账。
+ * 出口是宿主注入的 deliverFn（bootstrap 接 link.send；测试接收集器）。
+ * 发送失败只记审计，不改承诺状态。
+ */
+async function deliverResult(item, result, now) {
+  const what = String(item.what ?? '').slice(0, 60)
+  let text
+  if (result.ok) text = `你让我${what}的事，办好了：${result.text}`
+  else text = `你让我${what}的事，我没办成：${result.text}。对不起。`
+
+  let sent = false
+  try {
+    if (typeof deliverFn === 'function') {
+      const r = await deliverFn({ scope: item.scope, text, id: item.id })
+      sent = r?.ok !== false
+    }
+  } catch {
+    /* 发送失败不影响承诺本身 */
+  }
+  void audit('promise.deliver', {
+    id: item.id,
+    scope: item.scope,
+    sent,
+    text: text.slice(0, 60),
+    eventClass: 'state-change',
+  })
+  return sent
 }
 
 /**
@@ -371,14 +604,23 @@ export async function all() {
   return { ok: true, data: { items: state.items, counts, total: state.items.length } }
 }
 
-/** 注册 tick */
+/** 注册 tick：扫超期（10 分钟）+ 到点执行（5 分钟）。两个都要有，少一个就是断链。 */
 export function registerTicks(scheduler) {
-  return scheduler.registerTick({
+  const a = scheduler.registerTick({
     id: 'promise.sweep',
     everyMs: 10 * 60 * 1000, // 10 分钟查一次，超期不拖
     catchUp: true,
     run: async ({ now }) => (await sweep({ now })).data,
   })
+  const b = scheduler.registerTick({
+    id: 'promise.due',
+    everyMs: 5 * 60 * 1000, // 到点 5 分钟内去办（v12 §6.4）
+    catchUp: true,
+    run: async ({ now }) => (await due({ now })).data,
+  })
+  if (a?.ok === false) return a
+  if (b?.ok === false) return b
+  return { ok: true, data: { registered: ['promise.sweep', 'promise.due'] } }
 }
 
 /** 自检 */
@@ -400,6 +642,23 @@ export function selfTest() {
   cases.push({ name: '「帮你查一下天气」算具体', pass: looksConcrete('帮你查一下天气') === true })
   cases.push({ name: '「回头看看」不算具体', pass: looksConcrete('回头看看') === false })
   cases.push({ name: '「好的」不算具体', pass: looksConcrete('好的') === false })
+
+  // 入口判断（阶段 5）
+  const dec = consider({ text: '帮我转账给张三', at: now })
+  cases.push({ name: '能力外的请求当场拒', pass: dec.data.decision === 'decline', got: dec.data.decision })
+  const acc = consider({ text: '明天下午提醒我交电费', at: now })
+  cases.push({
+    name: '说得清有期限 → 答应',
+    pass: acc.data.decision === 'accept' && acc.data.draft.what === '交电费' && acc.data.draft.action === 'remind',
+    got: acc.data.draft?.what,
+  })
+  const cond = consider({ text: '帮我看看那个问题', at: now })
+  cases.push({
+    name: '没期限 → 带条件答应',
+    pass: cond.data.decision === 'conditional' && cond.data.draft.condition === true,
+    got: cond.data.decision,
+  })
+  cases.push({ name: '不是请求不记', pass: consider({ text: '今天天气不错', at: now }).data.decision === 'none' })
 
   return { ok: cases.every((c) => c.pass), cases }
 }
