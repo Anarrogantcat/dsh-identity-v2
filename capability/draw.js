@@ -185,7 +185,7 @@ export function branchFromText(text) {
   const s = String(text ?? '')
   if (!s) return null
   if (/(nvfp4|加速)/i.test(s)) return 'fast_nvfp4'
-  if (/(动漫|二次元|anime|轻小说|漫画风)/i.test(s)) return 'anime'
+  if (/(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)) return 'anime'
   if (/(双人|两个人|两人|情侣)/.test(s)) return 'duo'
   if (/(分镜|文字场景|场景图|镜头脚本)/.test(s)) return 'scene'
   if (/(精修|高清|两段|细修|高质量)/.test(s)) return 'fine'
@@ -523,7 +523,7 @@ async function drawOnce(input = {}) {
   const wantsAnime =
     input.branch === 'anime' ||
     baseDraw.branch === 'anime' ||
-    /(动漫|二次元|anime|卡通|chibi|轻小说|漫画风)/i.test(text)
+    /(动漫|二次元|anime|卡通|chibi|轻小说|漫画风|动画片?)/i.test(text)
   const animeIntent = wantsAnime
   const animeDropped = animeIntent
     ? await dropRealDefaults(panelDefaults)
@@ -1579,6 +1579,45 @@ export function selfTest() {
       name: '说「用 RedMix 画」→ 强制走 fast 模板',
       pass: sayRedmix.ok === true && sayRedmix.data?.branch === 'fast',
       got: `branch=${sayRedmix.data?.branch} ${sayRedmix.error ?? ''}`,
+    })
+
+    // 2026-12-08 主人问「动画不算动漫吗？」：动画/卡通/chibi 也算动漫意图
+    // —— 既切动漫出口，也让写实细节 LoRA 让位。
+    cases.push({
+      name: '"动画/卡通/chibi" 也算动漫（branchFromText）',
+      pass:
+        branchFromText('画一张动画片风格少女') === 'anime' &&
+        branchFromText('做个卡通头像') === 'anime' &&
+        branchFromText('chibi 小人') === 'anime',
+      got: [
+        branchFromText('画一张动画片风格少女'),
+        branchFromText('做个卡通头像'),
+        branchFromText('chibi 小人'),
+      ].join(' / '),
+    })
+    submitted = null
+    const animeWord = await draw({
+      text: '画一张动画片风格的少女，二次元插画',
+      cfg: {
+        draw: {
+          enabled: true,
+          loras: { defaults: [{ name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.5 }] },
+          animeStyleLora: { name: 'krea2-masterpieces-v51.safetensors', strength: 1.5 },
+        },
+      },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 13,
+    })
+    cases.push({
+      name: '说「动画片」也走 fast + 挂动漫风格条 + 写实细节让位',
+      pass:
+        animeWord.ok === true &&
+        animeWord.data?.branch === 'fast' &&
+        JSON.stringify(submitted ?? {}).includes('krea2-masterpieces') &&
+        !JSON.stringify(submitted ?? {}).includes('RealisticSnapshotKrea2V2'),
+      got: `branch=${animeWord.data?.branch} ${animeWord.data?.inject?.drop?.map((x) => x.name)?.join(',') ?? ''}`,
     })
 
     /* ---- 7 私聊 ---- */

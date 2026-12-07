@@ -307,6 +307,8 @@ loraRules: [
       maxRemoteBusy: 1,
       // 远端队列查不到时：fail-open 放行 / fail-closed 拒绝
       remoteFailMode: 'fail-open',
+      // ComfyUI 自己在忙时：true=照常排进去（画完自动接着画），false=只提醒要人手动重发
+      waitRemote: true,
     },
   },
 })

@@ -86,6 +86,12 @@ export const QUEUE_DEFAULTS = Object.freeze({
   perGroupPerHour: 20,
   /** 忙的时候：defer 等空了跑 / drop 直接拒 */
   onBusy: 'defer',
+  /**
+   * ComfyUI 自己的队列忙着时：true（默认）= 照常排上，等它跑完；
+   * false = 老行为，只回一句「等一下再画」不排队。
+   * 2026-12-08 主人要「自动加入队列，只有提醒不行」。
+   */
+  waitRemote: true,
   /** 最多等多久（毫秒），超时就放弃 */
   maxDeferMs: 600_000,
   /** ComfyUI 自己队列里排到几个就算忙（含正在跑）。0 = 不查远端 */
@@ -386,32 +392,46 @@ export function createQueue(opts = {}) {
           error: `出图那边正忙着：${remote.detail ?? '队列非空'}`,
         }
       }
-      const retryAfterMs = Math.min(
-        c.maxDeferMs,
-        remote.known ? 30_000 : Math.min(c.maxDeferMs, 60_000),
-      )
-      opts.onDefer?.({
-        reason: remote.known ? 'comfy-busy' : 'comfy-unknown',
-        detail: remote.detail,
-        at: now(),
-      })
-      // 出图那边排了几个，就是这人前面有几个 —— 但这是**别人**的队列，
-      // 我们自己没排进去，所以不能报成「你在排第 N 位」。
-      const ahead = remote.known ? remote.running + remote.pending : 0
-      return {
-        ok: false,
-        code: 'busy-deferred',
-        error: remote.known
-          ? `出图那边还排着（${remote.detail}），前面还有 ${ahead} 个，等一下再画`
-          : `看不出出图那边忙不忙（${remote.detail}），等一下再画`,
-        // known=false 说明查不到，标记出来，方便上层决定要不要提示人工看一眼
-        data: {
-          retryAfterMs,
-          remoteKnown: remote.known,
-          running: remote.running,
-          pending: remote.pending,
-          ahead,
-        },
+      // 2026-12-08 主人要「自动排上，别只提醒」：
+      // ComfyUI 自己的队列本来就能排，我们照常把任务压进去等它跑完就行 ——
+      // 以前这里直接 defer（只回一句「等一下再画」），人还得手动重发。
+      if (c.waitRemote !== false && (remote.known || c.remoteFailMode !== 'fail-closed')) {
+        const ahead = remote.known ? remote.running + remote.pending : 0
+        opts.onDefer?.({
+          reason: remote.known ? 'comfy-busy-queued' : 'comfy-unknown-queued',
+          detail: remote.detail,
+          at: now(),
+        })
+        // 记一笔「进来时前面有几个（在出图那边）」，轮到时报给用户
+        job = { ...job, remoteAhead: ahead }
+      } else {
+        const retryAfterMs = Math.min(
+          c.maxDeferMs,
+          remote.known ? 30_000 : Math.min(c.maxDeferMs, 60_000),
+        )
+        opts.onDefer?.({
+          reason: remote.known ? 'comfy-busy' : 'comfy-unknown',
+          detail: remote.detail,
+          at: now(),
+        })
+        // 出图那边排了几个，就是这人前面有几个 —— 但这是**别人**的队列，
+        // 我们自己没排进去，所以不能报成「你在排第 N 位」。
+        const ahead = remote.known ? remote.running + remote.pending : 0
+        return {
+          ok: false,
+          code: 'busy-deferred',
+          error: remote.known
+            ? `出图那边还排着（${remote.detail}），前面还有 ${ahead} 个，等一下再画`
+            : `看不出出图那边忙不忙（${remote.detail}），等一下再画`,
+          // known=false 说明查不到，标记出来，方便上层决定要不要提示人工看一眼
+          data: {
+            retryAfterMs,
+            remoteKnown: remote.known,
+            running: remote.running,
+            pending: remote.pending,
+            ahead,
+          },
+        }
       }
     }
 
@@ -420,7 +440,8 @@ export function createQueue(opts = {}) {
     const id = `job-${++seq}`
     // 队位要在**进来的这一刻**算好：真开跑时 pending 已经变了，
     // 那时候再算，报出去的就不是「他当时前面有几个」。
-    const aheadBefore = aheadOf()
+    // ComfyUI 那边已经在排的也算进去，否则「前面还有 0 个」会骗人。
+    const aheadBefore = aheadOf() + (Number(job.remoteAhead) || 0)
     return new Promise((resolve, reject) => {
       pending.push({
         id,
@@ -777,24 +798,42 @@ export function selfTest() {
 
     /* ---- 11 ComfyUI 真实队列 ---- */
     // 本地计数管不了别人在界面里出的图，所以必须问 /queue。
-    const remoteBusy = await createQueue({}).submit({
+    // 2026-12-08 主人要「忙的时候自动排上，不要只提醒」：
+    //   waitRemote=true（默认）→ 照样入队，回来告诉 onTurn「这是排上的」；
+    //   waitRemote=false → 老行为，返回 busy-deferred。
+    const remoteDefer = await createQueue({ cfg: { draw: { queue: { waitRemote: false } } } }).submit({
       ...okRun,
       userKey: 'r',
       client: { queueState: async () => ({ ok: true, data: { running: 1, pending: 0 } }) },
     })
     cases.push({
-      name: 'ComfyUI 里有任务在跑 → 不往里挤',
-      pass: remoteBusy.ok === false && remoteBusy.code === 'busy-deferred',
-      got: remoteBusy.code,
+      name: 'waitRemote=false：ComfyUI 忙就只提醒（老行为）',
+      pass: remoteDefer.ok === false && remoteDefer.code === 'busy-deferred',
+      got: remoteDefer.code,
+    })
+
+    const remoteQueuedTurns = []
+    const remoteQueued = await createQueue({
+      cfg: { draw: { queue: { waitRemote: true } } },
+    }).submit({
+      ...okRun,
+      userKey: 'r0',
+      onTurn: (j) => remoteQueuedTurns.push(j),
+      client: { queueState: async () => ({ ok: true, data: { running: 1, pending: 2 } }) },
     })
     cases.push({
-      name: '拒绝时说清那边排了几个',
-      pass: /还有 1 个在跑/.test(remoteBusy.error),
-      got: remoteBusy.error,
+      name: 'waitRemote=true：ComfyUI 忙着也排上（不丢单）',
+      pass: remoteQueued?.ok === 1,
+      got: JSON.stringify(remoteQueued),
+    })
+    cases.push({
+      name: '排上时 aheadBefore 把 ComfyUI 前面的任务也算进去',
+      pass: remoteQueuedTurns[0]?.aheadBefore === 3,
+      got: JSON.stringify(remoteQueuedTurns.map((t) => t.aheadBefore)),
     })
 
     // 只在等、还没跑，也算忙 —— 不然会排到别人后面还不知道
-    const remotePending = await createQueue({}).submit({
+    const remotePending = await createQueue({ cfg: { draw: { queue: { waitRemote: false } } } }).submit({
       ...okRun,
       userKey: 'r2',
       client: { queueState: async () => ({ ok: true, data: { running: 0, pending: 3 } }) },

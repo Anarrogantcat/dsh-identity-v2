@@ -248,7 +248,9 @@ async function replyDrawInBackground(ev, opts = {}) {
     const ahead = Number(info?.aheadBefore) || 0
     // 没排队：直接开跑，不提醒（提醒只用来解释「为什么还没出图」）
     if (ahead <= 0) return
-    const text = `轮到你了，前面 ${ahead} 张画完了，这就画。`
+    // 2026-12-08 主人要「忙的时候自动排上」：话术从「轮到你了」改成「排上了」——
+    // 这时候她还没开始画，说「轮到你了」会被理解成已经在画。
+    const text = `排上了，前面还有 ${ahead} 张，轮到你就画。`
     if (typeof opts.deliver !== 'function') {
       // 没有出口时如实记一笔，不假装发出去了
       void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })

@@ -241,6 +241,13 @@ export const SCHEMA = Object.freeze([
     label: '额外工作流分支',
     hint: '一行一条：分支名=>相对路径。例：reference=>assets/comfyui/krea2_master_reference.json',
   },
+  {
+    id: 'draw.queue.waitRemote',
+    group: 'draw',
+    type: 'bool',
+    label: '出图那边忙时自动排队',
+    hint: '开（默认）：ComfyUI 自己在忙也先把你这张排进去，前面几张贴完自动接着画；关：只回一句「等一下再画」，要你手动重发',
+  },
 
   /* ---------------- 对话 ---------------- */
   {
