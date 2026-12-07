@@ -313,8 +313,8 @@ async function drawOnce(input = {}) {
     {
       // 角色最高优先级：画她时必须锁形
       character: charLoras,
-      // 用户显式点名（暂时没有入口，留位置）
-      explicit: input.opts?.loras ?? [],
+      // 用户显式点名（#lora 叠的 + 调用方传的）
+      explicit: [...(input.opts?.loras ?? []), ...(Array.isArray(d.loras?.overlay) ? d.loras.overlay : [])],
       // 画风自带
       style: input.opts?.styleLoras ?? [],
       // 面板默认（含皮肤细节那条）

@@ -37,6 +37,7 @@ export const COMMANDS = Object.freeze([
   { name: '画', alias: ['draw'], usage: '#画 <描述>', desc: '让她画一张' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
+  { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
 
   // ---- 语音 ----
   { name: '语音', alias: ['voice'], usage: '#语音 <内容>', desc: '把一句话用语音发出来' },
@@ -134,7 +135,12 @@ export async function dispatch(req = {}) {
 
   switch (p.name) {
     case '帮助':
-      return { handled: true, ok: true, say: helpText() }
+      if (p.args === '') return { handled: true, ok: true, say: helpText() }
+      // 「#帮助 种子」= 只出一张独立小卡（旧插件行为），这里退化成单条说明
+      {
+        const one = COMMANDS.find((c) => c.name === p.args || (c.alias ?? []).includes(p.args))
+        return { handled: true, ok: true, say: one ? `${one.usage}\n  ${one.desc}` : `没有这个命令：${p.args}。发 #帮助 看全部。` }
+      }
 
     case '状态':
       return {
@@ -215,6 +221,10 @@ export async function dispatch(req = {}) {
     case '语音':
     case '说话':
       return runCapability(p.name, p.args, req)
+
+    // ---- LoRA 清单 / 叠加 ----
+    case 'lora':
+      return runLora(p.args, req)
 
     // ---- 群管理 / 互动 / 名册 ----
     case '撤回':
@@ -428,9 +438,93 @@ async function runCapability(name, args, req) {
   return { handled: true, ok: true, say: d.say ?? '好了。', media: media.length ? media : null }
 }
 
+/**
+ * #lora：本机 LoRA 清单 / 叠一条 / 撤掉。
+ *
+ * 旧插件有 #lora 清单卡（lib/card.js）和「#lora 4 0.6」编号叠加；
+ * 新插件先做文本版：清单 = 说明表 + ComfyUI 实装合并，叠的那条写进
+ * cfg.draw.loras.overlay，下一张画由 draw 并进 explicit 来源。
+ * 不复制旧库的「组合/风格包」，先把「看得见、可指定」补上。
+ */
+async function runLora(args, req) {
+  const cfg = req.cfg ?? {}
+  const text = String(args ?? '').trim()
+  const [{ catalog, pick }, cfgMod] = await Promise.all([import('../capability/lora-catalog.js'), import('./infra/config.js')])
+  const cat = await catalog(cfg?.draw?.serviceUrl)
+  const entries = cat.entries ?? []
+  if (!entries.length) {
+    return { handled: true, ok: false, code: 'not_configured', say: '读不到 LoRA：' + (cat.localError || '本机没装 LoRA，说明表也空') }
+  }
+
+  const drawLoras = cfg.draw && typeof cfg.draw === 'object' ? (cfg.draw.loras ??= {}) : {}
+
+  if (!text) {
+    const tracked = entries.filter((e) => e.tracked).length
+    const head = cat.localOk
+      ? `本机 ${cat.total} 条 LoRA，${tracked} 条有说明。`
+      : `只读到说明表 ${entries.length} 条（ComfyUI 没连上：${cat.localError}）。`
+    const lines = [head + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；「#lora 清空」撤。']
+    let group = ''
+    entries.forEach((e, i) => {
+      if (e.group !== group) {
+        group = e.group
+        lines.push(`【${group}】`)
+      }
+      const tag = !e.tracked ? '·未登记' : e.arch ? `·${e.arch}` : ''
+      lines.push(`${i + 1}. ${e.label}${tag} — ${e.desc || '（没写说明）'}`)
+    })
+    return { handled: true, ok: true, say: lines.join('\n') }
+  }
+
+  const save = async (patch) => {
+    if (typeof req.saveConfig === 'function') return req.saveConfig(patch)
+    return cfgMod.saveConfig(patch)
+  }
+
+  if (['清空', '清除', '无', '默认'].includes(text)) {
+    delete drawLoras.overlay
+    const r = await save({ draw: { loras: { overlay: [] } } })
+    if (r && r.ok === false) return { handled: true, ok: false, code: 'not_saved', say: '撤掉了，但没存进配置：' + (r.error ?? '未知原因') }
+    return { handled: true, ok: true, say: 'LoRA 叠层撤了，回到默认组。' }
+  }
+
+  const append = /^(加|追加|叠|add|\+)\s*/i.test(text)
+  const body = text.replace(/^(加|追加|叠|add|\+)\s*/i, '').trim()
+  const m = body.match(/^(\d+)(?:\s+([0-9.]+))?$/)
+  const pickItem = m ? entries[Number(m[1]) - 1] : pick(entries, body)
+  if (!pickItem || pickItem.group === '__nsfw__') {
+    return { handled: true, ok: true, say: `没这条：${text}。发 #lora 看清单。` }
+  }
+  if (pickItem.arch && pickItem.arch !== 'krea2') {
+    return { handled: true, ok: true, say: `「${pickItem.label}」是 ${pickItem.arch} 架构，挂不到 krea2 底模上，会画坏。` }
+  }
+  const strength = m?.[2] !== undefined ? Number(m[2]) : 0.7
+  if (!Number.isFinite(strength) || strength < 0.1 || strength > 1.5) {
+    return { handled: true, ok: true, say: '强度给 0.1 到 1.5 之间，常用 0.5-0.8。' }
+  }
+
+  const cur = Array.isArray(drawLoras.overlay) ? drawLoras.overlay.slice() : []
+  let next
+  if (append && cur.length) {
+    next = cur.filter((x) => x?.name !== pickItem.name)
+    if (next.length >= 4) return { handled: true, ok: true, say: '最多叠 4 条。先「#lora 清空」再来。' }
+    next.push({ name: pickItem.name, strength })
+  } else {
+    next = [{ name: pickItem.name, strength }]
+  }
+
+  const r = await save({ draw: { loras: { overlay: next } } })
+  if (r && r.ok === false) return { handled: true, ok: false, code: 'not_saved', say: '叠上了，但没存进配置：' + (r.error ?? '未知原因') }
+  const warn = !pickItem.tracked ? '（这条没登记架构，按 krea2 试）' : ''
+  return {
+    handled: true,
+    ok: true,
+    say: `${append && next.length > 1 ? '再叠上' : '叠上'}「${pickItem.label}」×${strength}${warn}，下一张画就带；想撤发「#lora 清空」。`,
+  }
+}
+
 /** 群管理 / 点赞 / 戳 / 名册：一律要主人或管理员 */
-async function runAdmin(name, args, req) {
-  const ev = req.ev ?? {}
+async function runAdmin(name, args, req) {  const ev = req.ev ?? {}
   const cfg = req.cfg ?? {}
   const actor = req.actor ?? null // 连接层对象，由上层注入
 

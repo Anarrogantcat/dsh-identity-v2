@@ -6842,6 +6842,31 @@ async function stage48Test() {
   line(gate.checkG53(mk48('g53', { 'capability/workflow.js': files48['capability/workflow.js'].replace("'Krea2TwoCharacterComposer',\n", '') })) === false, '变异：白名单删双人合成节点 → G53 红')
   line(gate.checkG54(mk48('g54', { 'capability/loras.js': files48['capability/loras.js'].replace('maxTotal: 5', 'maxTotal: 3') })) === false, '变异：LoRA 上限退回 3 → G54 红')
 
+  // ---- E LoRA 清单（本机实装合并 + #lora 叠加/清空） ----
+  const L = await import('../capability/lora-catalog.js')
+  const cfgMod = await import('../core/infra/config.js')
+  const cat = await L.catalog('http://127.0.0.1:9')
+  line(cat.ok && cat.entries.length >= 50 && cat.localOk === false, '离线时用说明表兜底（≥50 条）', JSON.stringify({ n: cat.entries.length, ok: cat.localOk }))
+  line(cat.entries.some((e) => e.name === 'Dafeiyu_v1.safetensors' && e.arch === 'sd15'), '说明表带架构（大肥鱼本体 = sd15）')
+  const noarg = await commands.dispatch({ ev: { text: '#lora' }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
+  line(noarg.ok && /本机|说明表/.test(noarg.say) && /【角色】/.test(noarg.say), '#lora 出清单（有分组）')
+  const sd = await commands.dispatch({ ev: { text: '#lora 1' }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
+  line(sd.ok && /sd15 架构/.test(sd.say), '#lora 1 → 拒绝 sd15 角色 LoRA（挂不到 krea2）', sd.say)
+  const oob = await commands.dispatch({ ev: { text: '#lora 9999' }, cfg: { draw: { serviceUrl: 'http://127.0.0.1:9' } } })
+  line(oob.ok && /没这条/.test(oob.say), '超界序号明说没有')
+  const kIdx = cat.entries.findIndex((e) => e.arch === 'krea2')
+  const kd = await commands.dispatch({ ev: { text: `#lora ${kIdx + 1} 0.6` }, cfg: {} })
+  line(kd.ok && /叠上/.test(kd.say), '#lora <krea2 序号> 0.6 叠上', kd.say)
+  const savedCfg = await cfgMod.loadConfig({ force: true })
+  line(
+    Array.isArray(savedCfg?.draw?.loras?.overlay) && savedCfg.draw.loras.overlay.length === 1,
+    '叠的 LoRA 落进 cfg.draw.loras.overlay（下一张画就带）',
+    JSON.stringify(savedCfg?.draw?.loras?.overlay),
+  )
+  const clr = await commands.dispatch({ ev: { text: '#lora 清空' }, cfg: {} })
+  const afterClr = await cfgMod.loadConfig({ force: true })
+  line(clr.ok && /撤了/.test(clr.say) && !(afterClr?.draw?.loras?.overlay ?? []).length, '#lora 清空 把叠加撤掉')
+
   if (all) console.log('[汇总] 阶段 48 全部通过')
   else console.log('[汇总] 阶段 48 有不通过项')
   return all
