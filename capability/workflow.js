@@ -591,14 +591,19 @@ export function build(template, values = {}) {
   //（Detailer 1.75、天魔 0.7、风情 1.0、TextFusion 1.0、photoreal 0.4）。
   // 老逻辑只往链上插标准 LoraLoader，从不关这些槽位 —— 同一条 LoRA 被挂两次，
   // Detailer 实际 3.5、TextFusion 2.0。表现就是细节过载/塑料感/脸糊，而且查不出来。
-  // 现在的口径：**传进来的 loras 列表就是全部要挂的**。槽位里同名的就地改强度（不重复插），
-  // 不在列表里的槽位一律关掉（on:false）；剩下的才插标准节点。
-  // 空壳 rgthree 仍然不写私有槽位（见 selfTest 第 6 条：凭空塞 lora_1 是猜内部结构）。
+  //
+  // 2026-12-08 第二版（主人报「画风也不对」）：第一版做成「传进来的列表就是全部要挂的」，
+  // 结果把动漫模板自带的 Flat_anime 风格条也关了 —— 动漫分支出来变成半写实。
+  // 现在的口径：**模板槽位默认保留**（那是模板作者的推荐档），只关两类：
+  //   · `disableLoras` 点名的（被禁用的 Detailer、动漫分支让位的写实条）；
+  //   · 与传入列表同名的就地改强度（不重复插）。
+  // 传入列表里模板没有的，再插标准节点；空壳 rgthree 仍然不写私有槽位。
   const loras = Array.isArray(values.loras) ? values.loras.filter((l) => l?.name) : []
-  const templateLoras = { kept: [], off: [] }
+  const templateLoras = { kept: [], left: [], off: [] }
   if (loras.length) {
     const norm = (s) => String(s ?? '').toLowerCase().replace(/\.safetensors$/i, '')
     const pending = loras.map((l) => ({ name: String(l.name), strength: l.strength ?? 1 }))
+    const disable = new Set((Array.isArray(values.disableLoras) ? values.disableLoras : []).map((s) => norm(s)))
     for (const pid of info.roles.powerLora ?? []) {
       for (const [k, v] of Object.entries(wf[pid].inputs ?? {})) {
         if (!/^lora_\d+$/.test(k) || !v || typeof v !== 'object' || v.on !== true || !v.lora) continue
@@ -609,14 +614,17 @@ export function build(template, values = {}) {
           v.strength = pending[hit].strength
           templateLoras.kept.push(v.lora)
           pending.splice(hit, 1)
-        } else {
-          // 不在要挂的列表里：关掉。不关 = 白挂一条，还会和列表里的同类打架
+        } else if (disable.has(norm(v.lora))) {
+          // 点名要关：不关 = 白挂一条，还会和列表里的同类打架
           v.on = false
           templateLoras.off.push(String(v.lora))
+        } else {
+          // 模板自带、又没被点名：保留（风格条就靠这个活着）
+          templateLoras.left.push(String(v.lora))
         }
       }
     }
-    if (templateLoras.kept.length || templateLoras.off.length) applied.push('template-lora')
+    if (templateLoras.kept.length || templateLoras.off.length || templateLoras.left.length) applied.push('template-lora')
 
     // 模板里已有标准 LoraLoader：复用第一个，改它的参数（只处理没被槽位接走的那条）
     const stdId = (info.roles.lora ?? [])[0]
@@ -689,6 +697,7 @@ export function createBuilder(template, defaults = {}) {
       height: ctx.canvas?.height ?? defaults.height,
       seed: ctx.seed ?? defaults.seed ?? randomSeed(),
       loras: ctx.loras ?? defaults.loras,
+      disableLoras: ctx.disableLoras ?? defaults.disableLoras,
       filenamePrefix: ctx.filenamePrefix ?? defaults.filenamePrefix,
       modelFile: ctx.modelFile ?? defaults.modelFile,
       steps: ctx.steps ?? defaults.steps,
@@ -839,9 +848,11 @@ export function selfTest() {
   push('改成插标准 LoraLoader 代替', Boolean(rgLora), String(rgLora))
   push('rgthree 仍留在链上（没被删）', rgBuilt.workflow['30']?.class_type === 'Power Lora Loader (rgthree)')
 
-  /* --- 6b 模板槽位里烘焙了 LoRA：同名就地改、其余关掉，绝不叠两次 --- */
+  /* --- 6b 模板槽位里烘焙了 LoRA：同名就地改、点名的关掉、其余保留，绝不叠两次 --- */
   // 2026-12-08 主人报「质量不对，是不是细节 LoRA 冲突」：fast 模板的槽位烘焙了
   // Detailer@1.75 等 5 条，老逻辑还额外插一条 Detailer@1.75 → 实际 3.5，图就糊了。
+  // 第二版：没传进来的槽位不一律关（动漫模板的 Flat_anime 风格条被关过，画风跑偏），
+  // 只关 disableLoras 点名的。
   const baked = tinyWf()
   baked['30'] = {
     class_type: 'Power Lora Loader (rgthree)',
@@ -851,6 +862,7 @@ export function selfTest() {
       model: ['1', 0],
       lora_1: { on: true, lora: 'detail.safetensors', strength: 1.75 },
       lora_2: { on: true, lora: 'unwanted.safetensors', strength: 1 },
+      lora_3: { on: true, lora: 'flat_anime.safetensors', strength: 0.6 },
     },
   }
   baked['7'].inputs.model = ['30', 0]
@@ -860,6 +872,7 @@ export function selfTest() {
       { name: 'detail.safetensors', strength: 0.5 },
       { name: 'her.safetensors', strength: 0.8 },
     ],
+    disableLoras: ['unwanted.safetensors'],
   })
   const bkSlot1 = bk.workflow['30'].inputs.lora_1
   push(
@@ -867,9 +880,11 @@ export function selfTest() {
     bk.ok === true && bkSlot1.on === true && bkSlot1.strength === 0.5 && bkSlot1.lora === 'detail.safetensors',
     JSON.stringify(bkSlot1),
   )
-  push('槽位里没要的那条被关掉', bk.workflow['30'].inputs.lora_2.on === false, JSON.stringify(bk.workflow['30'].inputs.lora_2))
+  push('点名的槽位被关掉', bk.workflow['30'].inputs.lora_2.on === false, JSON.stringify(bk.workflow['30'].inputs.lora_2))
+  push('没点名的模板槽位保留（风格条不能误关）', bk.workflow['30'].inputs.lora_3.on === true, JSON.stringify(bk.workflow['30'].inputs.lora_3))
   push('没被槽位接走的那条才插标准节点', bk.report.loraStrategy === 'template-slots' && (analyze(bk.workflow).roles.lora ?? []).length === 1, `${bk.report.loraStrategy}/${(analyze(bk.workflow).roles.lora ?? []).length}`)
   push('报告里点名关掉了哪条', bk.report.templateLoras.off.includes('unwanted.safetensors'), JSON.stringify(bk.report.templateLoras))
+  push('报告里记了保留的模板槽位', bk.report.templateLoras.left.includes('flat_anime.safetensors'), JSON.stringify(bk.report.templateLoras))
 
 
   /* --- 7 多个采样器（先快后精）一起改种子 --- */

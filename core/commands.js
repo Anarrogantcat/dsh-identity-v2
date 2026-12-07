@@ -476,7 +476,14 @@ async function runCapability(name, args, req) {
     }
   }
 
-  const r = await runRegisteredCapability(id, { text: body, ev, scene: ev.scene, branch }, { cfg })
+  // 会话身份也要带给能力：存盘分类（群-<id>/私聊-<id>）靠 message scene/groupKey/userKey。
+  // 2026-12-08 的坑：这三个没传，#画 出的图全落进「群-0」——
+  // 队列路径（mind.runDraw）传了，命令路径漏了，看起来像「分类功能坏了」。
+  const scene = ev.scene ?? sceneOf(ev.scope)
+  const userKey = String(ev.who ?? '')
+  const groupKey = scene === 'group' ? String(ev.scope ?? '').replace(/^group:/, '') : ''
+
+  const r = await runRegisteredCapability(id, { text: body, ev, scene, userKey, groupKey, branch }, { cfg })
   if (!r?.ok) {
     return { handled: true, ok: false, code: r?.code ?? 'error', say: r?.error ?? `能力「${id}」没跑成。` }
   }
@@ -813,6 +820,28 @@ export async function selfTest() {
     unregisterCapability('语音')
     const gone = await dispatch({ ev: { text: '#语音 在吗', who: 'u' }, cfg: { scope: { enforce: false } } })
     c('能力没注册时明确说没接上', gone.ok === false && gone.code === 'not_configured', gone.code)
+  }
+
+  // ---- 能力参数：会话身份必须传给能力（2026-12-08：不传 → 图全落群-0） ----
+  {
+    let got = null
+    registerCapability({
+      id: '画',
+      provider: 'test',
+      timeoutMs: 1000,
+      run: async ({ params }) => {
+        got = params ?? null
+        return { ok: true, data: { say: '好了' } }
+      },
+    })
+    try {
+      const g = await dispatch({ ev: { text: '#画 猫', who: 'u1', scope: 'group:830148935' }, cfg: {} })
+      c('能力收到 scene/groupKey/userKey', g.ok === true && got?.scene === 'group' && got?.groupKey === '830148935' && got?.userKey === 'u1', JSON.stringify(got))
+      const dm = await dispatch({ ev: { text: '#画 猫', who: 'u2', scope: 'dm:u2' }, cfg: {} })
+      c('私聊 groupKey 为空、userKey 带上', dm.ok === true && got?.groupKey === '' && got?.userKey === 'u2', JSON.stringify(got))
+    } finally {
+      unregisterCapability('画')
+    }
   }
 
   return { ok: cases.every((x) => x.pass), cases }

@@ -604,12 +604,19 @@ async function drawOnce(input = {}) {
     const r = (n) => Math.max(256, Math.round((n * k) / 32) * 32)
     buildCanvas = { ...canvas, width: r(canvas.width), height: r(canvas.height), why: canvas.why + '（底图，放大后 2K）' }
   }
+  // 模板槽位里该关掉的：被禁用的（Detailer 那种）+ 动漫分支让位的写实条。
+  // 其余槽位（例如动漫模板自带的 Flat_anime 风格条）保留 —— 关掉会让画风跑偏。
+  const disableLoras = [
+    ...(Array.isArray(d.loras?.banned) ? d.loras.banned : []),
+    ...animeDropped.dropped.map((x) => x.name),
+  ]
   let workflow
   try {
     workflow = resolved.builder({
       prompt: built.data.prompt,
       negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
       loras: loraList,
+      disableLoras,
       canvas: buildCanvas,
       arch: input.arch ?? d.arch ?? 'krea2',
       seed,

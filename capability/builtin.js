@@ -47,11 +47,17 @@ export function capabilityEntries() {
         // draw 是重模块（ComfyUI 客户端、工作流、LoRA），用到再加载：
         // 进程起来时不该为「可能一辈子不画图」付这份启动成本。
         const { draw } = await import('./draw.js')
+        const ev = params?.ev
+        const scene = params?.scene ?? ev?.scene
         const r = await draw({
           text,
           cfg,
-          ev: params?.ev,
-          scene: params?.scene ?? params?.ev?.scene,
+          ev,
+          scene,
+          // 存盘分类靠这三样：群聊图进「群-<id>」、私聊进「私聊-<id>」。
+          // 不传 → saveDrawing 按 web 处理 → 全落「群-0」（2026-12-08 的坑）。
+          userKey: params?.userKey ?? ev?.who,
+          groupKey: params?.groupKey ?? (scene === 'group' ? String(ev?.scope ?? '').replace(/^group:/, '') : ''),
           // 分支由命令层选（#画 快速 … / #生图场景 …），能力层不猜
           branch: params?.branch,
         })
