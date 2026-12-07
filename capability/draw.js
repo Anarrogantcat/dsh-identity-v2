@@ -119,6 +119,24 @@ async function loadLoraArch() {
   return map
 }
 
+/**
+ * 自然语言选出口：句子里的说法 → 分支名（没有就返回 null）。
+ *
+ * 只做「说了才切」，不猜：猜错的代价是一张图白画。
+ * 五个内置（fast/fine/anime/duo/scene）+ 可选的 fast_nvfp4；
+ * 参考图/深度/图生图要带图，这里不碰（阶段 10 接媒体后再开）。
+ */
+export function branchFromText(text) {
+  const s = String(text ?? '')
+  if (!s) return null
+  if (/(nvfp4|加速)/i.test(s)) return 'fast_nvfp4'
+  if (/(动漫|二次元|anime)/i.test(s)) return 'anime'
+  if (/(双人|两个人|两人|情侣)/.test(s)) return 'duo'
+  if (/(分镜|文字场景|场景图|镜头脚本)/.test(s)) return 'scene'
+  if (/(精修|高清|两段|细修|高质量)/.test(s)) return 'fine'
+  return null
+}
+
 /** 画布预设：长边 2K（2048），按构图猜；说 1K/小图 降档 */
 export const CANVAS = Object.freeze({
   portrait: { width: 1536, height: 2048, why: '竖图 2K' },
@@ -274,7 +292,18 @@ async function drawOnce(input = {}) {
   const cfg = input.cfg ?? {}
   const baseDraw = cfg.draw ?? cfg
   // 分支可以按次传（面板/调试），也可以走配置默认；一次调用只认一个来源。
-  const branch = String(input.branch ?? baseDraw.branch ?? '').trim()
+  let branch = String(input.branch ?? baseDraw.branch ?? '').trim()
+  // 自然语言先选一轮：说了「精修/动漫/双人/分镜/nvfp4」就切对应出口。
+  // 只切「存在（内置或已映射）」的分支，避免文本里一个词把配置切到没配的出口上报错。
+  if (!input.branch) {
+    const hint = branchFromText(text)
+    if (hint && hint !== branch) {
+      const probe = branchWorkflowFile({
+        draw: { branch: hint, workflowBranches: baseDraw.workflowBranches ?? {} },
+      })
+      if (probe.ok) branch = hint
+    }
+  }
   const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
 
