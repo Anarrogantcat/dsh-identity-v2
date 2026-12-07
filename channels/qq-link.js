@@ -15,7 +15,7 @@
  *   反向 ws：NapCat 连我们，我们开服务（本文件不做，先做正向，简单可控）
  */
 
-import { parseRaw, toChannelEvent, outbound, CHANNEL } from './qq.js'
+import { parseRaw, parseMessage, toChannelEvent, outbound, CHANNEL } from './qq.js'
 
 /** 连接状态 */
 export const STATE = Object.freeze({
@@ -221,26 +221,52 @@ export function createLink(opts = {}) {
         logger.log?.('[qq-link] 弃一条：', ev.error)
         return
       }
+
+      const deliver = (extra = {}) => {
+        try {
+          onEvent({ ...ev.data, ...extra, channelId: CHANNEL })
+        } catch (err) {
+          logger.error?.('[qq-link] 上层处理炸了：', err?.message ?? err)
+        }
+      }
+
+      // 引用消息：对方常常「引用一张图 + 就写几个字」。
+      // 图不在当前 message 段里，必须回头问 NapCat 要原消息（get_msg），否则
+      // 她只能看到「看看这个」四个字，图永远丢（用户实测投诉点）。
+      const quoteId = ev.data.quote?.id
+      if (quoteId && !(Array.isArray(ev.data.media) && ev.data.media.length)) {
+        void (async () => {
+          let extra = {}
+          try {
+            const data = await call(ACTIONS.getMsg, { message_id: Number(quoteId) }, 8000)
+            const segments = Array.isArray(data?.message) ? data.message : []
+            if (segments.length) {
+              const parsedQuote = parseMessage(segments, cfg.selfId)
+              const images = Array.isArray(parsedQuote.images) ? parsedQuote.images : []
+              const media = images
+                .map((im) => ({ type: 'image', ref: im.url || im.file, remote: true }))
+                .filter((m) => m.ref)
+              if (media.length) extra = { media, quote: { ...ev.data.quote, text: parsedQuote.text ?? '' } }
+              else if (parsedQuote.text) extra = { quote: { ...ev.data.quote, text: parsedQuote.text } }
+            }
+          } catch (err) {
+            logger.log?.('[qq-link] 取引用消息失败：', err?.message ?? err)
+          }
+          deliver(extra)
+        })()
+        return
+      }
+
       // 私聊来自「她在的群」吗？这件事只有连接层查得动（要问 NapCat）。
       // 判出来标进 Event，核心再按 dmFromGroupMembers 决定放不放行。
       //
       // handleFrame 不是 async，而且不能被网络往返卡住（后面还有帧要处理），
       // 所以查证走异步，查完再投递。查不到按 false —— 宁可让人绑一次码，也不凭空放行。
       if (ev.data.scene === 'c2c') {
-        void fromListedGroup(msg).then((listed) => {
-          try {
-            onEvent({ ...ev.data, inListedGroup: listed, channelId: CHANNEL })
-          } catch (err) {
-            logger.error?.('[qq-link] 上层处理炸了：', err?.message ?? err)
-          }
-        })
+        void fromListedGroup(msg).then((listed) => deliver({ inListedGroup: listed }))
         return
       }
-      try {
-        onEvent({ ...ev.data, inListedGroup: false, channelId: CHANNEL })
-      } catch (err) {
-        logger.error?.('[qq-link] 上层处理炸了：', err?.message ?? err)
-      }
+      deliver()
     }
   }
 
@@ -877,3 +903,4 @@ export function selfTest() {
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })
 }
+
