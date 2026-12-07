@@ -173,18 +173,20 @@ window.__ModuleLoader__.load({
       .idn7-thought .cost{color:var(--idle);font-size:10.5px;margin-top:4px;display:block}
 
       /* ---------- 设置 ---------- */
-      .idn7-field{display:flex;flex-direction:column;gap:4px;padding:7px 0;border-bottom:1px solid var(--line)}
-      .idn7-field:last-child{border-bottom:0}
-      .idn7-field .row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
-      .idn7-field .k{font-size:12px;font-weight:600}
-      .idn7-field .k code{color:var(--dim);font-weight:400}
-      .idn7-field .d{color:var(--idle);font-size:10.5px}
-      .idn7-field .hint{color:var(--dim);font-size:11.5px}
-      .idn7-field .ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:2px}
+      .idn7-settings-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(2,minmax(0,1fr))}
+      .idn7-settings-grid .idn7-card{min-width:0}
+      .idn7-settings-grid .idn7-table td{padding:8px}
+      .idn7-settings-id{margin-top:2px}
+      .idn7-settings-id code{font-size:10.5px;color:var(--idle);word-break:break-all}
+      .idn7-settings-ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+      .idn7-settings-ctl .idn7-input{min-width:0;width:100%}
+      .idn7-settings-why{width:43%;color:var(--dim);font-size:11.5px}
+      .idn7-settings-default{color:var(--idle);font-size:10.5px;margin-top:2px}
+      @media (max-width:960px){.idn7-settings-grid{grid-template-columns:1fr}}
       .idn7-switch{display:flex;align-items:center;gap:8px}
       .idn7-switch-text{font-size:12px;color:var(--dim)}
       .idn7-input{background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:6px;
-        padding:4px 7px;font:inherit;font-size:12px;min-width:160px;max-width:100%}
+        padding:4px 7px;font:inherit;font-size:12px;min-width:0;max-width:100%}
       .idn7-input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
       .idn7-input[disabled]{opacity:.55}
       .idn7-textarea{min-height:52px;width:100%}
@@ -197,12 +199,6 @@ window.__ModuleLoader__.load({
       .idn7-save-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
       .idn7-save-bar .ok{color:var(--ok);font-size:12px}
       .idn7-save-bar .bad{color:var(--err);font-size:12px}
-      .idn7-danger-row{padding:8px 0;border-bottom:1px solid var(--line)}
-      .idn7-danger-row:last-child{border-bottom:0}
-      .idn7-danger-row .h{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
-      .idn7-danger-row .hint{color:var(--dim);font-size:11.5px;margin-top:2px}
-      .idn7-danger-row .confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
-      .idn7-danger-row .ask{color:var(--dim);font-size:11.5px}
 
       /* ---------- 三态 ---------- */
       .idn7-skel{height:14px;border-radius:6px;background:var(--surface2);animation:idn7pulse 1.2s ease-in-out infinite}
@@ -313,29 +309,21 @@ window.__ModuleLoader__.load({
 
     /* ---------------- 通用小部件（与 demo 一一对应） ---------------- */
 
-    function Badge({ kind, children }) {
-      const cls = kind === 'have' ? 'idn7-b-have' : kind === 'ext' ? 'idn7-b-ext' : 'idn7-b-new'
-      return h('span', { className: `idn7-badge ${cls}` }, children)
-    }
-
-    function Card({ title, field, badge, badgeKind, children }) {
-      return h('div', { className: 'idn7-card', 'data-field': field },
+    function Card({ title, children }) {
+      return h('div', { className: 'idn7-card' },
         h('h3', null,
           h('span', { className: 'dot' }),
           title,
-          badge ? h(Badge, { kind: badgeKind }, badge) : null,
-          field ? h('span', { className: 'field' }, field) : null,
         ),
         children,
       )
     }
 
-    function Section({ idx, title, cite, children }) {
+    function Section({ idx, title, children }) {
       return h('section', { className: 'idn7-section' },
         h('h2', null,
           idx ? h('span', { className: 'idx' }, idx) : null,
           title,
-          cite ? h('span', { className: 'cite' }, cite) : null,
         ),
         children,
       )
@@ -425,12 +413,11 @@ window.__ModuleLoader__.load({
             ['好感', v.bond, '没有'],
             ['立场', v.stance, '没有'],
           ].map(([name, cell, idleWord]) => h('div', { key: name, className: okClass(cell?.ok) },
-            h('span', { className: 'k' }, cell?.ok ? '在变' : idleWord),
-            h('span', { className: 'v' }, name),
+            h('span', { className: 'k' }, name),
+            h('span', { className: 'v' }, cell?.ok ? '在变' : idleWord),
             h('span', { className: 'n' }, cell?.note ?? '取不到'),
           )) : h('p', { className: 'idn7-empty' }, '拿不到健康数据'),
         ),
-        h('div', { className: 'idn7-sub' }, '这四格答的是「她是不是真在活着」，不是「回复率多少」——她有立场，可以不应。'),
       )
     }
 
@@ -443,7 +430,6 @@ window.__ModuleLoader__.load({
           h(Kpi, { t: '选择不说', v: fmtNum(t.silents), n: 'reply.silent' }),
           h(Kpi, { t: '待办承诺', v: fmtNum(t.openPromises), n: 'open' }),
         ),
-        h('div', { className: 'idn7-sub' }, '计数全部来自审计日志，按本地零点切日。'),
       )
     }
 
@@ -480,7 +466,6 @@ window.__ModuleLoader__.load({
             why: llmOn ? `${llm?.model ?? ''} · ${llm?.effort}${llm?.effortSource ? `（${llm.effortSource}）` : ''}` : `灭 · ${llm?.configured === false ? '未配置 provider' : (llm?.error ?? '契约不匹配')}`,
           }),
         ),
-        h('div', { className: 'idn7-sub' }, '每盏灯后面必须跟一句为什么灭，否则等于又一个「不知道坏了没」。'),
       )
     }
 
@@ -507,7 +492,6 @@ window.__ModuleLoader__.load({
             h('span', { key: 2 }, '强度 ', h('b', null, m?.intensity == null ? '—' : m.intensity.toFixed(2))),
           ],
         }),
-        h('div', { className: 'idn7-why-line' }, '情绪是活的：每 5 分钟按半衰期回落；一次事件最多推 0.15，防止一句话拉满。'),
       )
     }
 
@@ -521,23 +505,6 @@ window.__ModuleLoader__.load({
           max: 1,
           text: needs && typeof needs === 'object' ? clamp01(needs[d.key]).toFixed(2) : '—',
         })),
-        h('div', { className: 'idn7-sub' }, '只有这三项 —— 精力不在需求模型里，面板上不要造一个叫「精力」的第四根需求柱。'),
-      )
-    }
-
-    function GrowthCard({ sum }) {
-      const g = sum && sum.growth
-      return h(Card, { title: '成长', field: 'growth.{stage,name,nextNeed}', badge: '已接', badgeKind: 'have' },
-        g
-          ? h(React.Fragment, null,
-              h('div', { className: 'idn7-kpis' },
-                h(Kpi, { t: '当前阶段', v: g.name ?? g.stage ?? '—', n: 'growth.stage' }),
-              ),
-              h('div', { className: 'idn7-sub' },
-                g.nextNeed ? `下一步要做：${g.nextNeed}` : (g.look ? `看起来：${g.look}` : '还没有下一个目标。'),
-              ),
-            )
-          : h(Empty, null, '成长数据取不到。'),
       )
     }
 
@@ -564,7 +531,6 @@ window.__ModuleLoader__.load({
               ))),
             )
           : h('p', { className: 'idn7-empty' }, '还没有观察到稳定特征。要等她真的表现出习惯，才谈得上「她是什么样的」。'),
-        h('div', { className: 'idn7-sub' }, '三档只写中文：观察中 / 已固化 / 已淘汰。内部字段值不上页面。'),
       )
     }
 
@@ -587,7 +553,6 @@ window.__ModuleLoader__.load({
               : null,
           ),
         ),
-        h('div', { className: 'idn7-sub' }, '「能不回」也要写在面板上——否则用户会把它当 bug 报。'),
       )
     }
 
@@ -692,7 +657,7 @@ window.__ModuleLoader__.load({
       return h(Card, { title: '日志', field: 'logs.{lines,bytes,limits,recent}', badge: '已接', badgeKind: 'have' },
         h('div', { className: 'idn7-kpis' },
           h(Kpi, { t: '登记事件', v: fmtNum(a?.registered), n: a?.classes ? Object.keys(a.classes).length + ' 类' : '分类取不到' }),
-          h(Kpi, { t: '当前占用', v: fmtNum(logs?.lines), n: logs ? `${fmtBytes(logs.bytes)}` : '—' }),
+          h(Kpi, { t: '当前占用', v: logs ? `${fmtNum(logs.lines)} 行` : '—', n: logs ? fmtBytes(logs.bytes) : '—' }),
           h(Kpi, { t: '上限', v: logs?.limits ? fmtNum(logs.limits.lines) : '—', n: logs?.limits ? `行 / ${fmtBytes(logs.limits.bytes)} / 留 ${logs.limits.days ?? 7} 天` : '—' }),
           h(Kpi, { t: '读取接口', v: a?.readable ? '2' : '0', n: 'auditStats + readAudit', cls: a?.readable ? 'ok' : 'off' }),
         ),
@@ -748,31 +713,34 @@ window.__ModuleLoader__.load({
         if (r.ok) { setStage('done'); setMsg(r.data?.message ?? '已执行'); setTyped('') }
         else { setStage('err'); setMsg(r.error ?? r.code ?? '执行失败') }
       }
-      return h('div', { className: 'idn7-danger-row' },
-        h('div', { className: 'h' }, h('b', null, item.label)),
-        h('div', { className: 'hint' }, item.hint),
-        stage === 'typing' || stage === 'busy' || stage === 'err'
-          ? h('div', { className: 'confirm' },
-              h('span', { className: 'ask' }, '输入「确认」执行：'),
-              h('input', {
-                className: 'idn7-input',
-                value: typed,
-                placeholder: '确认',
-                onChange: (e) => setTyped(e.target.value),
-                disabled: stage === 'busy',
-              }),
-              h('button', {
-                className: 'idn7-btn danger',
-                disabled: stage === 'busy' || typed.trim() !== CONFIRM_WORD,
-                onClick: run,
-              }, stage === 'busy' ? '执行中…' : '确认执行'),
-              h('button', { className: 'idn7-btn', onClick: () => { setStage('idle'); setTyped('') } }, '取消'),
-              stage === 'err' ? h('span', { className: 'bad' }, msg) : null,
-            )
-          : h('div', { className: 'confirm' },
-              h('button', { className: 'idn7-btn danger', onClick: () => { setStage('typing'); setMsg('') } }, '执行'),
-              stage === 'done' ? h('span', { className: 'ok' }, msg) : null,
-            ),
+      return h('tr', null,
+        h('td', null, h('b', null, item.label)),
+        h('td', null,
+          h('div', { className: 'idn7-settings-ctl' },
+            stage === 'typing' || stage === 'busy' || stage === 'err'
+              ? h(React.Fragment, null,
+                  h('input', {
+                    className: 'idn7-input',
+                    value: typed,
+                    placeholder: '输入「确认」',
+                    onChange: (e) => setTyped(e.target.value),
+                    disabled: stage === 'busy',
+                  }),
+                  h('button', {
+                    className: 'idn7-btn danger',
+                    disabled: stage === 'busy' || typed.trim() !== CONFIRM_WORD,
+                    onClick: run,
+                  }, stage === 'busy' ? '执行中…' : '确认执行'),
+                  h('button', { className: 'idn7-btn', onClick: () => { setStage('idle'); setTyped('') } }, '取消'),
+                  stage === 'err' ? h('span', { className: 'bad' }, msg) : null,
+                )
+              : h(React.Fragment, null,
+                  h('button', { className: 'idn7-btn danger', onClick: () => { setStage('typing'); setMsg('') } }, '执行'),
+                  stage === 'done' ? h('span', { className: 'ok' }, msg) : null,
+                ),
+          ),
+        ),
+        h('td', { className: 'idn7-settings-why' }, item.hint),
       )
     }
 
@@ -812,34 +780,29 @@ window.__ModuleLoader__.load({
 
       return h('div', null,
         h('div', { className: 'idn7-section' },
-          h('h2', null, h('span', { className: 'idx' }, '⚙'), '设置',
-            h('span', { className: 'cite' }, 'M4 用户可调 · 运行时不得低于配置 · 三件套：默认值 + 一句话说明 + 当前值')),
-          h('div', { className: 'idn7-notice' },
-            h('b', null, '这是同一张面板的第二个标签页，不在宿主设置页里另开一页。'),
-            ' 2026-12-07 定案：设置并入主面板 —— 同一份表单在两地维护迟早会长歪。',
-          ),
+          h('h2', null, h('span', { className: 'idx' }, '⚙'), '设置'),
         ),
-        h('div', { className: 'idn7-grid' },
-          (groups ?? []).map((g) => h(Card, {
-            key: g.id,
-            title: g.label ?? g.id,
-            field: `settings.${g.id}`,
-            badge: '已接',
-            badgeKind: 'have',
-          },
-            (g.items ?? []).map((it) => h(FieldRow, {
-              key: it.id,
-              item: it,
-              value: Object.prototype.hasOwnProperty.call(patch, it.id) ? patch[it.id] : it.value,
-              onChange: (v) => setVal(it.id, v),
-            })),
-            g.hint ? h('div', { className: 'idn7-sub' }, g.hint) : null,
+        h('div', { className: 'idn7-settings-grid' },
+          (groups ?? []).map((g) => h(Card, { key: g.id, title: g.label ?? g.id },
+            h('table', { className: 'idn7-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '项'), h('th', null, '值'), h('th', null, '说明'),
+              )),
+              h('tbody', null, (g.items ?? []).map((it) => h(FieldRow, {
+                key: it.id,
+                item: it,
+                value: Object.prototype.hasOwnProperty.call(patch, it.id) ? patch[it.id] : it.value,
+                onChange: (v) => setVal(it.id, v),
+              }))),
+            ),
           )),
-        ),
-        h('div', { className: 'idn7-grid' },
-          h(Card, { title: '危险', field: 'roles.* / priv.* / 清空', badge: '已接', badgeKind: 'have' },
-            DANGER_ACTIONS.map((d) => h(DangerRow, { key: d.id, item: d })),
-            h('div', { className: 'idn7-sub' }, '三个不可逆操作共用一条规矩：先说清删什么、删多少，再让确认。'),
+          h(Card, { key: 'danger', title: '危险' },
+            h('table', { className: 'idn7-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '动作'), h('th', null, '操作'), h('th', null, '说明'),
+              )),
+              h('tbody', null, DANGER_ACTIONS.map((d) => h(DangerRow, { key: d.id, item: d }))),
+            ),
           ),
         ),
         h('div', { className: 'idn7-save-bar' },
@@ -891,14 +854,16 @@ window.__ModuleLoader__.load({
           onChange: (e) => onChange(e.target.value),
         })
       }
-      return h('div', { className: 'idn7-field' },
-        h('div', { className: 'row' },
-          h('code', { className: 'k' }, it.id),
-          it.label ? h('span', { className: 'd' }, it.label) : null,
-          h('span', { className: 'd' }, `默认 ${formatDefault(it)}`),
+      return h('tr', null,
+        h('td', null,
+          h('b', null, it.label ?? ''),
+          h('div', { className: 'idn7-settings-id' }, h('code', null, it.id)),
         ),
-        it.hint ? h('div', { className: 'hint' }, it.hint) : null,
-        h('div', { className: 'ctl' }, ctl),
+        h('td', null, h('div', { className: 'idn7-settings-ctl' }, ctl)),
+        h('td', { className: 'idn7-settings-why' },
+          it.hint ? h('div', null, it.hint) : null,
+          h('div', { className: 'idn7-settings-default' }, `默认 ${formatDefault(it)}`),
+        ),
       )
     }
 
@@ -924,7 +889,6 @@ window.__ModuleLoader__.load({
           className: `idn7-tab${tab === 'settings' ? ' on' : ''}`,
           role: 'tab', 'aria-selected': tab === 'settings', onClick: () => setTab('settings'),
         }, '设置'),
-        h('span', { className: 'idn7-tab-note' }, '同一张面板的两个标签页：总览只看不改，设置在这里改 —— 不写 hash、不改地址栏。'),
       )
     }
 
