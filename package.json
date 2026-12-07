@@ -13,6 +13,7 @@
     "check:draw": "node docs/check-draw-plan.cjs",
     "check:ui": "node docs/check-ui-plan.cjs",
     "help:cards": "node docs/help/build-cards.mjs && node docs/help/render-cards.mjs",
+    "deploy": "node scripts/sync-runtime.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
     "smoke": "node test/harness.js --smoke"
   },
@@ -59,3 +60,5 @@
     "url": "git+https://github.com/Anarrogantcat/dsh-identity-v2.git"
   }
 }
+
+

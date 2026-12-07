@@ -1,0 +1,84 @@
+// 把仓库里 git 跟踪的文件同步到所有运行时副本。
+// 教训（2026-12-08 06:10）：之前只同步「这次改的那几个文件」，加了 core/intent.js 的 lockIntent
+// 却忘了发 intent.js，结果副本里 mind.js 引用了不存在的导出 → 插件 boot 直接失败（插件不工作）。
+// 现在一律按 git 跟踪清单整体覆盖，少一个文件就会在 verify 阶段报出来。
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const repo = path.resolve(import.meta.dirname, '..')
+const targets = [
+  path.join(process.env.DSH_HOME ?? 'C:\\Users\\Ranmi\\.dsh', 'plugins', 'dsh-identity-v2'),
+  path.join(process.env.DSH_HOME ?? 'C:\\Users\\Ranmi\\.dsh', 'profiles', 'desktop', 'node_modules', 'dsh-identity-v2'),
+  path.join(process.env.DSH_HOME ?? 'C:\\Users\\Ranmi\\.dsh', 'storages', 'installed-plugins', 'dsh-identity-v2'),
+  'D:\\AI\\DeepSeek Harness\\resources\\app.asar.unpacked\\node_modules\\dsh-identity-v2',
+]
+
+const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'buffer' })
+  .toString('utf8')
+  .split('\0')
+  .filter(Boolean)
+  // 运行时快照目录是本仓库里的一份拷贝，不该再往外发
+  .filter((f) => !f.startsWith('runtime/'))
+
+let copied = 0
+const missing = []
+for (const target of targets) {
+  if (!existsSync(target)) {
+    missing.push(target)
+    continue
+  }
+  for (const rel of tracked) {
+    const src = path.join(repo, rel)
+    try {
+      if (!statSync(src).isFile()) continue
+    } catch {
+      continue
+    }
+    const dst = path.join(target, rel)
+    mkdirSync(path.dirname(dst), { recursive: true })
+    copyFileSync(src, dst)
+    copied++
+  }
+}
+
+// 发完再自检一遍：副本里核心模块必须能解析，且 mind.js 引用的导出都得在
+const expectExports = {
+  'core/intent.js': ['lockIntent', 'decide', 'isDrawRequest'],
+  'core/settings.js': ['describe', 'validate', 'toPatch', 'selfTest'],
+  'core/commands.js': ['dispatch', 'parse', 'COMMANDS'],
+}
+let verifyFail = 0
+for (const target of targets) {
+  if (!existsSync(target)) continue
+  for (const [rel, names] of Object.entries(expectExports)) {
+    const p = path.join(target, rel)
+    if (!existsSync(p)) {
+      missing.push(`${target}\\${rel}`)
+      continue
+    }
+    try {
+      const mod = await import(pathToFileURL(p).href)
+      const want = names.filter((n) => !(n in mod))
+      if (want.length) {
+        verifyFail++
+        console.error(`MISSING EXPORTS ${rel} @ ${target}: ${want.join(', ')}`)
+      }
+    } catch (e) {
+      verifyFail++
+      console.error(`IMPORT FAILED ${rel} @ ${target}: ${e.message}`)
+    }
+  }
+}
+
+console.log(`synced ${copied} files -> ${targets.length} targets`)
+if (missing.length) {
+  console.error('missing targets:', missing)
+  process.exit(1)
+}
+if (verifyFail) {
+  console.error(`verify failed: ${verifyFail}`)
+  process.exit(1)
+}
+console.log('ok')
