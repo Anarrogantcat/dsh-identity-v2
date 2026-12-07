@@ -479,6 +479,15 @@ export function build(template, values = {}) {
     if (hit) applied.push('model')
   }
 
+  /* --- VAE 文件名：换 VAE 不用改模板 --- */
+  if (values.vaeName && info.vae) {
+    const node = wf[info.vae.id]
+    if (node?.inputs && 'vae_name' in node.inputs) {
+      node.inputs.vae_name = String(values.vaeName)
+      applied.push('vae')
+    }
+  }
+
   /* --- 正负提示词：写到 analyze 认出的目标字段（text / base_prompt / scene） --- */
   if (values.prompt !== undefined) {
     const t = info.targets?.positive
@@ -700,6 +709,7 @@ export function createBuilder(template, defaults = {}) {
       disableLoras: ctx.disableLoras ?? defaults.disableLoras,
       filenamePrefix: ctx.filenamePrefix ?? defaults.filenamePrefix,
       modelFile: ctx.modelFile ?? defaults.modelFile,
+      vaeName: ctx.vaeName ?? defaults.vaeName,
       steps: ctx.steps ?? defaults.steps,
       cfg: ctx.cfg ?? defaults.cfg,
     })
@@ -885,6 +895,12 @@ export function selfTest() {
   push('没被槽位接走的那条才插标准节点', bk.report.loraStrategy === 'template-slots' && (analyze(bk.workflow).roles.lora ?? []).length === 1, `${bk.report.loraStrategy}/${(analyze(bk.workflow).roles.lora ?? []).length}`)
   push('报告里点名关掉了哪条', bk.report.templateLoras.off.includes('unwanted.safetensors'), JSON.stringify(bk.report.templateLoras))
   push('报告里记了保留的模板槽位', bk.report.templateLoras.left.includes('flat_anime.safetensors'), JSON.stringify(bk.report.templateLoras))
+
+  /* --- 6c VAE 覆盖（2026-12-08 主人要「测试完自动用效果最好的 VAE」） --- */
+  const vaeTpl = tinyWf()
+  const vb = build(vaeTpl, { prompt: 'p', vaeName: 'sharp_vae_plus_bf16.safetensors' })
+  push('vaeName 写到 VAELoader', vb.workflow['3'].inputs.vae_name === 'sharp_vae_plus_bf16.safetensors', JSON.stringify(vb.workflow['3'].inputs))
+  push('报告里记了 vae 生效', vb.report.applied.includes('vae'), JSON.stringify(vb.report.applied))
 
 
   /* --- 7 多个采样器（先快后精）一起改种子 --- */

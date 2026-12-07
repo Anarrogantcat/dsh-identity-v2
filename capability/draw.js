@@ -42,6 +42,16 @@ import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
 const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
 
 /**
+ * krea2 系底模（Qwen-Image 架构）实测能正确解码的 VAE。
+ * 实测结论见 docs/comfyui-workflow.md §6.4：ae / flux-ae / wan_2.1_vae 接上去
+ * 不报错，但颜色和细节全崩 —— 所以只放白名单，配置里写了别的就回落到 qwen_image_vae。
+ */
+export const KREA2_VAE_WHITELIST = Object.freeze([
+  'qwen_image_vae.safetensors',
+  'sharp_vae_plus_bf16.safetensors',
+])
+
+/**
  * 五个生图分支 → master 工作流文件。
  *
  * 为什么是文件而不是内存里拼：diagram 改一版就得重跑一遍五条线，
@@ -327,6 +337,11 @@ export async function loadWorkflow(input, cfg) {
         negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
         filenamePrefix: d.filenamePrefix,
         modelFile: branch === 'anime' ? d.animeBaseModel : d.baseModel,
+        // krea2 系（Qwen-Image 架构）只认 qwen_image_vae 系；换错架构不是报错是画面全崩，
+        // 所以这里只放实测过能解码的名单，配置里写别的就静默回落默认。
+        vaeName: KREA2_VAE_WHITELIST.includes(String(d.vaeName ?? ''))
+          ? d.vaeName
+          : 'qwen_image_vae.safetensors',
       }),
     }
   } catch (err) {

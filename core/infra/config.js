@@ -187,6 +187,12 @@ export const DEFAULTS = Object.freeze({
     // 底模
     baseModel: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors',   // 12-07 主人定：写实默认 fp8-scaled（细节更好）；nvfp4 降为速度备选
     animeBaseModel: 'krea2_turbo_anime_fp8_e4m3.safetensors',
+    /**
+     * VAE。krea2 系底模是 Qwen-Image 架构，只认 qwen_image_vae（模板里也是它）；
+     * sharp_vae_plus_bf16 若实测更锐利会由这个字段切换 —— 见 .tmp/probe-models-vae.mjs 结论。
+     * 换错架构的 VAE（ae/flux-ae/wan）不是报错，是颜色与细节全崩，别静默换。
+     */
+    vaeName: 'qwen_image_vae.safetensors',
     // 角色 LoRA（aigirls 是合集，靠触发词选人，三个变体随机）
     characterLora: '', // sd15 用
     characterLoraKrea2: 'aigirls_krea2 V1.safetensors',
