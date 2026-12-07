@@ -387,20 +387,31 @@ export function scoreOf(seven = {}) {
  * 生成注入提示词的情绪行（一句话，别长篇）。
  * 心情只是语气，不是任务。
  */
+// 阶段 3.6（v12 §7.7.3 / N14）：基线 0.30、偏离 ≥0.15 才说，无偏离说「平静」——
+// 心情不许是空串（没有情绪也是「平静」）。情绪只是语气，不是任务。
+const MOOD_BASE = 0.3
+const MOOD_DELTA = 0.15
+/** 纯函数：七维 → 心情行（测试/人设共用） */
+export function moodText(s = {}) {
+  const v = (k) => (typeof s[k] === 'number' ? s[k] : MOOD_BASE)
+  const parts = []
+  if (v('joy') >= MOOD_BASE + MOOD_DELTA) parts.push('开心')
+  if (v('love') >= MOOD_BASE + MOOD_DELTA) parts.push('亲近')
+  if (v('desire') >= MOOD_BASE + MOOD_DELTA) parts.push('想要')
+  if (v('anger') >= MOOD_BASE + MOOD_DELTA) parts.push('有点气')
+  if (v('sorrow') >= MOOD_BASE + MOOD_DELTA) parts.push('低落')
+  if (v('fear') >= MOOD_BASE + MOOD_DELTA) parts.push('不安')
+  if (v('disgust') >= MOOD_BASE + MOOD_DELTA) parts.push('嫌弃')
+  if (!parts.length) return '现在心情：平静。'
+  const DOWN = new Set(['有点气', '低落', '不安', '嫌弃'])
+  const negative = parts.some((p) => DOWN.has(p))
+  const tone = negative ? '别硬撑，话可以短一点' : '语气自然就行'
+  return `现在心情：${parts.join('、')}（${tone}）。`
+}
+
 export async function line(opts = {}) {
   const snap = await snapshot(opts)
-  const s = snap.seven
-  const parts = []
-  if (s.joy > 0.55) parts.push('开心')
-  if (s.love > 0.55) parts.push('亲近')
-  if (s.desire > 0.55) parts.push('想要')
-  if (s.anger > 0.4) parts.push('有点气')
-  if (s.sorrow > 0.4) parts.push('低落')
-  if (s.fear > 0.4) parts.push('不安')
-  if (s.disgust > 0.4) parts.push('嫌弃')
-  if (!parts.length) return ''
-  const tone = s.anger > 0.45 || s.sorrow > 0.45 ? '别硬撑，话可以短一点' : '语气自然就行'
-  return `现在心情：${parts.join('、')}（${tone}）。`
+  return moodText(snap.seven)
 }
 
 /** 重置到基线（面板「重置情绪」用） */
@@ -466,6 +477,15 @@ export async function selfTest() {
   // 7 强度计算
   const quiet = Object.fromEntries(SEVEN.map((k) => [k, BASELINE]))
   cases.push({ name: '基线时强度为 0', pass: intensityOf(quiet) === 0 })
+
+  // 8 阶段 3.6：心情行基线是「平静」不是空串（v12 §7.7.6 第 1 条）
+  cases.push({ name: '基线心情是「平静」不是空串', pass: moodText(quiet) === '现在心情：平静。' })
+  // 9 阶段 3.6：偏离 0.15 后出现对应形容（joy 0.50 → 开心）
+  cases.push({
+    name: '偏离 0.15 后出现形容',
+    pass: moodText({ ...quiet, joy: 0.5 }).includes('开心') && moodText({ ...quiet, joy: 0.5 }).includes('现在心情：'),
+    got: moodText({ ...quiet, joy: 0.5 }),
+  })
 
   return { ok: cases.every((x) => x.pass), cases }
 }

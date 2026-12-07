@@ -230,9 +230,71 @@ export async function roster(opts = {}) {
     const sc = (await score(who, { owner: who === 'owner' })).data?.score ?? 0
     const word = BOND_WORDS.find((x) => sc >= x.min)?.word ?? '还行'
     const line = (await oneLine(who)).data?.line ?? ''
-    items.push({ who: String(card.display ?? who), relation: word, line })
+    // bond 只给拼句用（lineFor），人话不报数字（G42）
+    items.push({ who: String(card.display ?? who), relation: word, bond: sc, line })
   }
   return { ok: true, data: { items } }
+}
+
+/**
+ * 阶段 3.6（v12 §7.7.3）：把「认识的人」拼成一句人话——上限 3 人、不报数、带评价。
+ * bond≥5「这人挺靠谱的」；bond≤-2「说话有点冲」；否则「某人，{一句话}」。
+ * @param {Array<{who?:string,bond?:number,line?:string}>} items roster().data.items 的子集
+ */
+export function lineFor(items = []) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 3)
+  const parts = []
+  for (const it of list) {
+    const who = String(it?.who ?? '').trim()
+    if (!who) continue
+    const bond = Number(it?.bond)
+    if (Number.isFinite(bond) && bond >= 5) parts.push(`${who}这人挺靠谱的`)
+    else if (Number.isFinite(bond) && bond <= -2) parts.push(`${who}说话有点冲`)
+    else {
+      const line = String(it?.line ?? '').trim().replace(/^你/, '')
+      parts.push(line ? `${who}，${line}` : who)
+    }
+  }
+  return parts.length ? `我认识的人里：${parts.join('；')}。` : ''
+}
+
+/**
+ * 阶段 3.6（v12 §7.7.3）：对主人意味着什么——来自 bond/owner 与卡里的记忆，不写死。
+ * 好感高低 / 记得的事 / 上次没缓过来，三样按顺序拼进一句。
+ * @param {string} ownerId 默认 'owner'（固定卡）
+ */
+export async function ownerLine(ownerId = 'owner', opts = {}) {
+  const id = clean(ownerId, 40) || 'owner'
+  const { score, history } = await import('./bond.js')
+  const sc = (await score(id, { owner: true, now: opts.now })).data?.score ?? 0
+  const card = await load(id)
+  const parts = []
+  if (sc >= 5) parts.push('你对我挺好的')
+  else if (sc <= -2) parts.push('你最近让我有点难受')
+  const facts = Array.isArray(card.facts) ? card.facts : []
+  const factTexts = facts
+    .slice(0, 2)
+    .map((f) => clean(f?.text, 20))
+    .filter(Boolean)
+  if (factTexts.length) parts.push(`我记得你${factTexts.join('、')}`)
+  const lastShared = Array.isArray(card.sharedHistory) ? card.sharedHistory[0] : null
+  if (lastShared?.what) {
+    const felt = lastShared.howItFelt ? `，我当时${clean(lastShared.howItFelt, 12)}` : ''
+    parts.push(`我还记着「${clean(lastShared.what, 24)}」${felt}`)
+  }
+  if (sc < 3) {
+    let last = null
+    try {
+      const h = await history(id, { limit: 3, now: opts.now })
+      const items = h?.ok ? h.data?.items : h
+      last = (Array.isArray(items) ? items : []).find((e) => Number(e?.delta) < 0) ?? null
+    } catch {
+      last = null
+    }
+    if (last?.reason) parts.push(`上次${clean(last.reason, 24)}，我还没缓过来`)
+  }
+  if (!parts.length) return { ok: true, data: { who: id, line: '' } }
+  return { ok: true, data: { who: id, line: `关于你：${parts.join('；')}。` } }
 }
 
 /** 她认识几个人（测试/面板用，不进人设） */

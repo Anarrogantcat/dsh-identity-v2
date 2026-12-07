@@ -91,7 +91,7 @@ export async function dashboardSummary(opts = {}) {
     }, null),
     // 四层卡（S2-d）：你和她 / 她活着吗 / 其他人 / 她怎么想（§5.7.5 顺序）
     safe('bond.owner', () => bondMod?.score?.('owner', { owner: true }), null),
-    safe('people.ownerLine', () => peopleMod?.oneLine?.('owner'), null),
+    safe('people.ownerLine', () => peopleMod?.ownerLine?.('owner', { now: at }), null),
     safe('people.roster', () => peopleMod?.roster?.({ limit: 3, now: at }), null),
     safe('stance', () => stanceMod?.all?.(), null),
     // 成长档（S4-a）：只读四档判定，面板「她怎么想」层里显示档名与差什么

@@ -588,16 +588,32 @@ async function handleInner(raw, opts = {}) {
     bondLine = ''
   }
 
-  // 主人段（S2-c）：对「这个人是谁」有一句话的印象（judgment 优先，否则最近共同经历）。
-  // 只对 owner 注入；其他人不往人设里写「我对你有印象」——那会变成对谁都熟。
+  // 主人段（S2-c → 阶段 3.6 / v12 §7.7.3）：对「你对我意味着什么」有一句话的印象——
+  // 来自 bond/owner 分数 + 卡里的事实 + 最近没缓过来的事，不写死。
   let ownerLine = ''
   try {
-    if (ev.relation === 'owner' && typeof impl.people?.oneLine === 'function') {
-      const ol = await Promise.resolve(impl.people.oneLine('owner'))
+    if (ev.relation === 'owner' && typeof impl.people?.ownerLine === 'function') {
+      const ol = await Promise.resolve(impl.people.ownerLine('owner', { now: at }))
       ownerLine = ol?.ok ? String(ol.data?.line ?? '').trim() : ''
     }
   } catch {
     ownerLine = ''
+  }
+
+  // 认识的人（阶段 3.6 / v12 §7.7.3）：只在当前消息提到名字时出现——
+  // 「说到小明才提小明」，不说别人（T3：不复读名单）。
+  let peopleLine = ''
+  try {
+    if (typeof impl.people?.roster === 'function' && typeof impl.people?.lineFor === 'function') {
+      const ro = await Promise.resolve(impl.people.roster({ limit: 8 }))
+      const list = ro?.ok ? ro.data?.items : ro
+      const mentioned = (Array.isArray(list) ? list : []).filter(
+        (it) => it?.who && String(ev.text ?? '').includes(String(it.who)),
+      )
+      peopleLine = impl.people.lineFor(mentioned)
+    }
+  } catch {
+    peopleLine = ''
   }
 
   // 立场段（阶段 2 / S2-b）：对「什么事」有态度。没有就空串，不硬凑。
@@ -618,6 +634,7 @@ async function handleInner(raw, opts = {}) {
     bondLine,
     stanceLine,
     ownerLine,
+    peopleLine,
     promiseLine,
     recentLine,
     budget: cfg?.persona?.maxChars ?? 1400,

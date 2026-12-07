@@ -5870,6 +5870,122 @@ export async function stage42Test() {
 }
 
 
+export async function stage43Test() {
+  console.log('\n[阶段 43 验收]')
+  let all = true
+  const BASE = Date.now()
+
+  /* ---- A. 心情基线（v12 §7.7.6 第 1/2 条） ---- */
+  {
+    const h = await createHarness()
+    try {
+      const mood = await import('../core/mood.js')
+      const st = await mood.selfTest()
+      all = line(st.ok && st.cases.length === 10, 'mood 自检 10 条全过（+2 条心情行）', JSON.stringify(st.cases.filter((c) => !c.pass))) && all
+      const calm = mood.moodText({ joy: 0.3, love: 0.3, desire: 0.3, anger: 0.3, sorrow: 0.3, fear: 0.3, disgust: 0.3 })
+      all = line(calm === '现在心情：平静。', '基线心情是「平静」不是空串', calm) && all
+      all = line(mood.moodText({ joy: 0.5 }).includes('开心'), 'joy 高于基线 0.15 → 开心', mood.moodText({ joy: 0.5 })) && all
+      all = line(mood.moodText({ anger: 0.5 }).includes('有点气'), 'anger 高于基线 0.15 → 有点气', mood.moodText({ anger: 0.5 })) && all
+      const l = await mood.line()
+      all = line(/^现在心情：.+。$/.test(String(l)), 'mood.line() 真读状态且不空', l) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- B. 认识的人（v12 §7.7.6 第 3 条）：名单 ≤3 行、只报词、写进人设 ---- */
+  {
+    const h = await createHarness()
+    try {
+      const people = await import('../core/people.js')
+      await people.remember({ who: 'u_xx', display: '小明', what: '昨天聊了游戏', howItFelt: '开心', at: BASE })
+      await people.remember({ who: 'u_yy', display: '小红', what: '一起吃过饭', howItFelt: '放松', at: BASE - 1000 })
+      const r = await people.roster({ limit: 8 })
+      all = line(r.data.items.some((x) => x.who === '小明' && typeof x.bond === 'number'), 'roster 带 bond 字段可拼句（不外显统计）', JSON.stringify(r.data.items)) && all
+      all = line(!/[0-9]/.test(r.data.items.map((x) => x.relation).join('')), '关系词不报数字（G42 口径）', r.data.items.map((x) => x.relation).join(',')) && all
+
+      const lf = people.lineFor([
+        { who: '小明', relation: '朋友', bond: 6, line: '你昨天聊了游戏' },
+        { who: '小红', relation: '朋友', bond: 0, line: '你一起吃过饭' },
+        { who: '小刚', relation: '陌生人', bond: -3, line: '你有点冲' },
+      ])
+      all = line(lf.includes('小明这人挺靠谱的') && lf.includes('小红，一起吃过饭') && lf.includes('小刚说话有点冲'), 'lineFor 三档各一句（靠谱/普通/冲）', lf) && all
+      all = line(!/[0-9]/.test(lf), 'lineFor 不含任何数字', lf) && all
+      const lfEmpty = people.lineFor([])
+      all = line(lfEmpty === '', '没人提就不编名单（空串）', lfEmpty) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- C. 关于你：数据驱动（v12 §7.7.6 第 4 条） ---- */
+  {
+    const h = await createHarness()
+    try {
+      const people = await import('../core/people.js')
+      const bond = await import('../core/bond.js')
+
+      await people.remember({ who: 'owner', display: '主人', what: '一起看了电影', howItFelt: '开心', at: BASE })
+      await people.addFact({ who: 'owner', text: '爱喝可乐', at: BASE })
+      // 初始 3 分 → 被凶 −4 后 −1（<3），ownerLine 该带「还没缓过来」
+      await bond.change({ who: 'owner', owner: true, delta: -4, kind: 'angered', reason: '被凶', at: BASE + 2 })
+      let ol = await people.ownerLine('owner', { now: BASE + 2 })
+      all = line(ol.ok && ol.data.line.includes('关于你'), 'ownerLine 有「关于你」前缀', ol.data.line) && all
+      all = line(ol.data.line.includes('我还记着') && ol.data.line.includes('一起看了电影') && ol.data.line.includes('爱喝可乐'), 'ownerLine 含共同经历 + 事实', ol.data.line) && all
+      all = line(ol.data.line.includes('我还没缓过来'), '好感不好 → 带「上次…我还没缓过来」', ol.data.line) && all
+
+      // 做对（两次 +3 自定义事件）→ 分数回到 ≥5，「你对我挺好的」出现
+      await bond.change({ who: 'owner', owner: true, kind: 'manualGood', delta: 3, reason: '被夸', at: BASE + 3 })
+      await bond.change({ who: 'owner', owner: true, kind: 'manualGood', delta: 3, reason: '又做对了', at: BASE + 4 })
+      ol = await people.ownerLine('owner', { now: BASE + 4 })
+      all = line(ol.data.line.includes('你对我挺好的') && !ol.data.line.includes('我还没缓过来'), '好感好 → 「你对我挺好的」且不翻旧账', ol.data.line) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- D. 生产接线：心情/认识的人/关于你 真进回话人设 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: {
+        name: 'gen',
+        async generate(req) {
+          seen.push(req)
+          return { text: '在呢', reasoning: '嗯。' }
+        },
+      },
+    })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const people = await import('../core/people.js')
+      await people.remember({ who: 'u_xx', display: '小明', what: '昨天聊了游戏', howItFelt: '开心', at: BASE })
+      await people.addFact({ who: 'owner', text: '爱吃火锅', at: BASE })
+
+      const where = { groupId: 'g43', who: 'boss', mentionsMe: true }
+      await h.feed('大肥鱼 小明最近怎么样', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(sys.includes('我认识的人里') && sys.includes('小明'), '提到谁，人设就写谁（roster 接线）', sys.split('\n').filter((l) => l.includes('我认识')).join()) && all
+      all = line(sys.includes('现在心情：'), '心情行真进回话人设', sys.split('\n').filter((l) => l.includes('现在心情')).join()) && all
+      all = line(sys.includes('关于你'), '「关于你」真进回话人设', sys.split('\n').filter((l) => l.includes('关于你')).join()) && all
+
+      const seenBefore = seen.length
+      await h.feed('大肥鱼 今天吃什么', where)
+      const sys2 = seen[seen.length - 1]?.system ?? ''
+      const peopleLine2 = sys2.split('\n').filter((l) => l.includes('我认识的人里')).join('')
+      all = line(seen.length > seenBefore && peopleLine2 === '', '没人提就不硬塞名单', peopleLine2 || '（无）') && all
+      all = line(sys2.includes('现在心情：') && sys2.includes('关于你'), '心情与「关于你」每一句都在', sys2.slice(0, 0) || 'ok') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  if (all) console.log('[汇总] 全部通过')
+  else console.log('[汇总] 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -5963,6 +6079,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage41'
                                       : process.argv.includes('--stage42')
                                         ? 'stage42'
+                                       : process.argv.includes('--stage43')
+                                         ? 'stage43'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6007,6 +6125,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage40') ok = (await stage40Test()) && ok
   if (mode === 'stage41') ok = (await stage41Test()) && ok
   if (mode === 'stage42') ok = (await stage42Test()) && ok
+  if (mode === 'stage43') ok = (await stage43Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

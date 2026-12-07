@@ -94,6 +94,7 @@ export function kernelText(kernel = KERNEL) {
  *   scene?:string,          // 或者直接给 scene
  *   traits?:{durable?:any[], tentative?:any[]},
  *   ownerLine?:string,
+ *   peopleLine?:string,   // 阶段 3.6：我认识的人（只在相关时出现）
  *   moodLine?:string,
  *   bondLine?:string,       // 好感段：刚做砸过事时的一句「不敢接话」
  *   stanceLine?:string,     // 立场段：对「什么事」有态度（阶段 2）
@@ -136,6 +137,8 @@ export function buildPersona(opts = {}) {
   // 立场段（阶段 2 / S2-b）：只有真有立场才传
   const stanceLine = String(opts.stanceLine ?? '').trim()
   const ownerLine = String(opts.ownerLine ?? '').trim()
+  // 阶段 3.6（v12 §7.7.3）：我认识的人——按「当前消息提到谁」过滤后的一句，没提到就是空串
+  const peopleLine = String(opts.peopleLine ?? '').trim()
   // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
   const promiseLine = String(opts.promiseLine ?? '').trim()
   const recentLine = String(opts.recentLine ?? '').trim()
@@ -205,6 +208,52 @@ export function buildPersona(opts = {}) {
     else dropped.push('owner')
   }
 
+  // 6.1) 认识的人（阶段 3.6）：只在当前消息提到时才有，短句
+  let peopleOut = ''
+  if (peopleLine) {
+    const left =
+      budget -
+      (coreText.length +
+        sceneOut.length +
+        growthOut.length +
+        moodOut.length +
+        bondOut.length +
+        stanceOut.length +
+        ownerOut.length +
+        reserve +
+        6)
+    if (left > 10) peopleOut = fit(peopleLine, left).text
+    else dropped.push('people')
+  }
+
+  // 6.2) 自我认知段合计 ≤120 字（v12 §7.7.5）：超出先砍情绪、再砍 people、最后 owner
+  const SELF_CAP = 120
+  let over = moodOut.length + ownerOut.length + peopleOut.length - SELF_CAP
+  while (over > 0) {
+    if (moodOut) {
+      const cut = Math.min(over, moodOut.length)
+      moodOut = moodOut.slice(0, moodOut.length - cut)
+      over -= cut
+      continue
+    }
+    if (peopleOut) {
+      const cut = Math.min(over, peopleOut.length)
+      peopleOut = peopleOut.slice(0, peopleOut.length - cut)
+      over -= cut
+      continue
+    }
+    if (ownerOut) {
+      const cut = Math.min(over, ownerOut.length)
+      ownerOut = ownerOut.slice(0, ownerOut.length - cut)
+      over -= cut
+      continue
+    }
+    break
+  }
+  if (!moodOut && moodLine && !dropped.includes('mood')) dropped.push('mood')
+  if (!peopleOut && peopleLine && !dropped.includes('people')) dropped.push('people')
+  if (!ownerOut && ownerLine && !dropped.includes('owner')) dropped.push('owner')
+
   // 6.5) 承诺段与刚才的对话（都在情绪之后，预算不够同样先砍）
   //     承诺排在前：答应的事比「刚才聊了什么」更要紧。
   let promiseOut = ''
@@ -242,16 +291,17 @@ export function buildPersona(opts = {}) {
     else dropped.push('recent')
   }
 
-  // 按固定顺序拼：内核 → 主人 → 场景 → 生长 → 情绪 → 好感 → 立场 → 承诺 → 刚才 → 价值 → 底线
+  // 按固定顺序拼（v12 §7.5.2）：内核 → 场景 → 生长 → 情绪 → 好感 → 立场 → 自我认知(主人/认识的人) → 承诺 → 刚才 → 价值 → 底线
   // 底线永远最后且完整 —— 这一条不许被任何预算动到。
   const parts = []
   if (coreText) parts.push(coreText)
-  if (ownerOut) { parts.push(ownerOut); kept.push('owner') }
   if (sceneOut) { parts.push(sceneOut); kept.push('scene') }
   if (growthOut) { parts.push(growthOut); kept.push('growth') }
   if (moodOut) { parts.push(moodOut); kept.push('mood') }
   if (bondOut) { parts.push(bondOut); kept.push('bond') }
   if (stanceOut) { parts.push(stanceOut); kept.push('stance') }
+  if (ownerOut) { parts.push(ownerOut); kept.push('owner') }
+  if (peopleOut) { parts.push(peopleOut); kept.push('people') }
   if (promiseOut) { parts.push(promiseOut); kept.push('promise') }
   if (recentOut) { parts.push(recentOut); kept.push('recent') }
   parts.push(values)
