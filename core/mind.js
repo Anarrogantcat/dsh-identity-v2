@@ -774,6 +774,14 @@ async function handleInner(raw, opts = {}) {
     memoryLines = []
   }
 
+  // 阶段 9 补：入站图片留痕（只看得到「有几张图」，读不懂像素 —— 现役模型纯文本）。
+  const inboundImages = Array.isArray(ev.media)
+    ? ev.media.filter((m) => String(m?.type ?? '').startsWith('image')).length
+    : 0
+  if (inboundImages) {
+    void audit('media.inbound', { count: inboundImages, scope: ev.scope, eventClass: 'decision' })
+  }
+
   let draft
   try {
     draft = await impl.reply.compose({

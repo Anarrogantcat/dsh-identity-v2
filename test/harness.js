@@ -1014,6 +1014,23 @@ export async function stage6Test() {
       JSON.stringify(noCaps.data?.channelCaps),
     ) && all
 
+    // 2c 图片消息要带「图」进 Event（阶段 9 补：之前只留「[图片]」占位）
+    const imgEv = qq.toChannelEvent({
+      message_type: 'group',
+      group_id: 1,
+      user_id: 2,
+      message: [{ type: 'image', data: { url: 'https://example.com/a.jpg', file: 'a.jpg' } }],
+    })
+    all = line(
+      imgEv.ok &&
+        Array.isArray(imgEv.data.media) &&
+        imgEv.data.media.length === 1 &&
+        imgEv.data.media[0].type === 'image' &&
+        imgEv.data.media[0].ref === 'https://example.com/a.jpg',
+      '图片消息带 type=image 的 media 进 Event',
+      JSON.stringify(imgEv.data?.media),
+    ) && all
+
     // 3 私聊 → dm:<用户号>
     const d = qq.toChannelEvent({ message_type: 'private', user_id: 678, message: '你好' })
     all = line(d.ok && d.data.scope === 'dm:678', '私聊 scope = dm:678', d.data?.scope) && all
@@ -1193,6 +1210,24 @@ export async function stage7Test() {
       llm: { name: 'bare', async generate() { return { text: '裸形状也能走' } } },
     })
     all = line(viaBare.text === '裸形状也能走', 'reply.compose 仍认老形状 {text}（不打破历史测试）', viaBare.text) && all
+
+    // 阶段 9 补：带图消息的 user 侧要有「看不了图」的诚实提示（不许装看过）
+    let capturedCompose = ''
+    const viaImage = await replyMod.compose({
+      ev: { scope: 'group:g9', text: '看这个 [图片]', media: [{ type: 'image', ref: 'https://example.com/a.jpg' }] },
+      llm: {
+        name: 'cap',
+        async generate(req) {
+          capturedCompose = JSON.stringify(req ?? '')
+          return { ok: true, data: { text: '图我这边看不了' } }
+        },
+      },
+    })
+    all = line(
+      !viaImage.error && capturedCompose.includes('看不了图'),
+      '带图消息给模型的 user 侧带「看不了图」提示',
+      capturedCompose.slice(0, 120),
+    ) && all
 
     // 模型报失败时不许压成空串：code 要带出来
     const failed = await replyMod.compose({

@@ -235,9 +235,17 @@ export async function compose(opts = {}) {
   const memoryLines = Array.isArray(opts.memoryLines)
     ? opts.memoryLines.filter((x) => typeof x === 'string' && x.trim())
     : []
-  const userText = memoryLines.length
-    ? `${memoryLines.join('\n')}\n\n${String(ev.text ?? '')}`
-    : String(ev.text ?? '')
+  // 阶段 9 补：图片入站诚实提示 —— 现役模型是纯文本，看不见像素。
+  // 不提示的话她会顺着「[图片]」假装看过（用户实测投诉点之一）。
+  const mediaList = Array.isArray(ev.media)
+    ? ev.media.filter((m) => String(m?.type ?? '').startsWith('image'))
+    : []
+  const mediaNote = mediaList.length
+    ? `（对方这条消息带了 ${mediaList.length} 张图片；你这边看不了图，别假装看过。可以请对方说说图里是什么，或者直接说没看见。）`
+    : ''
+  const userText = [memoryLines.join('\n'), mediaNote, String(ev.text ?? '')]
+    .filter((s) => typeof s === 'string' && s.trim())
+    .join('\n\n')
 
   // 阶段 6（S6-c）：防复读重生成时带一句换说法提示（v12 §7.2 四步第 1 步）。
   const retryHint = typeof opts.retryHint === 'string' ? opts.retryHint.trim() : ''

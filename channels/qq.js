@@ -253,7 +253,16 @@ export function toChannelEvent(raw = {}) {
   // 适配器算好 scene 与能力声明（阶段 0 任务 3 / A1'）：
   // 群消息 scene='group'、私聊 scene='c2c'；能力表随事件带走，核心不猜通道。
   const scene = p.channel === 'qq-group' ? 'group' : 'c2c'
-  return toEvent({ ...p, scope, scene, channelCaps: capabilities })
+  // 阶段 9 补：入站图片要有「图」的概念（只带地址，不下载像素）。
+  // 之前这里没映射，core 只看到文本里的「[图片]」占位，永远不知道对方发了图。
+  const images = Array.isArray(p.images) ? p.images : []
+  return toEvent({
+    ...p,
+    scope,
+    scene,
+    channelCaps: capabilities,
+    media: images.map((im) => ({ type: 'image', ref: im.url || im.file, remote: true })),
+  })
 }
 
 /**
