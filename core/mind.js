@@ -23,6 +23,7 @@ import * as bond from './bond.js'
 import * as stance from './stance.js'
 import * as people from './people.js'
 import * as thinking from './thinking.js'
+import * as values from './values.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
@@ -118,6 +119,8 @@ const impl = {
   // 思考链（阶段 3.5）：回话的 reasoning 落盘。和 experience 一样，
   // 以前 impl 里没有它，接线时忘掉就静默断掉 —— 单元自检拦不住，stage42 拦。
   thinking,
+  // 三观（阶段 4.5）：行为日志 + 两难取舍。判据与接线见 values.js 头注释。
+  values,
   llm: null,
   capabilities: null,
 }
@@ -888,6 +891,24 @@ async function handleInner(raw, opts = {}) {
     /* 观测坏了不影响这次回话 */
   }
 
+  // 8.6) 三观（阶段 4.5，v12 §6.6）：
+  //   判据三 行为关联 —— 回话记一条行为（aggressive 由情绪增量/词表判，判据写死不靠模型）；
+  //   判据四 两难取舍 —— 命中场景就按当时情绪选一边，并记下理由（理由从数据来）。
+  //   values 坏了不影响回话（和上面观测同一个纪律）。
+  try {
+    const emo4 = mood.appraise(ev.text, { role: ev.relation })
+    const d4 = emo4?.delta ?? {}
+    const aggressive = (d4.anger ?? 0) + (d4.disgust ?? 0) >= 0.2 || /凶|烦|气|滚/.test(String(ev.text ?? ''))
+    await impl.values?.noteBehavior?.({ at, aggressive })
+    const hit = values.detectConflict(ev.text)
+    if (hit) {
+      const pick = values.pickChoice(hit.conflict, { emo: emo4, aggressive })
+      await impl.values?.recordChoice?.({ conflict: hit.conflict, chose: pick.chose, reason: pick.reason, at })
+    }
+  } catch {
+    /* 三观记录坏了不影响回话 */
+  }
+
   void audit('reply.out', {
     scope: ev.scope,
     len: out.text.length,
@@ -919,6 +940,7 @@ export async function health() {
       stance: !impl.stance?.learn,
       people: !impl.people?.oneLine,
       thinking: !impl.thinking?.save,
+      values: !impl.values?.noteBehavior,
     },
   }
 }

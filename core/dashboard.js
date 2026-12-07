@@ -64,10 +64,11 @@ export async function dashboardSummary(opts = {}) {
   const stanceMod = await import('./stance.js').catch(() => null)
   const peopleMod = await import('./people.js').catch(() => null)
   const growthMod = await import('./growth.js').catch(() => null)
+  const valuesMod = await import('./values.js').catch(() => null)
   const auditMod = await import('./infra/audit.js').catch(() => null)
   const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     safe('memory', () => (scope ? memory?.stats?.(scope) : Promise.resolve(null)), null),
@@ -96,6 +97,10 @@ export async function dashboardSummary(opts = {}) {
     safe('stance', () => stanceMod?.all?.(), null),
     // 成长档（S4-a）：只读四档判定，面板「她怎么想」层里显示档名与差什么
     safe('growth', () => growthMod?.stageOf?.('owner', { owner: true, now: at }), null),
+    // 三观（S4.5）：行为日志 + 两难选择只是计数，面板先给「有没有真的在记」
+    safe('values', () => valuesMod?.readAll?.(), null),
+    // 判据四的倾向：两次之后看次数（现在只看「说实话 vs 不伤人」这一条）
+    safe('values.tendency', () => valuesMod?.tendencyOf?.('honesty_vs_kindness'), null),
   ])
 
   /* ---- 状态卡 ---- */
@@ -183,6 +188,13 @@ export async function dashboardSummary(opts = {}) {
             name: growthRes.data.name,
             look: growthRes.data.look,
             nextNeed: growthRes.data.nextNeed,
+          }
+        : null,
+      values: valuesRes?.data
+        ? {
+            behaviors: Array.isArray(valuesRes.data.behaviors) ? valuesRes.data.behaviors.length : 0,
+            choices: Array.isArray(valuesRes.data.choices) ? valuesRes.data.choices.length : 0,
+            tendency: tendencyRes?.data ?? null,
           }
         : null,
     },

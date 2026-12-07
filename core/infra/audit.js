@@ -53,6 +53,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 但必须可查——「她想了什么」的落盘动作本身要有账。
   'thinking.saved': 'noise',
   'thinking.purged': 'noise',
+  // S4.5 三观判据（行为关联 / 两难取舍）
+  'values.behavior': 'decision',
+  'values.choice': 'decision',
   'reply.out': 'decision',
   'reply.blocked': 'decision',
   // 她主动选择不说（N1 有立场）。必须与 reply.blocked 分开：

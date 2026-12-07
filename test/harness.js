@@ -5986,6 +5986,135 @@ export async function stage43Test() {
 }
 
 
+/**
+ * 阶段 44 验收（v12 §6.6 三观判据）
+ * A 判据一：她自己的结论 vs 转述；B 判据三：行为关联；C 判据四：两难取舍；D 生产接线。
+ */
+export async function stage44Test() {
+  console.log('\n[阶段 44 验收]')
+  let all = true
+  const BASE = Date.now()
+
+  /* ---- A. 判据一（她自己的观） ---- */
+  {
+    const h = await createHarness()
+    try {
+      const traits = await import('../core/traits.js')
+      const values = await import('../core/values.js')
+      const r1 = await traits.observe({ source: 'chat', topic: '吃饭', judgment: '我觉得吃饭要慢点', quote: '我觉得吃饭要慢点', text: '我觉得吃饭要慢点', confidence: 0.9, relation: 'owner', seven: {}, at: BASE })
+      all = line(r1.data.item?.type === 'judgment', '第一人称判断 → type=judgment', `type=${r1.data.item?.type}`) && all
+      const r2 = await traits.observe({ source: 'chat', topic: '开发', judgment: '听说开发明天放假', quote: '听说开发明天放假', text: '听说开发明天放假', confidence: 0.9, relation: 'owner', seven: {}, at: BASE })
+      all = line(r2.data.item?.type === 'fact', '转述 → type=fact（判据一）', `type=${r2.data.item?.type}`) && all
+      all = line(values.judgments([
+        { type: 'judgment', status: 'primary' },
+        { type: 'fact', status: 'primary' },
+        { type: 'judgment', status: 'dropped' },
+      ]).length === 1, 'judgments() 只留 judgment 且没被丢', 'ok') && all
+      const st = values.selfTest()
+      all = line(st.ok && st.results.length === 14, 'values 自检 14 条全过', JSON.stringify(st.results.filter((c) => !c.pass))) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- B. 判据三（影响过行为） ---- */
+  {
+    const h = await createHarness()
+    try {
+      const values = await import('../core/values.js')
+      const traits = await import('../core/traits.js')
+      const T = BASE - 1000
+      await values.noteBehavior({ event: 'reply', aggressive: true, at: T })
+      await values.noteBehavior({ event: 'reply', aggressive: true, at: T + 1 })
+      await values.noteBehavior({ event: 'reply', aggressive: false, at: T + 2 })
+      const stats = await values.behaviorStats()
+      all = line(stats.data.total === 3 && stats.data.aggressive === 2 && Math.abs(stats.data.rate - 2 / 3) < 1e-9, '行为统计 3 条 2 凶', JSON.stringify(stats.data)) && all
+      const tr = values.behaviorTrend([
+        { at: 10, aggressive: true },
+        { at: 20, aggressive: true },
+        { at: 30, aggressive: false },
+        { at: 40, aggressive: false },
+        { at: 50, aggressive: false },
+      ], { promotedAt: 30 })
+      all = line(tr.data.changed === true && tr.data.before.rate > 0.6 && tr.data.after.rate < 0.4, '晋升后凶少了 → changed', JSON.stringify(tr.data)) && all
+      // 晋升时写 promotedAt（判据三的切点）
+      for (let i = 0; i < 3; i++) {
+        await traits.observe({ source: 'chat', topic: '吃饭', judgment: '我觉得吃饭要慢点', quote: '我觉得吃饭要慢点', text: '我觉得吃饭要慢点', confidence: 0.9, relation: 'owner', seven: { joy: 0.5 }, at: BASE + i })
+      }
+      const items = await traits.all()
+      const item = items.data.items.find((t) => t.topic === '吃饭')
+      all = line(item?.status === 'primary' && Number.isFinite(item?.promotedAt), '晋升写 promotedAt', `status=${item?.status} promotedAt=${item?.promotedAt}`) && all
+      // 盘上有行为才能算趋势
+      const tro = await values.behaviorTrendOf({ promotedAt: BASE - 500 })
+      all = line(tro.data.before.total >= 1, 'behaviorTrendOf 读盘算前后段', JSON.stringify(tro.data.before)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- C. 判据四（两难取舍） ---- */
+  {
+    const h = await createHarness()
+    try {
+      const values = await import('../core/values.js')
+      all = line(values.detectConflict('我这方案行吗')?.conflict === 'honesty_vs_kindness', '方案行吗 → 说实话/不伤人', 'ok') && all
+      all = line(values.pickChoice('honesty_vs_kindness', { emo: { delta: { anger: 0.3 } } }).chose === 'b', '他烦 → 先不打击', 'ok') && all
+      all = line(values.pickChoice('honesty_vs_kindness', { emo: { delta: { joy: 0.2 } } }).chose === 'a', '他高兴 → 直说', 'ok') && all
+      await values.recordChoice({ conflict: 'honesty_vs_kindness', chose: 'b', reason: '他今天情绪不好，先不打击', at: BASE })
+      const stored = await values.readAll()
+      const c = stored.data.choices[0]
+      all = line(c?.chose === 'b' && String(c?.reason).length > 0, '两难选择带理由落盘', JSON.stringify(c)) && all
+      const tn = await values.tendencyOf('honesty_vs_kindness')
+      all = line(tn.data.total === 1 && (tn.data.leans === 'a' || tn.data.leans === 'b'), '倾向按次数算（1 条直接偏）', JSON.stringify(tn.data)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- D. 生产接线：回话记行为 + 两难取舍真落盘 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: {
+        name: 'gen',
+        async generate(req) {
+          seen.push(req)
+          return { text: '在呢', reasoning: '嗯。' }
+        },
+      },
+    })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const values = await import('../core/values.js')
+      const auditMod = await import('../core/infra/audit.js')
+      const dashboard = await import('../core/dashboard.js')
+      const where = { groupId: 'g44', who: 'boss', mentionsMe: true }
+      await h.feed('大肥鱼 我这方案行吗？滚', where)
+      const a = await values.readAll()
+      all = line(a.data.behaviors.length >= 1, '回话记行为（判据三接线）', `behaviors=${a.data.behaviors.length}`) && all
+      const ch = a.data.choices.find((x) => x.conflict === 'honesty_vs_kindness')
+      all = line(Boolean(ch) && String(ch.reason).length > 0, '两难场景接线且带理由', JSON.stringify(ch)) && all
+      all = line(ch?.chose === 'b', '她烦的时候选「不伤人」', ch?.chose) && all
+      await h.feed('大肥鱼 今天吃什么', where)
+      const a2 = await values.readAll()
+      all = line(a2.data.choices.filter((x) => x.conflict === 'honesty_vs_kindness').length === 1, '普通对话不误记两难', `choices=${a2.data.choices.length}`) && all
+      await auditMod.drainAudit()
+      const logs = await auditMod.readAudit({ tail: 80 })
+      const names = logs.map((e) => e.event).join(',')
+      all = line(names.includes('values.behavior') && names.includes('values.choice'), '审计留痕（values.behavior/values.choice）', names) && all
+      const db = await dashboard.dashboardSummary({ cfg: h.cfg, at: BASE + 5 })
+      all = line(db?.data?.layers?.herMind?.values?.behaviors >= 1, '面板「她怎么想」带三观计数', JSON.stringify(db?.data?.layers?.herMind?.values)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  if (all) console.log('[汇总] 全部通过')
+  else console.log('[汇总] 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -6081,6 +6210,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage42'
                                        : process.argv.includes('--stage43')
                                          ? 'stage43'
+                                       : process.argv.includes('--stage44')
+                                         ? 'stage44'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6126,6 +6257,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage41') ok = (await stage41Test()) && ok
   if (mode === 'stage42') ok = (await stage42Test()) && ok
   if (mode === 'stage43') ok = (await stage43Test()) && ok
+    else if (mode === 'stage44') ok = (await stage44Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

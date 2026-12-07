@@ -18,6 +18,7 @@ import { putJson } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import * as weights from './weights.js'
+import { typeOf, behaviorTrendOf } from './values.js'
 import { clamp01 } from './weights.js'
 
 /** 允许的源（行为种类）。不许自由发挥。 */
@@ -85,6 +86,9 @@ export async function observe(obs = {}) {
   const quote = String(obs.quote ?? '').trim().slice(0, 200)
   const judgment = String(obs.judgment ?? '').trim().slice(0, 200)
   const confidence = Number.isFinite(obs.confidence) ? obs.confidence : null
+  // S4.5（v12 §6.6 判据一）：这条是她自己的结论（judgment）还是听来的（fact）。
+  // 显式给了就认显式；没给就按第一人称/转述正则推。
+  const type = obs.type === 'judgment' || obs.type === 'fact' ? obs.type : typeOf(judgment)
   // S2-c：这条习惯是「在谁面前」的。目前只有 owner 会带值（其他人不记人际偏好）
   const aboutWho = String(obs.aboutWho ?? '').trim().slice(0, 40) || null
   const state = await load()
@@ -99,6 +103,7 @@ export async function observe(obs = {}) {
       count: 0,
       weight: 0,
       status: 'candidate', // candidate | primary | dropped
+      type: 'fact', // fact | judgment（v12 §6.6 判据一）
       firstAt: at,
       lastAt: at,
       quote: '',
@@ -121,6 +126,7 @@ export async function observe(obs = {}) {
     if (typeof obs.text === 'string') item.quoteVerified = obs.text.includes(quote)
   }
   if (judgment) item.judgment = judgment
+  item.type = type
   if (confidence != null) item.confidence = confidence
   item.days = noteDay(item.days, at)
   // S1-d（2026-12-07 拍板）：把「当时的情绪」和「当时的关系」随观测一起存下来。
@@ -163,8 +169,12 @@ export async function observe(obs = {}) {
     const hc = hardCheck(item)
     if (hc.ok) {
       item.status = 'primary'
+      item.promotedAt = at // 判据三的「晋升时间」：行为趋势按它切前后段
       delete item.holdReason
       action = 'promote'
+      // 判据三：晋升那一刻记趋势基线（after 段此刻为空；复盘时行为日志会补上）
+      const trend = await behaviorTrendOf({ promotedAt: at }).catch(() => null)
+      if (trend?.ok) item.trend = trend.data
     } else {
       item.status = 'candidate'
       item.holdReason = `hard:${hc.code}`
