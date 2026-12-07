@@ -128,6 +128,29 @@ export async function judgments(who, opts = {}) {
 }
 
 /**
+ * 打回最近一条算数的看法（S4-a）：凶她之后，「我看懂了这个人」要被打回。
+ * 只打一条、幂等（已 doubted 的不再打）；留痕 doubtedAt/doubtReason，**不删**。
+ * 「亲密度会退，事实不会退」——这里只动 judgments，不碰 facts。
+ *
+ * @param {{who?:string, reason?:string, at?:number}} opts
+ * @returns {Promise<{ok:true, data:{who:string, count:number, doubted:boolean}}>}
+ */
+export async function doubtJudgment(opts = {}) {
+  const who = clean(opts.who, 40)
+  if (!who) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
+  const reason = clean(opts.reason ?? '', 30)
+  const at = Number(opts.at) || Date.now()
+  const card = await load(who)
+  const target = card.judgments.find((j) => !j.doubted)
+  if (!target) return { ok: true, data: { who, count: card.judgments.length, doubted: false } }
+  target.doubted = true
+  target.doubtedAt = at
+  target.doubtReason = reason || '被凶了'
+  await save(card)
+  return { ok: true, data: { who, count: card.judgments.length, doubted: true } }
+}
+
+/**
  * 记一条「他是个什么样的人」（实体层，阶段 3 / S3-d）。
  * 判据：「三个月后还成立吗？」——「我养了只猫」成立，「我明天要考试」不成立（那是流水）。
  * @param {{who?:string, text?:string, at?:number}} opts
@@ -239,3 +262,4 @@ export function selfTest() {
   c('实体层有 facts 格子（阶段 3）', Array.isArray(blank('u_1').facts))
   return { ok: cases.every((x) => x.pass), cases }
 }
+

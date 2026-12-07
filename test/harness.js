@@ -5287,9 +5287,9 @@ export async function stage38Test() {
       const factsBefore = (await traits.all()).data.items.filter((x) => x.status === 'primary').length
 
       await h.feed('大肥鱼 烦死了，你真笨', where)
-      const s1 = (await bond.score('boss', { owner: true })).data.score
+      const s1 = (await bond.score('owner', { owner: true })).data.score
       all = line(s1 === 1, '被凶 → 好感 3 → 1（−2）', String(s1)) && all
-      const hist = (await bond.history('boss', { owner: true })).data.items
+      const hist = (await bond.history('owner', { owner: true })).data.items
       all = line(hist[0]?.kind === 'angered' && hist[0]?.delta === -2 && hist[0]?.reason.includes('被凶'), '好感流水记 → 被凶 −2', JSON.stringify(hist[0])) && all
       all = line((await people.oneLine('owner')).data.line.includes('被凶了'), 'owner 卡记一条「被凶了」的共同经历', (await people.oneLine('owner')).data.line) && all
 
@@ -5298,9 +5298,9 @@ export async function stage38Test() {
 
       // 被夸 → 回 2（对称：做对也有正分）
       await h.feed('大肥鱼 谢谢，你真好', where)
-      const s2 = (await bond.score('boss', { owner: true })).data.score
+      const s2 = (await bond.score('owner', { owner: true })).data.score
       all = line(s2 === 3, '被夸 → 好感回 2（−2 之后再 +2）', String(s2)) && all
-      const hist2 = (await bond.history('boss', { owner: true })).data.items
+      const hist2 = (await bond.history('owner', { owner: true })).data.items
       all = line(hist2[0]?.kind === 'praised' && hist2[0]?.delta === 2, '好感流水记 → 被夸 +2', JSON.stringify(hist2[0])) && all
 
       // 下一次回话：人设里带「我还记着…我当时被夸了」
@@ -5309,9 +5309,9 @@ export async function stage38Test() {
       all = line(sys.includes('我还记着') && sys.includes('我当时被夸了'), 'owner 印象缝进人设（ownerLine）', sys.split('\n').filter((l) => l.includes('我还记着')).join()) && all
 
       // 中性句不记好感
-      const n = (await bond.history('boss', { owner: true })).data.items.length
+      const n = (await bond.history('owner', { owner: true })).data.items.length
       await h.feed('大肥鱼 今天下雨了', where)
-      const n2 = (await bond.history('boss', { owner: true })).data.items.length
+      const n2 = (await bond.history('owner', { owner: true })).data.items.length
       all = line(n2 === n, '中性句不记好感（不多记）', `before=${n} after=${n2}`) && all
 
       // 陌生人：不学也不记代价
@@ -5567,6 +5567,150 @@ export async function stage40Test() {
   return all()
 }
 
+/**
+ * stage41Test —— 阶段 4：成长四档（S4-a/S4-b）。
+ *
+ * A 单元（growth 纯函数 + people.doubtJudgment）
+ * B 接线（createHarness 真事件链：被夸涨好感 / 被凶打回看法、退档、事实不删）
+ * C 规则（看能力不看时间 / 档不等于三观）
+ *
+ * 断言写的是「发生了什么」，不是「接口存在」（防真空绿）。
+ */
+export async function stage41Test() {
+  let all = true
+  const line = (ok, name, detail) => {
+    if (!ok) all = false
+    console.log(`${ok ? '  ok  ' : 'FAIL  '}${name}${ok ? '' : ` :: ${detail}`}`)
+  }
+  const growth = await import('../core/growth.js')
+  const people = await import('../core/people.js')
+  const bond = await import('../core/bond.js')
+  const t0 = 1765123200000
+  const DAY = 86400000
+
+  /* ---------- A 单元：四档判定 + 打回看法 ---------- */
+  console.log('[A] 成长四档判定（纯函数，真库）')
+  {
+    const h = await createHarness()
+    try {
+      const g0 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(g0.data?.stage === 'known', '成长四档：空库 → known', `stage=${g0.data?.stage}`)
+      line(g0.data?.index === 1 && g0.data?.name === '认得', '成长四档：认得是第一档', `index=${g0.data?.index}`)
+      line(g0.data?.threeViews === null, '成长四档：不产出三观字段（阶段≠三观）', `threeViews=${g0.data?.threeViews}`)
+      line(String(g0.data?.rule ?? '').includes('看能力不看时间'), '成长四档：规则写明看能力不看时间', `rule=${g0.data?.rule}`)
+      line(String(g0.data?.nextNeed ?? '').includes('事实'), '成长四档：差什么（认得→事实）', `next=${g0.data?.nextNeed}`)
+
+      // 事实 4 条仍「认得」；第 5 条才「记得」（边界判据，防门槛写松）
+      for (const t of ['我今年 32 岁', '我在 2024 年开始做后端', '我每天 12 点睡', '我学英语 10 年了']) {
+        await people.addFact({ who: 'owner', text: t, at: t0 })
+      }
+      const g1a = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(g1a.data?.stage === 'known' && g1a.data?.facts === 4, '成长四档：事实 4 条仍是认得（边界 5）', String(g1a.data?.stage) + ' facts=' + String(g1a.data?.facts))
+      await people.addFact({ who: 'owner', text: '我读过《活着》', at: t0 })
+      const g1 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(g1.data?.stage === 'remembering', '成长四档：事实 5 条 → 记得', String(g1.data?.stage) + ' facts=' + String(g1.data?.facts))
+      line(String(g1.data?.nextNeed ?? '').includes('好感'), '成长四档：差什么（记得→好感）', `next=${g1.data?.nextNeed}`)
+
+      // 好感 5 分、3 次变动 → 在意（还没有看法）
+      await bond.change({ who: 'owner', owner: true, kind: 'praised', reason: '被夸', at: t0 })
+      await bond.change({ who: 'owner', owner: true, kind: 'praised', reason: '被夸', at: t0 })
+      await bond.change({ who: 'owner', owner: true, kind: 'praised', reason: '被夸', at: t0 })
+      const g2 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(g2.data?.stage === 'caring' && g2.data?.bond?.score >= 5 && g2.data?.bond?.events >= 3,
+        '成长四档：好感≥5 且 ≥3 次变动 → 在意', `stage=${g2.data?.stage} bond=${JSON.stringify(g2.data?.bond)}`)
+
+      // 1 条看法 → 亲近
+      await people.pointJudgment({ who: 'owner', text: '你嘴上说不喜欢，其实每天都来', at: t0 })
+      const g3 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(g3.data?.stage === 'close' && g3.data?.judgments?.count === 1, '成长四档：1 条看法 → 亲近', `stage=${g3.data?.stage} j=${JSON.stringify(g3.data?.judgments)}`)
+      line(g3.data?.nextNeed === null, '成长四档：亲近后没有下一档', `next=${g3.data?.nextNeed}`)
+
+      // 凶她 → 看法被打回 → 退回在意；事实不删
+      const d1 = await people.doubtJudgment({ who: 'owner', reason: '被凶了', at: t0 })
+      line(d1.data?.doubted === true, '成长四档：打回最近一条看法', `doubted=${d1.data?.doubted}`)
+      const g4 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(g4.data?.stage === 'caring', '成长四档：凶后退回在意（从亲近退档）', `stage=${g4.data?.stage}`)
+      line(g4.data?.facts === 5 && g4.data?.judgments?.doubted === 1, '成长四档：事实不删、被推翻的看法留痕', `facts=${g4.data?.facts} doubted=${g4.data?.judgments?.doubted}`)
+      const d2 = await people.doubtJudgment({ who: 'owner', reason: '再凶一次', at: t0 + 1000 })
+      line(d2.data?.doubted === false, '成长四档：打回幂等（没有算数的看法就不动）', `doubted=${d2.data?.doubted}`)
+
+      // 再看「她为什么这么想」的数据：doubted 条目还在（不删）
+      const js = await people.judgments('owner', { limit: 20 })
+      line(js.data.items.length === 1 && js.data.items[0].doubted === true && String(js.data.items[0].doubtReason).includes('被凶'),
+        '成长四档：被推翻的看法不删且留原因', `items=${JSON.stringify(js.data.items)}`)
+
+      // 时间不推阶段（30 天后同数据同档）
+      const g5 = await growth.stageOf('owner', { owner: true, now: t0 + 30 * DAY })
+      line(g5.data?.stage === 'caring', '成长四档：过 30 天不自己涨档（看能力不看时间）', `stage=${g5.data?.stage}`)
+
+      // 别人：全新 who，owner:false → known（不继承主人的档）
+      const g6 = await growth.stageOf('u-new', { owner: false, now: t0 })
+      line(g6.data?.stage === 'known' && g6.data?.index === 1, '成长四档：陌生人是认得', `stage=${g6.data?.stage}`)
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---------- B 接线：真事件链 ---------- */
+  console.log('[B] 成长四档接线（createHarness 真事件链）')
+  {
+    const h = await createHarness()
+    try {
+      // 主人身份来自设置（不写死 who）：harness 默认 owners 为空，这里显式给 boss
+      const cfg = { ...h.cfg, roles: { ...(h.cfg.roles ?? {}), owners: ['boss'] } }
+      // 5 条事实 + 4 次被夸（好感 3+8→10）→ 在意；1 条看法 → 亲近
+      for (const t of ['我今年 32 岁', '我在 2024 年开始做后端', '我每天 12 点睡', '我学英语 10 年了', '我读过《活着》']) {
+        await h.handle({ scope: 'group:g1', groupId: 'g1', who: 'boss', text: t, at: t0, mentionsMe: true }, { cfg })
+      }
+      for (let i = 0; i < 4; i++) {
+        await h.handle({ scope: 'group:g1', groupId: 'g1', who: 'boss', text: '谢谢你，你真好', at: t0 + 1000 + i * 1000, mentionsMe: true }, { cfg })
+      }
+      await people.pointJudgment({ who: 'owner', text: '你嘴上说不喜欢，其实每天都来', at: t0 })
+      const gb1 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(gb1.data?.bond?.score >= 5 && gb1.data?.facts >= 5, '成长接线：真消息写事实、被夸涨好感', `bond=${JSON.stringify(gb1.data?.bond)} facts=${gb1.data?.facts}`)
+      line(gb1.data?.stage === 'close', '成长接线：数据齐了就是亲近', `stage=${gb1.data?.stage}`)
+
+      // 主人凶她 → 看法被打回 + 好感 −2 → 退回在意（事实还在）
+      const before = gb1.data?.bond?.score ?? 0
+      await h.handle({ scope: 'group:g1', groupId: 'g1', who: 'boss', text: '烦死了，你真笨！', at: t0 + 60000, mentionsMe: true }, { cfg })
+      const gb2 = await growth.stageOf('owner', { owner: true, now: t0 + 60000 })
+      line(gb2.data?.stage === 'caring', '成长接线：被凶后退回在意', `stage=${gb2.data?.stage}`)
+      line(gb2.data?.facts === 5, '成长接线：退档不删事实（亲密度会退、事实不会退）', `facts=${gb2.data?.facts}`)
+      line(gb2.data?.judgments?.doubted === 1 && gb2.data?.judgments?.count === 0, '成长接线：被打回的算数看法为 0', `j=${JSON.stringify(gb2.data?.judgments)}`)
+      line((gb2.data?.bond?.score ?? 0) < before, '成长接线：被凶确实扣了好感', `${before} → ${gb2.data?.bond?.score}`)
+
+      // 面板：她怎么想 里能看到成长档
+      const { dashboardSummary } = await import('../core/dashboard.js')
+      const dash = await dashboardSummary({ now: t0 + 60000 })
+      const gm = dash?.data?.layers?.herMind?.growth
+      line(gm?.stage === 'caring' && gm?.name === '在意', '成长接线：面板 herMind 显示成长档位', `growth=${JSON.stringify(gm)}`)
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---------- C 规则 ---------- */
+  console.log('[C] 规则：看能力不看时间 / 档≠三观')
+  {
+    const h = await createHarness()
+    try {
+      // 空库 + 90 天后 → 仍 known（没有「时间到了自动长」这回事）
+      const c1 = await growth.stageOf('owner', { owner: true, now: t0 + 90 * DAY })
+      line(c1.data?.stage === 'known', '规则：90 天后空库仍是认得', `stage=${c1.data?.stage}`)
+      // 三观对不上号：close 的条件里没有三观；数据里也没有三观字段
+      const c2 = await growth.stageOf('owner', { owner: true, now: t0 })
+      line(c2.data?.threeViews === null && !('views' in (c2.data ?? {})), '规则：成长数据不带三观', `keys=${Object.keys(c2.data ?? {})}`)
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  if (all) console.log('[汇总] 全部通过')
+  else console.log('[汇总] 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -5656,6 +5800,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage39'
                                       : process.argv.includes('--stage40')
                                         ? 'stage40'
+                                      : process.argv.includes('--stage41')
+                                        ? 'stage41'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5698,6 +5844,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage38') ok = (await stage38Test()) && ok
   if (mode === 'stage39') ok = (await stage39Test()) && ok
   if (mode === 'stage40') ok = (await stage40Test()) && ok
+  if (mode === 'stage41') ok = (await stage41Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

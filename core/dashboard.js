@@ -63,10 +63,11 @@ export async function dashboardSummary(opts = {}) {
   const bondMod = await import('./bond.js').catch(() => null)
   const stanceMod = await import('./stance.js').catch(() => null)
   const peopleMod = await import('./people.js').catch(() => null)
+  const growthMod = await import('./growth.js').catch(() => null)
   const auditMod = await import('./infra/audit.js').catch(() => null)
   const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     safe('memory', () => (scope ? memory?.stats?.(scope) : Promise.resolve(null)), null),
@@ -93,6 +94,8 @@ export async function dashboardSummary(opts = {}) {
     safe('people.ownerLine', () => peopleMod?.oneLine?.('owner'), null),
     safe('people.roster', () => peopleMod?.roster?.({ limit: 3, now: at }), null),
     safe('stance', () => stanceMod?.all?.(), null),
+    // 成长档（S4-a）：只读四档判定，面板「她怎么想」层里显示档名与差什么
+    safe('growth', () => growthMod?.stageOf?.('owner', { owner: true, now: at }), null),
   ])
 
   /* ---- 状态卡 ---- */
@@ -174,6 +177,14 @@ export async function dashboardSummary(opts = {}) {
       title: '她怎么想',
       stances: stanceItems?.map((x) => ({ topic: x.topic, position: x.position })) ?? null,
       traits: ownTraits, // 她自己的习惯（不带人）
+      growth: growthRes?.data
+        ? {
+            stage: growthRes.data.stage,
+            name: growthRes.data.name,
+            look: growthRes.data.look,
+            nextNeed: growthRes.data.nextNeed,
+          }
+        : null,
     },
   }
   // 四灯：记忆 / 好感 / 立场 / 人格 各自有没有真的落库（不是「接口存在」）
@@ -430,3 +441,4 @@ export function selfTest() {
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
+

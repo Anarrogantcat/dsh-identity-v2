@@ -770,7 +770,7 @@ async function handleInner(raw, opts = {}) {
         const nice = (d.joy ?? 0) + (d.love ?? 0)
         if (anger >= 0.2) {
           await impl.bond?.change?.({
-            who: ev.who,
+            who: owner ? 'owner' : ev.who,
             owner,
             kind: 'angered',
             reason: `被凶：${ev.text.slice(0, 20)}`,
@@ -783,9 +783,18 @@ async function handleInner(raw, opts = {}) {
             howItFelt: '被凶了',
             at,
           })
+          // 阶段 4 / S4-b：主人凶她 → 最近一条「我看懂了这个人」被打回（留痕不删），
+          // 亲近退回去意（§5.5.3「亲密度会退，事实不会退」）。
+          if (owner) {
+            await impl.people?.doubtJudgment?.({
+              who: 'owner',
+              reason: `被凶：${ev.text.slice(0, 20)}`,
+              at,
+            })
+          }
         } else if (nice >= 0.2) {
           await impl.bond?.change?.({
-            who: ev.who,
+            who: owner ? 'owner' : ev.who,
             owner,
             kind: 'praised',
             reason: `被夸：${ev.text.slice(0, 20)}`,
