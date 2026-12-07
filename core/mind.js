@@ -329,6 +329,7 @@ async function runDraw(ev, opts = {}) {
       userKey,
       groupKey,
       seed,
+      media: Array.isArray(ev.media) ? ev.media : undefined,
       // 排队/忙闲/ComfyUI 都由 draw 内部按配置构造
     })
   } catch (err) {
@@ -628,7 +629,8 @@ async function handleInner(raw, opts = {}) {
   if (ev.text) {
     const askKey = askKeyOf(ev)
     const pend = drawAsk.get(askKey)
-    const spec = SPEC_RE.test(ev.text)
+    const hasMedia = Array.isArray(ev.media) && ev.media.some((m) => m && m.type === 'image')
+    const spec = SPEC_RE.test(ev.text) || hasMedia
     // 上一句在等参数、这句补了参数（1K/精修/2张）→ 接着画
     if (pend && Date.now() - pend.at < ASK_TTL_MS && spec) {
       drawAsk.delete(askKey)
@@ -1283,5 +1285,6 @@ export async function health() {
     },
   }
 }
+
 
 

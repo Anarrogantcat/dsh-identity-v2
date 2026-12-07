@@ -25,7 +25,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
@@ -245,6 +245,15 @@ export async function loadWorkflow(input, cfg) {
       ok: false,
       branch,
       error: `工作流里有没登记的节点：${bad.unknown.map((x) => `${x.id}(${x.type})`).join(', ')}（在 capability/workflow.js 的 KNOWN_NODE_TYPES 里登记）`,
+    }
+  }
+
+  // 带图：把模板里的 LoadImages 指到这次请求的图片目录（参考图/图生图出口）
+  if (input.referenceDir) {
+    for (const node of Object.values(clean)) {
+      if (node?.class_type === 'LoadImages') {
+        node.inputs = { ...(node.inputs ?? {}), directory_path: input.referenceDir, start_index: 0, cap: 1 }
+      }
     }
   }
 
@@ -749,6 +758,30 @@ export async function saveDrawing({ bytes, scene = 'group', sender = '', groupId
  * 那不是故障，不需要诊断。
  */
 export async function draw(input = {}) {
+  // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
+  if (!input.referenceDir && Array.isArray(input.media)) {
+    const img = input.media.find((m) => m && m.type === 'image' && (m.path || m.file))
+    if (img) {
+      const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `media-${Date.now()}`)
+      await mkdir(dir, { recursive: true })
+      const ext = path.extname(String(img.path ?? img.file ?? '')) || '.png'
+      await copyFile(String(img.path ?? img.file), path.join(dir, `ref${ext}`))
+      // 带图默认走参考图/图生图出口：内置映射，不需要用户先配置
+      const want = input.branch ?? (/图生图|img2img/.test(String(input.text)) ? 'img2img' : 'reference')
+      const cfg2 = {
+        ...(input.cfg ?? {}),
+        draw: {
+          ...(input.cfg?.draw ?? {}),
+          workflowBranches: {
+            ...(input.cfg?.draw?.workflowBranches ?? {}),
+            reference: 'assets/comfyui/krea2_master_reference.json',
+            img2img: 'assets/comfyui/krea2_master_img2img.json',
+          },
+        },
+      }
+      input = { ...input, cfg: cfg2, referenceDir: dir, branch: want }
+    }
+  }
   const r = await drawOnce(input)
   if (r?.ok) return r
   // 已经带了 diag 就不重复算
@@ -1143,3 +1176,4 @@ export function selfTest() {
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
 }
+
