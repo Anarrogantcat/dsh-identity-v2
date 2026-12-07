@@ -25,7 +25,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, writeFile, copyFile, stat, rm } from 'node:fs/promises'
+import { mkdir, writeFile, copyFile, stat, rm, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
@@ -370,6 +370,23 @@ export async function loadWorkflow(input, cfg) {
         node.inputs = { ...(node.inputs ?? {}), directory_path: input.referenceDir, start_index: 0, cap: 1 }
       }
     }
+  }
+
+  // 图生图模板用的是单文件 LoadImage（模板里写死 1image.png）。
+  // 2026-12-08 06:33 实测：以前只改 LoadImages（目录版），LoadImage 永远指向 ComfyUI/input/1image.png ——
+  // 于是「图生图」其实是在拿上一次别人留下的图重画，脸当然保不住。
+  // 现在把这张参考图真正上传到 ComfyUI 的 input 目录，再把节点指过去。
+  if (input.mediaFile) {
+    const uploaded = await uploadImageToComfy(d, input.mediaFile)
+    if (!uploaded) {
+      return { ok: false, branch, error: `把参考图上传到 ComfyUI 失败：${input.mediaFile}` }
+    }
+    for (const node of Object.values(clean)) {
+      if (node?.class_type === 'LoadImage') {
+        node.inputs = { ...(node.inputs ?? {}), image: uploaded }
+      }
+    }
+    void audit('draw.media.upload', { file: path.basename(input.mediaFile), as: uploaded, eventClass: 'decision' })
   }
 
   try {
@@ -1014,6 +1031,32 @@ export async function resolveMediaImage(media = []) {
   return null
 }
 
+/**
+ * 把一张本地图上传到 ComfyUI 的 input 目录，返回 LoadImage 能直接用的名字。
+ * 图生图模板里写死了 `1image.png`，不换名就会拿别人的图 —— 这是「图生图不保脸」的真因。
+ */
+export async function uploadImageToComfy(d, file) {
+  const base = String(d?.serviceUrl ?? 'http://127.0.0.1:8188').replace(/\/+$/, '')
+  try {
+    const buf = await readFile(file)
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array(buf)]), path.basename(file))
+    form.append('overwrite', 'true')
+    const res = await fetch(`${base}/upload/image`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+    const name = data?.name
+    if (!name) return null
+    return data.subfolder ? `${data.subfolder}/${name}` : name
+  } catch {
+    return null
+  }
+}
+
 export async function draw(input = {}) {
   // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
   // 2026-12-08 06:30：QQ 通道给的是 {type:'image', ref:'https://…'}（只有地址、没有 path），
@@ -1029,7 +1072,7 @@ export async function draw(input = {}) {
       // 带图默认走参考图；说「改成…画风 / 图生图 / 转风格」这类要求保留构图的重画走 img2img。
       const wantsImg2Img = /图生图|img2img|画风|风格|转成|改成|换成/i.test(String(input.text ?? ''))
       const want = input.branch ?? (wantsImg2Img ? 'img2img' : 'reference')
-      input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, branch: want }
+      input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, mediaFile: path.join(dir, name), branch: want }
       void audit('draw.media.use', { kind: want, src: img, eventClass: 'decision' })
     } else if (input.media.some((m) => m && m.type === 'image')) {
       // 有图但拿不到像素：说出来，别装作没收到
@@ -1691,6 +1734,36 @@ export function selfTest() {
           name: '带图 + 「改成…画风」走 img2img 而不是 reference',
           pass: r.ok === true && r.data?.branch === 'img2img',
           got: `${r.ok ? r.data?.branch : r.error}`,
+        })
+      }
+      // 图生图：模板里 LoadImage 写死 1image.png，必须把参考图真上传后再指节点；
+      // 上传不上去要报错，绝不能拿 ComfyUI/input 里别人的图凑数（2026-12-08 06:33 实测过的坑）。
+      {
+        const cap2 = {
+          ...capClient,
+          async run() {
+            return { ok: true, data: { bytes: Buffer.from('img'), seed: 1, workflow: {} } }
+          },
+        }
+        const badCfg = {
+          ...cfg,
+          draw: { ...cfg.draw, outDir: os.tmpdir(), serviceUrl: 'http://127.0.0.1:1' },
+        }
+        const r = await draw({
+          text: '#画 改成动漫风格',
+          media: [{ type: 'image', path: png }],
+          cfg: badCfg,
+          client: cap2,
+          queue: { submit: async (j) => j.run() },
+        })
+        cases.push({
+          name: '图生图：参考图上传失败就报错（不偷用 1image.png）',
+          pass: r.ok === false && /上传到 ComfyUI 失败/.test(String(r.error)),
+          got: r.ok ? `ok:${r.data?.branch}` : String(r.error),
+        })
+        cases.push({
+          name: '图生图：上传失败时 uploadImageToComfy 返回 null',
+          pass: (await uploadImageToComfy({ serviceUrl: 'http://127.0.0.1:1' }, png)) === null,
         })
       }
       await rm(png, { force: true })

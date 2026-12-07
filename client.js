@@ -194,6 +194,8 @@ window.__ModuleLoader__.load({
       .idn7-input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
       .idn7-input[disabled]{opacity:.55}
       .idn7-textarea{min-height:52px;width:100%}
+      /* 枚举项用原生下拉：点开就有选项，别让人猜「这里能不能切」 */
+      .idn7-select{appearance:auto;-webkit-appearance:auto;cursor:pointer;width:100%}
       .idn7-btn{font:inherit;font-size:12px;padding:4px 12px;border-radius:999px;cursor:pointer;
         border:1px solid var(--line2);background:var(--surface);color:var(--text)}
       .idn7-btn:hover{border-color:var(--accent)}
@@ -849,10 +851,17 @@ window.__ModuleLoader__.load({
         )
       } else if (type === 'enum') {
         const opts = it.options ?? []
+        const labels = it.optionLabels ?? {}
+        // 2026-12-08 主人报「设置项不支持下拉切换」：确保当前值即使不在选项里也能显示，
+        // 选项文字用中文标签（optionLabels），仍是原生 select，点开就能换。
+        const values = opts.includes(String(value ?? '')) || value == null || value === ''
+          ? opts
+          : [String(value), ...opts]
         ctl = h('select', {
-          className: 'idn7-input', value: String(value ?? ''),
+          className: 'idn7-input idn7-select',
+          value: String(value ?? ''),
           onChange: (e) => onChange(e.target.value),
-        }, opts.map((o) => h('option', { key: String(o), value: String(o) }, String(o))))
+        }, values.map((o) => h('option', { key: String(o), value: String(o) }, labels[o] ?? String(o))))
       } else if (type === 'number') {
         ctl = h('input', {
           className: 'idn7-input', type: 'number', value: value ?? '',

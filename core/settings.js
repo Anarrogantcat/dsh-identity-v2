@@ -155,6 +155,13 @@ export const SCHEMA = Object.freeze([
     label: '默认分支',
     hint: '聊天里说「细画 / 动漫 / 双人 / 场景」会自动切；这里只管默认',
     options: ['fast', 'fine', 'anime', 'duo', 'scene'],
+    optionLabels: {
+      fast: 'fast · 4 步快跑',
+      fine: 'fine · 8 步精修',
+      anime: 'anime · 动漫',
+      duo: 'duo · 双人',
+      scene: 'scene · 文字场景',
+    },
   },
   {
     id: 'draw.animeBaseModel',
@@ -171,6 +178,10 @@ export const SCHEMA = Object.freeze([
     label: '动漫底模',
     hint: 'redmix = RedMix + 动漫风格条（37-43s，默认）；dedicated = 旧 krea2_turbo_anime 模板（≈100s，纯平涂 2D）',
     options: ['redmix', 'dedicated'],
+    optionLabels: {
+      redmix: 'redmix · RedMix + 风格条（默认）',
+      dedicated: 'dedicated · 旧动漫底模（纯平涂）',
+    },
   },
   {
     id: 'draw.animeStyleLora',
@@ -249,6 +260,13 @@ export const SCHEMA = Object.freeze([
     // auto = 不覆盖，按 effort.js 的 SCENE_EFFORT 走。
     // 空串不能直接当选项：界面上没法选「空」，也看不出那是什么意思。
     options: ['auto', ...EFFORTS],
+    optionLabels: {
+      auto: 'auto · 按场景自动（群聊/私聊/web high，纯转发 off）',
+      off: 'off · 不思考',
+      low: 'low · 低',
+      high: 'high · 高（默认）',
+      max: 'max · 最高',
+    },
     // 存盘时空串是合法值（= 按场景走），校验时要认，不能判非法
     emptyMeans: 'auto',
   },
@@ -286,6 +304,11 @@ export const SCHEMA = Object.freeze([
     label: '什么时候出声',
     hint: 'never = 不发；asked = 被要求才发；sometimes = 按概率自己愿意发',
     options: ['never', 'asked', 'sometimes'],
+    optionLabels: {
+      never: 'never · 从不主动出声',
+      asked: 'asked · 被要求才出声',
+      sometimes: 'sometimes · 偶尔主动',
+    },
   },
   {
     id: 'voice.chance',
@@ -793,6 +816,7 @@ export function describe(cfg = {}) {
       defaultValue,
       ...(f.secret ? { secret: true } : {}),
       ...(f.options ? { options: f.options } : {}),
+      ...(f.optionLabels ? { optionLabels: f.optionLabels } : {}),
       ...(f.min != null ? { min: f.min } : {}),
       ...(f.max != null ? { max: f.max } : {}),
       ...(f.step != null ? { step: f.step } : {}),
@@ -947,6 +971,20 @@ export function selfTest() {
     cases.push({ name: '普通字段给的是当前值', pass: max.value === 5, got: String(max.value) })
     const missing = list.find((x) => x.id === 'memory.maxItems')
     cases.push({ name: '配置里没写的字段回落到默认值', pass: missing.value === DEFAULTS.memory.maxItems, got: String(missing.value) })
+    // 2026-12-08 主人要「下拉能切」：枚举字段把中文标签一起下发，客户端照着渲染 select
+    const anime = list.find((x) => x.id === 'draw.animeModel')
+    const branch = list.find((x) => x.id === 'draw.branch')
+    cases.push({
+      name: '枚举字段带 optionLabels（下拉显示中文）',
+      pass:
+        anime?.type === 'enum' &&
+        anime?.optionLabels?.redmix === 'redmix · RedMix + 风格条（默认）' &&
+        branch?.optionLabels?.fast === 'fast · 4 步快跑',
+      got: JSON.stringify(anime?.optionLabels ?? null),
+    })
+    // 每个枚举字段的候选都要有对应标签，否则界面会出现英文裸值
+    const noLabel = SCHEMA.filter((f) => f.type === 'enum' && f.options?.some((o) => !f.optionLabels?.[o])).map((f) => f.id)
+    cases.push({ name: '每个枚举候选都有中文标签', pass: noLabel.length === 0, got: noLabel.join(',') })
   }
 
   // 点路径
