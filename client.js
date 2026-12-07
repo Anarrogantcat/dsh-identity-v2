@@ -1,16 +1,21 @@
 /**
- * dsh-identity v2 —— 浏览器半边：侧栏入口 + 主面板 + 设置页。
+ * dsh-identity v2 —— 浏览器半边：侧栏入口 + 主面板。
  *
- * 与旧版的根本区别：
- *   旧版 client.js 只做两件事：注册一个侧栏图标，然后 iframe 加载 /qqbot-refine
- *   （那张 247 KB 的 panel.html）。**界面其实是旧 HTML，不是 React。**
- *   v2 直接渲染 React，不嵌 iframe —— 因为 v2 的模块和旧页面已经对不上了。
+ * 这一版**照着 docs/ui-demo-v7.html 长**（用户明确要求：面板要和 demo 一样）。
+ * demo 不是「另一个页面」：它是同一张面板的目标态画稿；这里把它的结构与样式
+ * 原样搬进 React，再把 data-field 接上 dashboardSummary / settings 注册表。
  *
- * 两个注册点（设置不再是独立槽，而是主面板第二个标签页，2026-12-07 定案）：
- *   ① sidebar.panellist  侧栏图标
- *   ② main               点开后的内容（两个 tab：总览 / 设置）
+ * 与旧版（idn2）的区别：旧版是一堆竖排小卡片，和 demo 的「分区 + 双列网格 +
+ * 关系四档 + 七维柱 + 状态灯 + 设置六组」完全不同 —— 这就是用户说
+ * 「ui 为什么和 demo 完全不一样」的原因，本文件重写为 demo 结构。
  *
- * 颜色只用 --dsw-alias-*，宿主切深浅主题时跟着变，不写两套。
+ * 两个注册点（2026-12-07 定案，设置是主面板第二个 tab，不注册 settings.section）：
+ *   ① sidebar.panellist  id=identity  label「鲸鱼娘」
+ *   ② main               key=identity
+ *
+ * 颜色只用宿主 14 个 --dsw-alias-* token，token 全挂在 .idn7-root 下（不污染 :root），
+ * 每个都带 light-dark() 兜底 —— 与 demo 完全一致，0 个 @media。
+ * 单入口接口：POST /identity-action {action}（G55），不再走多条 GET/PUT 路由。
  */
 
 window.__ModuleLoader__.load({
@@ -21,617 +26,1001 @@ window.__ModuleLoader__.load({
 
     const PANEL_ID = 'identity'
     const LABEL = '鲸鱼娘'
+    const PANEL_PATH = '/identity-action'
+    const TIMEOUT_MS = 8000 // 8 秒：超时转错误态，不无限转圈
 
-    /* ---------------- 样式（只用宿主 token） ---------------- */
+    /* ===================================================================
+       颜色与版式：从 demo v7 的 :root 原样搬来，挂到 .idn7-root 上。
+       =================================================================== */
 
     const CSS = `
-      .idn2-root{height:100%;min-height:0;box-sizing:border-box;overflow:auto;
-        background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
-        font:13px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;padding:20px}
-      .idn2-h1{font-size:18px;font-weight:600;margin:0 0 4px}
-      .idn2-sub{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0 0 16px}
+      .idn7-root{
+        height:100%;min-height:0;box-sizing:border-box;overflow:auto;
+        color-scheme:light dark;
+        --bg:      var(--dsw-alias-bg-base);
+        --surface: var(--dsw-alias-bg-layer-1);
+        --surface2:var(--dsw-alias-bg-layer-2);
+        --overlay: var(--dsw-alias-bg-overlay);
+        --line:    var(--dsw-alias-border-l1);
+        --line2:   var(--dsw-alias-border-l2);
+        --text:    var(--dsw-alias-label-primary);
+        --dim:     var(--dsw-alias-label-secondary);
+        --accent:  var(--dsw-alias-brand-primary);
+        --ok:      var(--dsw-alias-state-success-primary);
+        --warn:    var(--dsw-alias-state-warn-primary);
+        --err:     var(--dsw-alias-state-error-primary);
+        --idle:    var(--dsw-alias-state-idle-primary);
+        --sidebar: var(--dsw-specific-sidebar-fill);
+        --radius: 10px;
+        --gap: 12px;
+        background:var(--bg);color:var(--text);
+        font: 13px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+        padding: 20px clamp(12px,2.4vw,28px) 56px;
+      }
+      .idn7-root *{box-sizing:border-box}
+      .idn7-root code{font-family:"Cascadia Code",Consolas,monospace;font-size:12px;color:var(--dim)}
 
-      .idn2-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);
-        border-radius:10px;padding:16px;margin-bottom:12px}
-      .idn2-card-h{font-size:13px;font-weight:600;margin:0 0 12px;
-        display:flex;align-items:center;gap:8px}
-      .idn2-dot{width:8px;height:8px;border-radius:999px;flex:none;
-        background:var(--dsw-alias-state-idle-primary)}
-      .idn2-dot.ok{background:var(--dsw-alias-state-success-primary)}
-      .idn2-dot.warn{background:var(--dsw-alias-state-warn-primary)}
-      .idn2-dot.bad{background:var(--dsw-alias-state-error-primary)}
+      /* ---------- 页头 ---------- */
+      .idn7-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+      .idn7-head h1{font-size:20px;margin:0;letter-spacing:.02em}
+      .idn7-head .meta{color:var(--dim);font-size:12px}
+      .idn7-head .tag{font-size:11px;padding:2px 7px;border:1px solid var(--line2);border-radius:999px;color:var(--dim)}
+      .idn7-notice{margin-top:14px;padding:10px 12px;border-radius:var(--radius);
+        background:var(--surface2);border:1px solid var(--line);color:var(--dim);font-size:12px}
+      .idn7-notice b{color:var(--text)}
 
-      .idn2-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+      /* ---------- 标签栏 ---------- */
+      .idn7-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 2px}
+      .idn7-tab{font:inherit;font-size:12.5px;line-height:1;padding:8px 15px;border-radius:999px;cursor:pointer;
+        border:1px solid var(--line2);background:var(--surface);color:var(--dim)}
+      .idn7-tab:hover{border-color:var(--accent);color:var(--text)}
+      .idn7-tab.on{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+      .idn7-tab-note{margin-left:auto;color:var(--dim);font-size:11.5px;max-width:46ch}
 
-      .idn2-kv{display:flex;justify-content:space-between;gap:12px;
-        font-size:12.5px;padding:3px 0}
-      .idn2-kv span:first-child{color:var(--dsw-alias-label-secondary)}
-      .idn2-kv span:last-child{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+      /* ---------- 段 ---------- */
+      .idn7-section{margin-top:22px}
+      .idn7-section>h2{font-size:14px;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);
+        display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+      .idn7-section>h2 .idx{color:var(--dim);font-weight:400;font-size:12px}
+      .idn7-section>h2 .cite{color:var(--dim);font-weight:400;font-size:11px;margin-left:auto}
 
-      /* 进度条：三档，唯一实现 */
-      .idn2-bar{margin:10px 0}
-      .idn2-bar-top{display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px}
-      .idn2-bar-top span:first-child{color:var(--dsw-alias-label-secondary)}
-      .idn2-bar-top span:last-child{font-variant-numeric:tabular-nums}
-      .idn2-bar-track{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);
-        border-radius:999px;overflow:hidden}
-      .idn2-bar-fill{height:100%;border-radius:999px;transition:width .28s ease-out}
-      .idn2-bar-main .idn2-bar-track{height:8px}
-      .idn2-bar-thin .idn2-bar-track{height:4px}
-      .idn2-bar-seg .idn2-bar-track{height:4px}
-      @media (prefers-reduced-motion:reduce){.idn2-bar-fill{transition:none}}
+      /* ---------- 卡片 ---------- */
+      .idn7-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+      .idn7-grid+.idn7-grid{margin-top:var(--gap)}
+      .idn7-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 13px;min-width:0}
+      .idn7-card>h3{margin:0 0 10px;font-size:12.5px;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+      .idn7-card>h3 .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:0 0 auto}
+      .idn7-card>h3 .field{margin-left:auto;color:var(--idle);font-weight:400;font-size:10.5px;font-family:"Cascadia Code",Consolas,monospace}
+      .idn7-sub{color:var(--dim);font-size:11.5px;margin-top:8px}
+      .idn7-sub.warn{color:var(--warn)}
+      .idn7-empty{color:var(--idle);font-size:12px;font-style:normal}
 
-      /* 三态 */
-      .idn2-empty,.idn2-error{text-align:center;padding:32px 16px;color:var(--dsw-alias-label-secondary)}
-      .idn2-empty-t,.idn2-error-t{font-size:13px;color:var(--dsw-alias-label-primary);margin-bottom:6px}
-      .idn2-btn{font:12.5px/1 inherit;padding:6px 12px;border-radius:8px;cursor:pointer;margin-top:10px;
-        border:1px solid var(--dsw-alias-border-l1);background:transparent;
-        color:var(--dsw-alias-label-secondary)}
-      .idn2-btn:hover{color:var(--dsw-alias-label-primary);
-        border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
-      .idn2-tabs{display:flex;gap:6px;margin:0 0 14px;border-bottom:1px solid var(--dsw-alias-border-l1)}
-      .idn2-tab{font:13px/1 inherit;padding:8px 12px;cursor:pointer;background:transparent;border:0;
-        border-bottom:2px solid transparent;color:var(--dsw-alias-label-secondary)}
-      .idn2-tab.on{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-brand-primary)}
-      .idn2-skel{background:var(--dsw-alias-bg-layer-2);border-radius:6px;height:14px;margin:8px 0;
-        animation:idn2-shim 1.4s ease-in-out infinite}
-      @keyframes idn2-shim{0%,100%{opacity:.5}50%{opacity:1}}
-      @media (prefers-reduced-motion:reduce){.idn2-skel{animation:none}}
+      /* 状态徽标 */
+      .idn7-badge{font-size:10px;line-height:1.5;padding:1px 6px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+      .idn7-b-have{color:var(--ok)}
+      .idn7-b-ext{color:var(--warn)}
+      .idn7-b-new{color:var(--idle)}
+
+      /* ---------- 四档关系 ---------- */
+      .idn7-stages{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
+      .idn7-stages li{flex:1 1 120px;padding:8px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
+      .idn7-stages li.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+      .idn7-stages .nm{font-size:12.5px;font-weight:600;display:block}
+      .idn7-stages .cr{color:var(--dim);font-size:11px;display:block;margin-top:2px}
+      .idn7-stages .now{color:var(--accent);font-size:10.5px}
+
+      /* ---------- vital ---------- */
+      .idn7-vitals{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+      .idn7-vitals div{padding:9px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
+      .idn7-vitals .k{font-size:11px;color:var(--dim);display:block}
+      .idn7-vitals .v{font-size:16px;font-weight:600;display:block;margin-top:1px}
+      .idn7-vitals .n{font-size:10.5px;color:var(--idle);display:block;margin-top:2px}
+      .idn7-v-ok .v{color:var(--ok)} .idn7-v-idle .v{color:var(--idle)} .idn7-v-bad .v{color:var(--err)} .idn7-v-warn .v{color:var(--warn)}
+
+      /* ---------- 指标小格 ---------- */
+      .idn7-kpis{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+      .idn7-kpi{padding:9px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);text-align:center}
+      .idn7-kpi .t{font-size:10.5px;color:var(--dim);display:block}
+      .idn7-kpi .v{font-size:18px;font-weight:600;display:block;margin:2px 0}
+      .idn7-kpi .n{font-size:10.5px;color:var(--idle);display:block}
+      .idn7-kpi.off .v{color:var(--idle)}
+      .idn7-kpi.ok .v{color:var(--ok)}
+
+      /* ---------- 功能状态灯 ---------- */
+      .idn7-lights{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+      .idn7-light{padding:9px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
+      .idn7-light .h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600}
+      .idn7-light .led{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--idle)}
+      .idn7-light.on .led{background:var(--ok)} .idn7-light.warn .led{background:var(--warn)}
+      .idn7-light.off .led{background:var(--err)}
+      .idn7-light .why{color:var(--dim);font-size:11px;margin-top:4px;display:block}
+
+      /* ---------- 七情 ---------- */
+      .idn7-moods{display:grid;gap:6px;grid-template-columns:repeat(7,1fr);margin-top:2px}
+      .idn7-moods .m{display:flex;flex-direction:column;align-items:center;gap:3px}
+      .idn7-moods .bar{width:100%;height:56px;border-radius:4px;background:var(--surface2);position:relative;overflow:hidden;border:1px solid var(--line)}
+      .idn7-moods .fill{position:absolute;left:0;right:0;bottom:0;background:var(--accent);opacity:.75}
+      .idn7-moods .m.neg .fill{background:var(--warn)}
+      .idn7-moods .base{position:absolute;left:0;right:0;height:0;border-top:1px dashed var(--line2);bottom:30%}
+      .idn7-moods .nm{font-size:11px;color:var(--dim)}
+      .idn7-moods .vl{font-size:10.5px;font-variant-numeric:tabular-nums}
+      .idn7-kv{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:11.5px;color:var(--dim)}
+      .idn7-kv b{color:var(--text);font-variant-numeric:tabular-nums}
+      .idn7-why-line{margin-top:8px;padding:7px 9px;border-left:2px solid var(--warn);background:var(--surface2);border-radius:0 6px 6px 0;font-size:11.5px;color:var(--dim)}
+      .idn7-why-line q{color:var(--text)}
+
+      /* ---------- 进度条 ---------- */
+      .idn7-bar-row{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--dim);margin:6px 0}
+      .idn7-bar-row .track{flex:1;height:4px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden}
+      .idn7-bar-row .fill{height:100%;background:var(--accent)}
+      .idn7-bar-row .num{font-variant-numeric:tabular-nums;color:var(--text);min-width:64px;text-align:right}
+
+      /* ---------- 表格 ---------- */
+      .idn7-table{width:100%;border-collapse:collapse;font-size:12px}
+      .idn7-table th,.idn7-table td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+      .idn7-table th{color:var(--dim);font-weight:600;font-size:11px}
+      .idn7-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+
+      /* ---------- 她怎么想 ---------- */
+      .idn7-thought{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+      .idn7-thought:last-child{border-bottom:0;padding-bottom:0}
+      .idn7-thought .when{flex:0 0 46px;color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+      .idn7-thought .body{flex:1;min-width:0}
+      .idn7-thought .kind{font-size:10.5px;color:var(--accent);border:1px solid currentColor;border-radius:999px;padding:0 6px;margin-right:6px}
+      .idn7-thought .topic{font-size:12.5px;font-weight:600}
+      .idn7-thought .chain{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);font-size:12px;color:var(--dim);white-space:pre-wrap;font-family:inherit}
+      .idn7-thought .chain .dec{color:var(--text);font-weight:600}
+      .idn7-thought .cost{color:var(--idle);font-size:10.5px;margin-top:4px;display:block}
+
+      /* ---------- 设置 ---------- */
+      .idn7-field{display:flex;flex-direction:column;gap:4px;padding:7px 0;border-bottom:1px solid var(--line)}
+      .idn7-field:last-child{border-bottom:0}
+      .idn7-field .row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+      .idn7-field .k{font-size:12px;font-weight:600}
+      .idn7-field .k code{color:var(--dim);font-weight:400}
+      .idn7-field .d{color:var(--idle);font-size:10.5px}
+      .idn7-field .hint{color:var(--dim);font-size:11.5px}
+      .idn7-field .ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:2px}
+      .idn7-switch{display:flex;align-items:center;gap:8px}
+      .idn7-switch-text{font-size:12px;color:var(--dim)}
+      .idn7-input{background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:6px;
+        padding:4px 7px;font:inherit;font-size:12px;min-width:160px;max-width:100%}
+      .idn7-input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+      .idn7-input[disabled]{opacity:.55}
+      .idn7-textarea{min-height:52px;width:100%}
+      .idn7-btn{font:inherit;font-size:12px;padding:4px 12px;border-radius:999px;cursor:pointer;
+        border:1px solid var(--line2);background:var(--surface);color:var(--text)}
+      .idn7-btn:hover{border-color:var(--accent)}
+      .idn7-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+      .idn7-btn.danger{color:var(--err);border-color:var(--err)}
+      .idn7-btn[disabled]{opacity:.45;cursor:not-allowed}
+      .idn7-save-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+      .idn7-save-bar .ok{color:var(--ok);font-size:12px}
+      .idn7-save-bar .bad{color:var(--err);font-size:12px}
+      .idn7-danger-row{padding:8px 0;border-bottom:1px solid var(--line)}
+      .idn7-danger-row:last-child{border-bottom:0}
+      .idn7-danger-row .h{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+      .idn7-danger-row .hint{color:var(--dim);font-size:11.5px;margin-top:2px}
+      .idn7-danger-row .confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+      .idn7-danger-row .ask{color:var(--dim);font-size:11.5px}
+
+      /* ---------- 三态 ---------- */
+      .idn7-skel{height:14px;border-radius:6px;background:var(--surface2);animation:idn7pulse 1.2s ease-in-out infinite}
+      @keyframes idn7pulse{0%,100%{opacity:.55}50%{opacity:.95}}
+      .idn7-error{padding:14px;border:1px solid var(--err);border-radius:var(--radius);color:var(--err);font-size:12.5px}
     `
 
-    /* ---------------- 侧栏图标 ---------------- */
-
-    function WhaleIcon(props) {
-      const size = Math.max(12, Number(props && props.size) || 18)
-      return h('svg', {
-        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.6,
-        strokeLinecap: 'round', strokeLinejoin: 'round',
-        'aria-hidden': 'true', style: { display: 'block' },
-      },
-      h('path', {
-        d: 'M3.4 13.6c0-4 3.1-6.8 7.4-6.8 2.9 0 5.1 1.5 6.1 3.6l3.1-2.2v4.9c0 4.4-3.7 6.7-8.4 6.7S3.4 17.7 3.4 13.6Z',
-      }),
-      h('circle', { cx: 9.3, cy: 13.2, r: 0.95, fill: 'currentColor', stroke: 'none' }))
-    }
-
-    /* ---------------- 进度条（唯一实现，四边界） ---------------- */
+    /* ===================================================================
+       数据层：单入口 POST /identity-action（G55）
+       =================================================================== */
 
     /**
-     * 分母为 0 显示「暂无」；负值钳 0；超上限条钳 100% 但文字给真值。
-     * 逻辑与 ui/progress-bar.js 同源，这里内联一份是因为客户端拿不到那个模块。
-     */
-    function barModel(value, max) {
-      const v = Number(value), m = Number(max)
-      if (!Number.isFinite(m) || m <= 0) {
-        return { percent: 0, label: '暂无', level: 'empty' }
-      }
-      const val = Number.isFinite(v) ? Math.max(0, v) : 0
-      const over = val > m
-      const ratio = val / m
-      return {
-        percent: Math.round(Math.max(0, Math.min(1, ratio)) * 100),
-        // 超上限时文字显示真值，画到顶但实际更多这个信息不能丢
-        label: over ? `${val} / ${m}` : `${Math.round(ratio * 100)}%`,
-        level: ratio >= 0.9 ? 'bad' : ratio >= 0.7 ? 'warn' : 'ok',
-      }
-    }
-
-    function LevelVar(level) {
-      if (level === 'bad') return 'var(--dsw-alias-state-error-primary)'
-      if (level === 'warn') return 'var(--dsw-alias-state-warn-primary)'
-      if (level === 'empty') return 'var(--dsw-alias-bg-layer-2)'
-      return 'var(--dsw-alias-brand-primary)'
-    }
-
-    function Bar(props) {
-      const m = barModel(props.value, props.max)
-      const tone = props.tone || 'main'
-      return h('div', { className: 'idn2-bar idn2-bar-' + tone },
-        h('div', { className: 'idn2-bar-top' },
-          h('span', null, props.label || ''),
-          h('span', { style: m.level === 'bad' ? { color: 'var(--dsw-alias-state-error-primary)' } : null }, m.label)),
-        h('div', { className: 'idn2-bar-track' },
-          h('div', {
-            className: 'idn2-bar-fill',
-            style: { width: m.percent + '%', background: LevelVar(m.level) },
-          })))
-    }
-
-    /* ---------------- 三态 ---------------- */
-
-    function Skeleton() {
-      return h('div', { className: 'idn2-card' },
-        h('div', { className: 'idn2-skel', style: { width: '40%' } }),
-        h('div', { className: 'idn2-skel' }),
-        h('div', { className: 'idn2-skel', style: { width: '75%' } }))
-    }
-
-    function Empty(props) {
-      return h('div', { className: 'idn2-card' },
-        h('div', { className: 'idn2-empty' },
-          h('div', { className: 'idn2-empty-t' }, props.title || '还没有数据'),
-          h('div', null, props.hint || ''),
-          props.action ? h('button', { type: 'button', className: 'idn2-btn', onClick: props.onAction }, props.action) : null))
-    }
-
-    function ErrorBox(props) {
-      const [copied, setCopied] = React.useState(false)
-      const copy = () => {
-        const diag = [
-          `位置: ${props.where || '鲸鱼娘面板'}`,
-          `时间: ${new Date().toISOString()}`,
-          `错误: ${String(props.message || '未知').slice(0, 300)}`,
-        ].join('\n')
-        try {
-          navigator.clipboard.writeText(diag)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
-        } catch { /* ignore */ }
-      }
-      return h('div', { className: 'idn2-card' },
-        h('div', { className: 'idn2-error' },
-          h('div', { className: 'idn2-error-t' }, '出了点问题'),
-          h('div', null, String(props.message || '未知错误').slice(0, 200)),
-          h('button', { type: 'button', className: 'idn2-btn', onClick: props.onRetry }, '重试'),
-          h('button', {
-            type: 'button', className: 'idn2-btn', style: { marginLeft: 8 }, onClick: copy,
-          }, copied ? '已复制' : '复制诊断信息')))
-    }
-
-    /* ---------------- 主面板 ---------------- */
-
-    /** 两个标签页：总览（只读） / 设置（可改）。设置不再是独立槽位。 */
-    function TabBar(props) {
-      return h('div', { className: 'idn2-tabs' },
-        [['overview', '总览'], ['settings', '设置']].map(([id, label]) =>
-          h('button', {
-            key: id,
-            type: 'button',
-            className: 'idn2-tab' + (props.tab === id ? ' on' : ''),
-            onClick: () => props.onChange(id),
-          }, label)))
-    }
-
-    /**
-     * 数据通道。
+     * 调面板接口。只接受一条路由和一个 POST —— 这是规格（G55），不是便车：
+     * 多个 GET/PUT 路由 = 每条都要鉴权/限流/防缓存，迟早漏一条。
      *
-     * 早先这里读 window.__DSH_IDENTITY__，设想的是「服务端挂个全局」。
-     * 但插件跑在另一个进程里，它够不着浏览器里的 window ——
-     * 没有任何机制能跨进程塞一个全局进来。那是凭空发明的接口，
-     * 所以面板一直显示「数据通道还没接上」，而且没坏可修。
-     *
-     * 真通道是宿主给的 webServer 路由（index.js 里挂的两条）。
-     * 用相对路径 fetch，同源，不用管端口。
+     * @param {'data'|'danger'|'settings'|'settings.save'} action
+     * @param {object} [body]
      */
-    // 面板唯一入口：所有请求一个 POST，用 action 分流（服务端 index.js 的 PANEL_PATH）。
-    const PANEL_PATH = '/identity-action'
-
-    /** 一次面板请求。失败一律返回 {ok:false,error}，不抛 */
-    async function panelPost(action, body) {
+    async function panelPost(action, body = {}) {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null
       try {
-        const r = await fetch(PANEL_PATH, {
+        // 相对路径 fetch：同源、不用管端口（旧版 client 也是这么写的，宿主里可用）。
+        const res = await fetch(PANEL_PATH, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action, ...(body || {}) }),
+          body: JSON.stringify({ action, ...body }),
+          signal: ctrl ? ctrl.signal : undefined,
         })
-        if (!r.ok) {
-          const code = r.status === 413 ? 'too_large' : `http_${r.status}`
-          return { ok: false, code, error: `面板接口返回 ${r.status}` }
-        }
-        return await r.json()
-      } catch (e) {
-        // 路由没挂（插件没起来/宿主没给 webServer）时就是这里
-        return { ok: false, code: 'no_link', error: `连不上面板接口：${(e && e.message) || e}` }
+        const json = await res.json().catch(() => null)
+        if (!json) return { ok: false, error: `接口返回的不是 JSON（HTTP ${res.status}）` }
+        return json
+      } catch (err) {
+        const aborted = err && (err.name === 'AbortError' || /abort/i.test(String(err.message)))
+        return { ok: false, error: aborted ? `请求超时（${TIMEOUT_MS / 1000}s）` : String(err && err.message || err) }
+      } finally {
+        if (timer) clearTimeout(timer)
       }
+    }
+
+    /* ---------------- 小工具 ---------------- */
+
+    const sevenDefs = [
+      { key: 'joy', name: '喜', neg: false },
+      { key: 'anger', name: '怒', neg: true },
+      { key: 'sadness', name: '哀', neg: true },
+      { key: 'fear', name: '惧', neg: true },
+      { key: 'love', name: '爱', neg: false },
+      { key: 'hate', name: '恶', neg: true },
+      { key: 'desire', name: '欲', neg: false },
+    ]
+    const needDefs = [
+      { key: 'social', name: '社交' },
+      { key: 'rest', name: '休息' },
+      { key: 'curiosity', name: '好奇' },
+    ]
+    const STAGE_DEFS = [
+      { id: 'know', nm: '认得', cr: '说过话就算：事件 ≥ 1' },
+      { id: 'remember', nm: '记得', cr: '往事被召回 ≥ 1 次' },
+      { id: 'care', nm: '在意', cr: '好感 ≥ 0 且 事件 ≥ 3' },
+      { id: 'close', nm: '亲近', cr: '好感 ≥ +5 且 事件 ≥ 3' },
+    ]
+
+    function fmtNum(v) {
+      if (v == null || Number.isNaN(Number(v))) return '—'
+      return Number(v).toLocaleString('zh-CN')
+    }
+    function fmtBytes(n) {
+      const v = Number(n) || 0
+      if (v >= 1024 * 1024) return `${(v / 1024 / 1024).toFixed(1)} MB`
+      if (v >= 1024) return `${Math.round(v / 1024)} KB`
+      return `${v} B`
+    }
+    function fmtTime(at) {
+      if (!at) return '—'
+      const d = new Date(Number(at))
+      if (Number.isNaN(d.getTime())) return '—'
+      const p = (x) => String(x).padStart(2, '0')
+      return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    }
+    function clamp01(v) {
+      const n = Number(v)
+      if (!Number.isFinite(n)) return 0
+      return Math.max(0, Math.min(1, n))
+    }
+    function pct(v) {
+      return `${Math.round(clamp01(v) * 100)}%`
+    }
+
+    /**
+     * 进度条四边界（规格 v3 / demo 底部 F 表，客户端这份是复刻）：
+     *   分母 0 或负 → 显示「暂无」，不画 0% 的假装（0% 和 0 不是一回事）
+     *   负值 → 钳 0
+     *   超上限 → 钳 100%，但**文字仍显示真值**
+     *   不许从 0 重播动画
+     */
+    function barModel(value, max) {
+      const v = Number(value)
+      const m = Number(max)
+      if (v == null || Number.isNaN(v)) return { shown: 0, ratio: 0, text: '暂无', over: false }
+      if (!(m > 0)) return { shown: 0, ratio: 0, text: '暂无', over: false }
+      const over = v > m
+      const ratio = Math.max(0, v) / m
+      const shown = Math.min(1, ratio)
+      const text = over ? `${v} / ${m}` : pct(ratio)
+      return { shown, ratio, text, over }
+    }
+
+    /* ---------------- 通用小部件（与 demo 一一对应） ---------------- */
+
+    function Badge({ kind, children }) {
+      const cls = kind === 'have' ? 'idn7-b-have' : kind === 'ext' ? 'idn7-b-ext' : 'idn7-b-new'
+      return h('span', { className: `idn7-badge ${cls}` }, children)
+    }
+
+    function Card({ title, field, badge, badgeKind, children }) {
+      return h('div', { className: 'idn7-card', 'data-field': field },
+        h('h3', null,
+          h('span', { className: 'dot' }),
+          title,
+          badge ? h(Badge, { kind: badgeKind }, badge) : null,
+          field ? h('span', { className: 'field' }, field) : null,
+        ),
+        children,
+      )
+    }
+
+    function Section({ idx, title, cite, children }) {
+      return h('section', { className: 'idn7-section' },
+        h('h2', null,
+          idx ? h('span', { className: 'idx' }, idx) : null,
+          title,
+          cite ? h('span', { className: 'cite' }, cite) : null,
+        ),
+        children,
+      )
+    }
+
+    function Kpi({ t, v, n, cls }) {
+      return h('div', { className: `idn7-kpi${cls ? ` ${cls}` : ''}` },
+        h('span', { className: 't' }, t),
+        h('span', { className: 'v' }, v),
+        h('span', { className: 'n' }, n),
+      )
+    }
+
+    function Light({ state, name, why }) {
+      const cls = state === 'on' ? 'on' : state === 'warn' ? 'warn' : 'off'
+      return h('div', { className: `idn7-light ${cls}` },
+        h('div', { className: 'h' }, h('span', { className: 'led' }), name),
+        h('span', { className: 'why' }, why),
+      )
+    }
+
+    function BarRow({ name, value, max, text }) {
+      const m = barModel(value, max)
+      return h('div', { className: 'idn7-bar-row' },
+        h('span', null, name),
+        h('div', { className: 'track' }, h('div', { className: 'fill', style: { width: `${Math.round(m.shown * 100)}%` } })),
+        h('span', { className: 'num' }, text ?? m.text),
+      )
+    }
+
+    function Kv({ items }) {
+      return h('div', { className: 'idn7-kv' },
+        items.map((it, i) => h('span', { key: i }, it),
+      ))
+    }
+
+    /* ---------------- 三态（脚手架放这里，各卡片复用） ---------------- */
+
+    function Skeleton({ width = '60%' }) {
+      return h('div', { className: 'idn7-skel', style: { width } })
+    }
+
+    function Empty({ children }) {
+      return h('p', { className: 'idn7-empty' }, children)
+    }
+
+    function ErrorBox({ children, onRetry }) {
+      return h('div', null,
+        h('div', { className: 'idn7-error' }, children),
+        onRetry ? h('button', { className: 'idn7-btn', style: { marginTop: '10px' }, onClick: onRetry }, '重试') : null,
+      )
+    }
+
+    /* ===================================================================
+       ① 她怎么样
+       =================================================================== */
+
+    function RelationCard({ sum }) {
+      const rel = sum?.relation
+      const stage = rel?.stage ?? null
+      return h(Card, { title: '你和她', field: 'relation.stage', badge: '已接', badgeKind: 'have' },
+        h('ul', { className: 'idn7-stages' },
+          STAGE_DEFS.map((s) => {
+            const on = stage === s.id
+            return h('li', { key: s.id, className: on ? 'on' : undefined },
+              h('span', { className: 'nm' }, s.nm, on ? h('span', { className: 'now' }, '← 现在') : null),
+              h('span', { className: 'cr' }, s.cr),
+            )
+          }),
+        ),
+        h('div', { className: 'idn7-sub' },
+          rel
+            ? `现在：${rel.word ?? '—'} · 好感事件 ${fmtNum(rel.events)} 次${rel.score != null ? ` · 刻度 ${rel.score}` : ''}`
+            : '还没和她说过话 —— 说过一句就会出现在「认得」。',
+        ),
+      )
+    }
+
+    function VitalCard({ sum }) {
+      const v = sum?.vital
+      const okClass = (ok) => (ok ? 'idn7-v-ok' : 'idn7-v-idle')
+      return h(Card, { title: '她活着吗', field: 'vital.*', badge: '已接', badgeKind: 'have' },
+        h('div', { className: 'idn7-vitals' },
+          v ? [
+            ['情绪', v.mood, '在变'],
+            ['记忆', v.memory, '停着'],
+            ['好感', v.bond, '没有'],
+            ['立场', v.stance, '没有'],
+          ].map(([name, cell, idleWord]) => h('div', { key: name, className: okClass(cell?.ok) },
+            h('span', { className: 'k' }, cell?.ok ? '在变' : idleWord),
+            h('span', { className: 'v' }, name),
+            h('span', { className: 'n' }, cell?.note ?? '取不到'),
+          )) : h('p', { className: 'idn7-empty' }, '拿不到健康数据'),
+        ),
+        h('div', { className: 'idn7-sub' }, '这四格答的是「她是不是真在活着」，不是「回复率多少」——她有立场，可以不应。'),
+      )
+    }
+
+    function TodayCard({ sum }) {
+      const t = sum?.today ?? {}
+      return h(Card, { title: '今天', field: 'today.{draws,replies,silents,openPromises}', badge: '已接', badgeKind: 'have' },
+        h('div', { className: 'idn7-kpis' },
+          h(Kpi, { t: '今日出图', v: fmtNum(t.draws), n: 'draw.ok' }),
+          h(Kpi, { t: '今日开口', v: fmtNum(t.replies), n: 'reply.out' }),
+          h(Kpi, { t: '选择不说', v: fmtNum(t.silents), n: 'reply.silent' }),
+          h(Kpi, { t: '待办承诺', v: fmtNum(t.openPromises), n: 'open' }),
+        ),
+        h('div', { className: 'idn7-sub' }, '计数全部来自审计日志，按本地零点切日。'),
+      )
+    }
+
+    function FeaturesCard({ sum }) {
+      const draw = sum?.draw
+      const voice = sum?.voice
+      const channel = sum?.channel
+      const llm = sum?.llm
+      const chState = channel?.state ?? 'unknown'
+      const chOn = chState === 'open' || chState === 'online'
+      const llmOn = Boolean(llm && llm.effort) && llm.configured !== false
+      const voiceOn = Boolean(voice && voice.engine && voice.silk)
+      const drawOn = Boolean(draw && draw.ok !== false && !draw.__error)
+      return h(Card, { title: '功能状态', field: 'features.*', badge: '已接', badgeKind: 'have' },
+        h('div', { className: 'idn7-lights' },
+          h(Light, {
+            state: drawOn ? 'on' : 'off',
+            name: '生图',
+            why: drawOn ? `可用 · 不依赖模型余额${draw?.quota?.perUserPerDay != null ? ` · 今日 ${fmtNum(draw.used)}/${fmtNum(draw.quota.perUserPerDay)}` : ''}` : `灭 · ${draw?.__error ?? '额度取不到'}`,
+          }),
+          h(Light, {
+            state: voiceOn ? 'on' : (voice ? 'warn' : 'off'),
+            name: '语音',
+            why: voiceOn ? `可用 · ${voice?.engine ?? 'engine'}` : voice ? `检查中 · 引擎 ${voice?.engine ? '✓' : '✗'} / silk ${voice?.silk ? '✓' : '✗'}` : '检查中 · 诊断没过',
+          }),
+          h(Light, {
+            state: chOn ? 'on' : (chState === 'unknown' ? 'warn' : 'off'),
+            name: '通道 qq',
+            why: chOn ? `在线${channel?.selfId ? ` · ${channel.selfId}` : ''}` : `灭 · ${chState === 'offline' ? 'QQ 侧没连上' : chState === 'off' ? '未配置地址' : '连接状态未知'}`,
+          }),
+          h(Light, {
+            state: llmOn ? 'on' : 'off',
+            name: '模型',
+            why: llmOn ? `${llm?.model ?? ''} · ${llm?.effort}${llm?.effortSource ? `（${llm.effortSource}）` : ''}` : `灭 · ${llm?.configured === false ? '未配置 provider' : (llm?.error ?? '契约不匹配')}`,
+          }),
+        ),
+        h('div', { className: 'idn7-sub' }, '每盏灯后面必须跟一句为什么灭，否则等于又一个「不知道坏了没」。'),
+      )
+    }
+
+    function MoodCard({ sum }) {
+      const m = sum && sum.moodSeven
+      const seven = m?.seven ?? null
+      const vals = sevenDefs.map((d) => ({ ...d, v: seven && typeof seven === 'object' ? clamp01(seven[d.key]) : null }))
+      const baseline = 0.3
+      return h(Card, { title: '七情', field: 'mood.seven', badge: '已接', badgeKind: 'have' },
+        h('div', { className: 'idn7-moods' },
+          vals.map((d) => h('div', { key: d.key, className: `m${d.neg ? ' neg' : ''}` },
+            h('div', { className: 'bar' },
+              h('div', { className: 'base' }),
+              h('div', { className: 'fill', style: { height: `${Math.round(Math.max(0.02, d.v ?? 0) * 100)}%` } }),
+            ),
+            h('span', { className: 'nm' }, d.name),
+            h('span', { className: 'vl' }, d.v == null ? '—' : d.v.toFixed(2)),
+          )),
+        ),
+        h(Kv, {
+          items: [
+            h('span', { key: 0 }, '基线 ', h('b', null, baseline.toFixed(2)), '（虚线）'),
+            h('span', { key: 1 }, '正负倾向 ', h('b', null, m?.valence == null ? '—' : m.valence.toFixed(3))),
+            h('span', { key: 2 }, '强度 ', h('b', null, m?.intensity == null ? '—' : m.intensity.toFixed(2))),
+          ],
+        }),
+        h('div', { className: 'idn7-why-line' }, '情绪是活的：每 5 分钟按半衰期回落；一次事件最多推 0.15，防止一句话拉满。'),
+      )
+    }
+
+    function NeedsCard({ sum }) {
+      const needs = sum?.moodSeven?.needs ?? null
+      return h(Card, { title: '需求', field: 'weights.NEEDS', badge: '已接', badgeKind: 'have' },
+        needDefs.map((d) => h(BarRow, {
+          key: d.key,
+          name: d.name,
+          value: needs && typeof needs === 'object' ? clamp01(needs[d.key]) : 0,
+          max: 1,
+          text: needs && typeof needs === 'object' ? clamp01(needs[d.key]).toFixed(2) : '—',
+        })),
+        h('div', { className: 'idn7-sub' }, '只有这三项 —— 精力不在需求模型里，面板上不要造一个叫「精力」的第四根需求柱。'),
+      )
+    }
+
+    function GrowthCard({ sum }) {
+      const g = sum && sum.growth
+      return h(Card, { title: '成长', field: 'growth.{stage,name,nextNeed}', badge: '已接', badgeKind: 'have' },
+        g
+          ? h(React.Fragment, null,
+              h('div', { className: 'idn7-kpis' },
+                h(Kpi, { t: '当前阶段', v: g.name ?? g.stage ?? '—', n: 'growth.stage' }),
+              ),
+              h('div', { className: 'idn7-sub' },
+                g.nextNeed ? `下一步要做：${g.nextNeed}` : (g.look ? `看起来：${g.look}` : '还没有下一个目标。'),
+              ),
+            )
+          : h(Empty, null, '成长数据取不到。'),
+      )
+    }
+
+    /* ===================================================================
+       ④ 她怎么想
+       =================================================================== */
+
+    function ThoughtsCard() {
+      return h(Card, { title: '最近三次', field: 'thoughts[]', badge: '阶段 3.5', badgeKind: 'new' },
+        h('p', { className: 'idn7-empty' }, '还没有思考链落盘。思考「数字对不上」→ 决定「群里不说」→ 私聊再说，三段都看得见，才叫「她是怎么想的」。'),
+      )
+    }
+
+    function PersonaCard({ sum }) {
+      const items = sum?.persona?.items ?? null
+      return h(Card, { title: '人格', field: 'traits.list[]', badge: '已接', badgeKind: 'have' },
+        items && items.length
+          ? h('table', { className: 'idn7-table' },
+              h('thead', null, h('tr', null, h('th', null, '特征'), h('th', null, '状态'), h('th', null, '证据'))),
+              h('tbody', null, items.map((t, i) => h('tr', { key: i },
+                h('td', null, t.topic || '—'),
+                h('td', null, t.statusZh || '—'),
+                h('td', { className: 'num' }, `${fmtNum(t.count)} 次`),
+              ))),
+            )
+          : h('p', { className: 'idn7-empty' }, '还没有观察到稳定特征。要等她真的表现出习惯，才谈得上「她是什么样的」。'),
+        h('div', { className: 'idn7-sub' }, '三档只写中文：观察中 / 已固化 / 已淘汰。内部字段值不上页面。'),
+      )
+    }
+
+    function ValuesCard() {
+      return h(Card, { title: '三观', field: 'values[]', badge: '阶段 4', badgeKind: 'new' },
+        h('p', { className: 'idn7-empty' }, '还没有形成。要等记得住的人和事够多，才谈得上「她怎么看」。'),
+      )
+    }
+
+    function StanceCard({ sum }) {
+      const stances = sum?.layers?.herMind?.stances ?? null
+      return h(Card, { title: '立场', field: 'stance', badge: '已接', badgeKind: 'have' },
+        h('table', { className: 'idn7-table' },
+          h('tbody', null,
+            h('tr', null, h('td', null, '默认站谁'), h('td', null, '你这边')),
+            h('tr', null, h('td', null, '你错了怎么办'), h('td', null, '私下说，群里不纠正')),
+            h('tr', null, h('td', null, '能不能不回'), h('td', null, '能')),
+            stances && stances.length
+              ? h('tr', null, h('td', null, '自己形成的'), h('td', null, stances.map((x) => x.topic).join('、')))
+              : null,
+          ),
+        ),
+        h('div', { className: 'idn7-sub' }, '「能不回」也要写在面板上——否则用户会把它当 bug 报。'),
+      )
+    }
+
+    /* ===================================================================
+       ③ 认识谁
+       =================================================================== */
+
+    function PeopleCard({ sum }) {
+      const others = sum?.layers?.others
+      const items = others?.items ?? null
+      return h(Card, { title: '人卡', field: 'people[]', badge: '阶段 3', badgeKind: 'new' },
+        items && items.length
+          ? h('table', { className: 'idn7-table' },
+              h('thead', null, h('tr', null, h('th', null, '谁'), h('th', null, '关系'), h('th', null, '印象'))),
+              h('tbody', null, items.map((x, i) => h('tr', { key: i },
+                h('td', null, x.who ?? x.name ?? '—'),
+                h('td', null, x.relation ?? x.word ?? '—'),
+                h('td', null, x.impression ?? x.note ?? '—'),
+              ))),
+            )
+          : h('p', { className: 'idn7-empty' }, '还没有人物卡。记忆现在存的是「发生过事」，不是「这个人」。'),
+        h('div', { className: 'idn7-sub' }, '这一档不是「她能做什么」，是「她记得住谁」。'),
+      )
+    }
+
+    function MemoryCard({ sum }) {
+      const mem = sum?.memory ?? {}
+      const used = Number(mem.count) || 0
+      const cap = Number(mem.cap) || 1200
+      return h(Card, { title: '记忆', field: 'memory.{used,cap,domains}', badge: '已接', badgeKind: 'have' },
+        h(BarRow, { name: '占用', value: used, max: cap, text: `${fmtNum(used)} / ${fmtNum(cap)}` }),
+        h('table', { className: 'idn7-table', style: { marginTop: '8px' } },
+          h('tbody', null,
+            h('tr', null, h('td', null, '分域数'), h('td', { className: 'num' }, mem.domains == null ? '—' : fmtNum(mem.domains))),
+            h('tr', null, h('td', null, '注入条数'), h('td', { className: 'num' }, '0 / 3')),
+            h('tr', null, h('td', null, '注入率'), h('td', { className: 'num' }, '0%（目标 10~20%）')),
+          ),
+        ),
+        h('div', { className: 'idn7-sub' }, '注入率是健康指标：太低说明「记了不用」，太高说明塞太多会降智。'),
+      )
+    }
+
+    /* ===================================================================
+       系统
+       =================================================================== */
+
+    function ChannelCard({ sum }) {
+      const ch = sum?.channel
+      return h(Card, { title: '通道', field: 'registry.channels[]', badge: '已接', badgeKind: 'have' },
+        ch
+          ? h('table', { className: 'idn7-table' },
+              h('tbody', null,
+                h('tr', null, h('td', null, '状态'), h('td', null, ch.state ?? '—')),
+                h('tr', null, h('td', null, '账号'), h('td', null, ch.selfId ?? '—')),
+                h('tr', null, h('td', null, '最近收到'), h('td', null, fmtTime(ch.lastSeenAt))),
+                h('tr', null, h('td', null, '能力'), h('td', null, Array.isArray(ch.caps) ? ch.caps.join(' / ') : '—')),
+              ),
+            )
+          : h('p', { className: 'idn7-empty' }, '通道没接上。QQ 适配器在 channels/qq.js，靠 registry.registerChannel 接线。'),
+      )
+    }
+
+    function CronCard({ sum }) {
+      const ticks = Array.isArray(sum?.ticks) ? sum.ticks : null
+      return h(Card, { title: '定时任务', field: 'scheduler.tasks[]', badge: '已接', badgeKind: 'have' },
+        ticks && ticks.length
+          ? h('table', { className: 'idn7-table' },
+              h('thead', null, h('tr', null, h('th', null, '任务'), h('th', null, '间隔'), h('th', null, '下次'))),
+              h('tbody', null, ticks.map((t, i) => h('tr', { key: i },
+                h('td', null, t.name ?? t.id ?? `#${i}`),
+                h('td', null, t.everyMs != null ? `${Math.round(Number(t.everyMs) / 1000)}s` : (t.every ?? '—')),
+                h('td', null, fmtTime(t.nextAt)),
+              ))),
+            )
+          : h('p', { className: 'idn7-empty' }, 'scheduler 没给出任务清单。'),
+      )
+    }
+
+    function AuditCard({ sum }) {
+      const a = sum?.audit
+      const logs = sum?.logs
+      const recent = Array.isArray(sum?.recent) ? sum.recent : null
+      return h(Card, { title: '日志', field: 'logs.{lines,bytes,limits,recent}', badge: '已接', badgeKind: 'have' },
+        h('div', { className: 'idn7-kpis' },
+          h(Kpi, { t: '登记事件', v: fmtNum(a?.registered), n: a?.classes ? Object.keys(a.classes).length + ' 类' : '分类取不到' }),
+          h(Kpi, { t: '当前占用', v: fmtNum(logs?.lines), n: logs ? `${fmtBytes(logs.bytes)}` : '—' }),
+          h(Kpi, { t: '上限', v: logs?.limits ? fmtNum(logs.limits.lines) : '—', n: logs?.limits ? `行 / ${fmtBytes(logs.limits.bytes)} / 留 ${logs.limits.days ?? 7} 天` : '—' }),
+          h(Kpi, { t: '读取接口', v: a?.readable ? '2' : '0', n: 'auditStats + readAudit', cls: a?.readable ? 'ok' : 'off' }),
+        ),
+        recent && recent.length
+          ? h('table', { className: 'idn7-table', style: { marginTop: '8px' } },
+              h('thead', null, h('tr', null, h('th', null, '最近状态变更'), h('th', null, '时间'))),
+              h('tbody', null, recent.map((r, i) => h('tr', { key: i },
+                h('td', null, h('code', null, r.event ?? '—')),
+                h('td', null, fmtTime(r.at)),
+              ))),
+            )
+          : h('p', { className: 'idn7-empty', style: { marginTop: '8px' } }, '还没有状态变更记录。'),
+        h('div', { className: 'idn7-sub' }, '三道闸：先按天（7 天）→ 再按行（2 万）→ 最后按字节（2 MB），从最旧的丢。'),
+      )
+    }
+
+    function RisksCard({ sum }) {
+      const risks = sum?.risks?.items ?? null
+      return h(Card, { title: '风险', field: 'risks.items[]', badge: '已接', badgeKind: 'have' },
+        risks && risks.length
+          ? h('table', { className: 'idn7-table' },
+              h('tbody', null, risks.map((r, i) => h('tr', { key: i },
+                h('td', null, r.label ?? r.name ?? r.event ?? '—'),
+                h('td', null, r.hint ?? r.detail ?? r.note ?? '—'),
+              ))),
+            )
+          : h('p', { className: 'idn7-empty' }, '没有已知风险。'),
+      )
+    }
+
+    /* ===================================================================
+       设置（第二 tab）
+       =================================================================== */
+
+    const DANGER_ACTIONS = [
+      { id: 'memory.clear', label: '清空全部记忆', hint: '记忆文件会被清空，无法恢复' },
+      { id: 'traits.reset', label: '重置性格', hint: '所有 traits 回到观察中，已固化的会丢' },
+      { id: 'audit.purge', label: '删除审计日志', hint: '历史记录清空，事后无法追溯' },
+      { id: 'promise.cancelAll', label: '取消全部承诺', hint: '未完成的承诺全部作废' },
+      { id: 'autonomy.pause', label: '暂停主动开口', hint: '随时可以再打开' },
+      { id: 'draw.toggle', label: '关掉生图', hint: '随时可以再打开' },
+    ]
+
+    function DangerRow({ item }) {
+      const CONFIRM_WORD = '确认'
+      const [stage, setStage] = React.useState('idle') // idle | typing | busy | done | err
+      const [typed, setTyped] = React.useState('')
+      const [msg, setMsg] = React.useState('')
+      const run = async () => {
+        setStage('busy')
+        setMsg('')
+        const r = await panelPost('danger', { op: item.id, typed })
+        if (r.ok) { setStage('done'); setMsg(r.data?.message ?? '已执行'); setTyped('') }
+        else { setStage('err'); setMsg(r.error ?? r.code ?? '执行失败') }
+      }
+      return h('div', { className: 'idn7-danger-row' },
+        h('div', { className: 'h' }, h('b', null, item.label)),
+        h('div', { className: 'hint' }, item.hint),
+        stage === 'typing' || stage === 'busy' || stage === 'err'
+          ? h('div', { className: 'confirm' },
+              h('span', { className: 'ask' }, '输入「确认」执行：'),
+              h('input', {
+                className: 'idn7-input',
+                value: typed,
+                placeholder: '确认',
+                onChange: (e) => setTyped(e.target.value),
+                disabled: stage === 'busy',
+              }),
+              h('button', {
+                className: 'idn7-btn danger',
+                disabled: stage === 'busy' || typed.trim() !== CONFIRM_WORD,
+                onClick: run,
+              }, stage === 'busy' ? '执行中…' : '确认执行'),
+              h('button', { className: 'idn7-btn', onClick: () => { setStage('idle'); setTyped('') } }, '取消'),
+              stage === 'err' ? h('span', { className: 'bad' }, msg) : null,
+            )
+          : h('div', { className: 'confirm' },
+              h('button', { className: 'idn7-btn danger', onClick: () => { setStage('typing'); setMsg('') } }, '执行'),
+              stage === 'done' ? h('span', { className: 'ok' }, msg) : null,
+            ),
+      )
+    }
+
+    function SettingsBody() {
+      const [groups, setGroups] = React.useState(null)
+      const [phase, setPhase] = React.useState('loading')
+      const [err, setErr] = React.useState('')
+      const [patch, setPatch] = React.useState({})
+      const [save, setSave] = React.useState({ phase: 'idle', msg: '' })
+
+      const load = React.useCallback(async () => {
+        setPhase('loading'); setErr('')
+        const r = await panelPost('settings')
+        if (r.ok && r.data?.groups) { setGroups(r.data.groups); setPhase('ready') }
+        else { setPhase('error'); setErr(r.error ?? '读取设置失败') }
+      }, [])
+      React.useEffect(() => { load() }, [load])
+
+      const setVal = (id, v) => setPatch((p) => ({ ...p, [id]: v }))
+      const saveAll = async () => {
+        if (!Object.keys(patch).length) return
+        setSave({ phase: 'busy', msg: '' })
+        const r = await panelPost('settings.save', { patch })
+        if (r.ok && r.data?.groups) {
+          setGroups(r.data.groups); setPatch({}); setSave({ phase: 'done', msg: '已保存' })
+        } else {
+          const detail = Array.isArray(r.errors) ? r.errors.map((x) => x.error ?? x).join('；') : (r.error ?? '保存失败')
+          setSave({ phase: 'err', msg: detail })
+        }
+      }
+
+      if (phase === 'loading') return h('div', null,
+        h(Skeleton, { width: '40%' }),
+        h('div', { style: { marginTop: '8px' } }, h(Skeleton, { width: '70%' })),
+      )
+      if (phase === 'error') return h(ErrorBox, { onRetry: load }, `设置读不到：${err}`)
+
+      return h('div', null,
+        h('div', { className: 'idn7-section' },
+          h('h2', null, h('span', { className: 'idx' }, '⚙'), '设置',
+            h('span', { className: 'cite' }, 'M4 用户可调 · 运行时不得低于配置 · 三件套：默认值 + 一句话说明 + 当前值')),
+          h('div', { className: 'idn7-notice' },
+            h('b', null, '这是同一张面板的第二个标签页，不在宿主设置页里另开一页。'),
+            ' 2026-12-07 定案：设置并入主面板 —— 同一份表单在两地维护迟早会长歪。',
+          ),
+        ),
+        h('div', { className: 'idn7-grid' },
+          (groups ?? []).map((g) => h(Card, {
+            key: g.id,
+            title: g.label ?? g.id,
+            field: `settings.${g.id}`,
+            badge: '已接',
+            badgeKind: 'have',
+          },
+            (g.items ?? []).map((it) => h(FieldRow, {
+              key: it.id,
+              item: it,
+              value: Object.prototype.hasOwnProperty.call(patch, it.id) ? patch[it.id] : it.value,
+              onChange: (v) => setVal(it.id, v),
+            })),
+            g.hint ? h('div', { className: 'idn7-sub' }, g.hint) : null,
+          )),
+        ),
+        h('div', { className: 'idn7-grid' },
+          h(Card, { title: '危险', field: 'roles.* / priv.* / 清空', badge: '已接', badgeKind: 'have' },
+            DANGER_ACTIONS.map((d) => h(DangerRow, { key: d.id, item: d })),
+            h('div', { className: 'idn7-sub' }, '三个不可逆操作共用一条规矩：先说清删什么、删多少，再让确认。'),
+          ),
+        ),
+        h('div', { className: 'idn7-save-bar' },
+          h('button', { className: 'idn7-btn primary', disabled: save.phase === 'busy' || !Object.keys(patch).length, onClick: saveAll },
+            save.phase === 'busy' ? '保存中…' : `保存${Object.keys(patch).length ? `（${Object.keys(patch).length} 项）` : ''}`),
+          save.phase === 'done' ? h('span', { className: 'ok' }, save.msg) : null,
+          save.phase === 'err' ? h('span', { className: 'bad' }, save.msg) : null,
+        ),
+      )
+    }
+
+    function FieldRow({ item, value, onChange }) {
+      const it = item
+      const type = it.type ?? 'string'
+      let ctl
+      if (type === 'bool') {
+        ctl = h('label', { className: 'idn7-switch' },
+          h('input', {
+            type: 'checkbox',
+            checked: !!value,
+            onChange: (e) => onChange(e.target.checked),
+          }),
+          h('span', { className: 'idn7-switch-text' }, value ? '开' : '关'),
+        )
+      } else if (type === 'enum') {
+        const opts = it.options ?? []
+        ctl = h('select', {
+          className: 'idn7-input', value: String(value ?? ''),
+          onChange: (e) => onChange(e.target.value),
+        }, opts.map((o) => h('option', { key: String(o), value: String(o) }, String(o))))
+      } else if (type === 'number') {
+        ctl = h('input', {
+          className: 'idn7-input', type: 'number', value: value ?? '',
+          min: it.min, max: it.max, step: it.step,
+          onChange: (e) => onChange(e.target.value === '' ? '' : Number(e.target.value)),
+        })
+      } else if (type === 'text') {
+        ctl = h('textarea', {
+          className: 'idn7-input idn7-textarea', value: value ?? '',
+          onChange: (e) => onChange(e.target.value),
+        })
+      } else {
+        ctl = h('input', {
+          className: 'idn7-input',
+          type: it.secret ? 'password' : 'text',
+          value: it.secret ? (value === '' ? '' : '••••••') : (value ?? ''),
+          placeholder: it.secret ? '已设置（不回显，留空=不改）' : '',
+          onFocus: (e) => { if (it.secret) e.target.value = '' },
+          onChange: (e) => onChange(e.target.value),
+        })
+      }
+      return h('div', { className: 'idn7-field' },
+        h('div', { className: 'row' },
+          h('code', { className: 'k' }, it.id),
+          it.label ? h('span', { className: 'd' }, it.label) : null,
+          h('span', { className: 'd' }, `默认 ${formatDefault(it)}`),
+        ),
+        it.hint ? h('div', { className: 'hint' }, it.hint) : null,
+        h('div', { className: 'ctl' }, ctl),
+      )
+    }
+
+    function formatDefault(item) {
+      const d = item.defaultValue
+      if (d === '' || d == null) return '空'
+      if (typeof d === 'boolean') return d ? 'true' : 'false'
+      if (Array.isArray(d)) return d.length ? `[${d.join(',')}]` : '[]'
+      return String(d)
+    }
+
+    /* ===================================================================
+       主面板
+       =================================================================== */
+
+    function Tabs({ tab, setTab }) {
+      return h('nav', { className: 'idn7-tabs', role: 'tablist' },
+        h('button', {
+          className: `idn7-tab${tab === 'overview' ? ' on' : ''}`,
+          role: 'tab', 'aria-selected': tab === 'overview', onClick: () => setTab('overview'),
+        }, '总览'),
+        h('button', {
+          className: `idn7-tab${tab === 'settings' ? ' on' : ''}`,
+          role: 'tab', 'aria-selected': tab === 'settings', onClick: () => setTab('settings'),
+        }, '设置'),
+        h('span', { className: 'idn7-tab-note' }, '同一张面板的两个标签页：总览只看不改，设置在这里改 —— 不写 hash、不改地址栏。'),
+      )
+    }
+
+    function Degraded({ list }) {
+      if (!Array.isArray(list) || !list.length) return null
+      return h('div', { className: 'idn7-notice', style: { borderColor: 'var(--warn)' } },
+        h('b', null, '有些数据取不到：'), ' ', list.join(' · '), ' —— 这些块显示的是「——」，不是 0。',
+      )
+    }
+
+    function Overview({ sum }) {
+      return h(React.Fragment, null,
+        h('div', { className: 'idn7-head' },
+          h('h1', null, '鲸鱼娘'),
+          h('span', { className: 'meta' }, `dsh-identity-v2 · 状态总览 · ${sum?.at ? new Date(sum.at).toLocaleString('zh-CN') : '—'}`),
+          h('span', { className: 'tag' }, '运行时'),
+        ),
+        h(Degraded, { list: sum?.degraded }),
+        h(Section, { idx: '①', title: '她怎么样', cite: 'requirements §5.7.5 面板顺序第 1、2 档' },
+          h('div', { className: 'idn7-grid' },
+            h(RelationCard, { sum }),
+            h(VitalCard, { sum }),
+          ),
+          h('div', { className: 'idn7-grid' },
+            h(TodayCard, { sum }),
+            h(FeaturesCard, { sum }),
+          ),
+          h('div', { className: 'idn7-grid' },
+            h(MoodCard, { sum }),
+            h(NeedsCard, { sum }),
+          ),
+          h('div', { className: 'idn7-grid' },
+            h(GrowthCard, { sum }),
+          ),
+        ),
+        h(Section, { idx: '④', title: '她怎么想', cite: 'N11 思考链 / N12 我知道谁是谁 / N13 / N14' },
+          h('div', { className: 'idn7-grid' },
+            h(ThoughtsCard),
+            h(PersonaCard, { sum }),
+          ),
+          h('div', { className: 'idn7-grid' },
+            h(ValuesCard),
+            h(StanceCard, { sum }),
+          ),
+        ),
+        h(Section, { idx: '③', title: '认识谁', cite: 'requirements §5.7.5 第 3 档「其他人」' },
+          h('div', { className: 'idn7-grid' },
+            h(PeopleCard, { sum }),
+            h(MemoryCard, { sum }),
+          ),
+        ),
+        h(Section, { idx: '系统', title: '正常吗', cite: '给维护者看' },
+          h('div', { className: 'idn7-grid' },
+            h(ChannelCard, { sum }),
+            h(CronCard, { sum }),
+          ),
+          h('div', { className: 'idn7-grid' },
+            h(AuditCard, { sum }),
+            h(RisksCard, { sum }),
+          ),
+        ),
+      )
     }
 
     function IdentityPanel() {
       const [tab, setTab] = React.useState('overview')
       const [phase, setPhase] = React.useState('loading')
       const [sum, setSum] = React.useState(null)
-      const [err, setErr] = React.useState(null)
-      const started = React.useRef(Date.now())
+      const [err, setErr] = React.useState('')
 
-      const load = React.useCallback(() => {
-        setPhase('loading')
-        setErr(null)
-        started.current = Date.now()
-
-        let alive = true
-        panelPost('data')
-          .then((r) => {
-            if (!alive) return
-            // 路由没挂 / 插件没起来：这不是「数据为空」，是「没通道」。
-            // 两者必须分开显示，否则人会以为她真的什么都没做。
-            if (r && r.code === 'not_configured') {
-              setSum({ missing: true })
-              setPhase('ready')
-              return
-            }
-            if (r && r.ok && r.data) {
-              setSum(r.data)
-              setPhase('ready')
-            } else {
-              setErr((r && r.error) || '面板数据取不到')
-              setPhase('error')
-            }
-          })
-          .catch((e) => {
-            if (!alive) return
-            setErr(String((e && e.message) || e))
-            setPhase('error')
-          })
-        return () => { alive = false }
+      const load = React.useCallback(async () => {
+        setPhase('loading'); setErr('')
+        const r = await panelPost('data')
+        if (r.ok) { setSum(r.data); setPhase('ready') }
+        else { setPhase('error'); setErr(r.error ?? '读取失败') }
       }, [])
+      React.useEffect(() => { load() }, [load])
 
-      React.useEffect(() => { void load() }, [load])
-
-      // 超时保护：8 秒还没 ready 就转错误态，不许无限转圈
-      React.useEffect(() => {
-        if (phase !== 'loading') return
-        const t = setTimeout(() => {
-          if (Date.now() - started.current >= 8000 && phase === 'loading') {
-            setErr('等了超过 8 秒还没回来')
-            setPhase('error')
-          }
-        }, 8000)
-        return () => clearTimeout(t)
-      }, [phase])
-
-      /* ---- 缺通道：明确说没有，不装成「正常但空」 ---- */
-      if (phase === 'ready' && sum && sum.missing) {
-        return h('div', { className: 'idn2-root' },
-          h('style', null, CSS),
-          h('h1', { className: 'idn2-h1' }, LABEL),
-          h('p', { className: 'idn2-sub' }, '状态总览 / 设置'),
-          h(TabBar, { tab, onChange: setTab }),
-          h(Empty, {
-            title: '面板接口还没接上',
-            hint: '插件里挂面板路由失败了（宿主没给 webServer）。看日志里那行 [identity] 就知道原因',
-            action: '重新检查',
-            onAction: load,
-          }))
-      }
-
-      const st = (sum && sum.status) || {}
-      const today = (sum && sum.today) || {}
-      const risks = (sum && sum.risks) || {}
-      const mem = (sum && sum.memory) || null
-      const degraded = (sum && sum.degraded) || []
-
-      // 有降级的项：一律显示「取不到」，不显示 0
-      const shown = (v, suffix) =>
-        v == null ? '取不到' : `${v}${suffix || ''}`
-
-      return h('div', { className: 'idn2-root' },
-        h('style', null, CSS),
-        h('h1', { className: 'idn2-h1' }, LABEL),
-        h('p', { className: 'idn2-sub' }, '状态总览 / 设置 · 数据来自 dashboardSummary，面板不直接读文件'),
-        h(TabBar, { tab, onChange: setTab }),
-
-        tab === 'settings' ? h(SettingsBody, {}) : phase === 'loading' ? h(Skeleton) : null,
-        tab === 'settings' ? null : phase === 'error' ? h(ErrorBox, { message: err, onRetry: load, where: '主面板' }) : null,
-
-        tab === 'settings' ? null : phase === 'ready'
-          ? h(React.Fragment, null,
-              h('div', { className: 'idn2-card' },
-                h('div', { className: 'idn2-card-h' },
-                  h('span', { className: 'idn2-dot ' + (st.level === 'warn' ? 'warn' : st.level === 'bad' ? 'bad' : 'ok') }),
-                  h('span', null, '状态')),
-                // 精力：0 是合法值（真的没电），null 才是取不到
-                h(Bar, { label: '精力', value: st.energy, max: 100, tone: 'main' }),
-                h('div', { className: 'idn2-kv' },
-                  h('span', null, '当前心情'),
-                  h('span', null, st.mood ? `${st.mood.name} ${Math.abs(st.mood.value).toFixed(2)}` : '取不到'))),
-
-              h('div', { className: 'idn2-grid' },
-                h('div', { className: 'idn2-card' },
-                  h('div', { className: 'idn2-card-h' }, h('span', null, '今日')),
-                  h('div', { className: 'idn2-kv' }, h('span', null, '出图'), h('span', null, shown(today.draws))),
-                  h('div', { className: 'idn2-kv' }, h('span', null, '待办承诺'), h('span', null, shown(today.openPromises)))),
-
-                h('div', { className: 'idn2-card' },
-                  h('div', { className: 'idn2-card-h' }, h('span', null, '记忆')),
-                  mem && mem.cap > 0
-                    ? h(Bar, { label: '占用', value: mem.count, max: mem.cap, tone: 'thin' })
-                    : h('div', { className: 'idn2-kv' },
-                        h('span', null, '占用'),
-                        h('span', null, mem ? shown(mem.count) : '取不到'))),
-
-                // 成长（v7 ③）：三态计数，数字来自 dashboard.growth，面板不自己算
-                h('div', { className: 'idn2-card' },
-                  h('div', { className: 'idn2-card-h' }, h('span', null, '成长')),
-                  sum.growth
-                    ? h(React.Fragment, null,
-                        h('div', { className: 'idn2-kv' }, h('span', null, '观察中'), h('span', null, shown(sum.growth.candidate))),
-                        h('div', { className: 'idn2-kv' }, h('span', null, '已固化'), h('span', null, shown(sum.growth.primary))),
-                        h('div', { className: 'idn2-kv' }, h('span', null, '已淘汰'), h('span', null, shown(sum.growth.dropped))))
-                    : h('div', { className: 'idn2-kv' }, h('span', null, '状态'), h('span', null, '取不到'))),
-
-                // 情绪七维（v7 ⑥）：每维一根细条，值域 0..1
-                h('div', { className: 'idn2-card' },
-                  h('div', { className: 'idn2-card-h' }, h('span', null, '情绪')),
-                  sum.moodSeven && sum.moodSeven.seven
-                    ? Object.entries(sum.moodSeven.seven).slice(0, 7).map(([k, v], i) =>
-                        h(Bar, { key: k + i, label: k, value: v, max: 1, tone: 'seg' }))
-                    : h('div', { className: 'idn2-kv' }, h('span', null, '七维'), h('span', null, '取不到')))),
-
-              h('div', { className: 'idn2-card' },
-                h('div', { className: 'idn2-card-h' },
-                  h('span', { className: 'idn2-dot ' + (risks.level === 'warn' ? 'warn' : 'ok') }),
-                  h('span', null, '风险')),
-                (risks.items && risks.items.length
-                  ? risks.items.map((it, i) => h('div', { key: i, className: 'idn2-kv' },
-                      h('span', null, '·'), h('span', null, it)))
-                  : h('div', { className: 'idn2-kv' }, h('span', null, '没有发现异常')))),
-
-              degraded.length
-                ? h('div', { className: 'idn2-card' },
-                    h('div', { className: 'idn2-card-h' }, h('span', null, '取不到的项')),
-                    degraded.map((d, i) => h('div', { key: i, className: 'idn2-kv' },
-                      h('span', null, d))))
-                : null)
-          : null)
-    }
-
-    /* ---------------- 危险操作（两级确认） ---------------- */
-
-    /**
-     * 可逆的单击生效；不可逆的必须打「确认」二字。
-     *
-     * 关键：**输入框不预填**。预填等于把两步变一步，手滑照样删。
-     */
-    const DANGER_ACTIONS = [
-      { action: 'memory.clear', label: '清空全部记忆', hint: '记忆文件会被清空，无法恢复', undoable: false },
-      { action: 'traits.reset', label: '重置性格', hint: '所有 traits 回到观察中，已固化的会丢', undoable: false },
-      { action: 'audit.purge', label: '删除审计日志', hint: '历史记录清空，事后无法追溯', undoable: false },
-      { action: 'promise.cancelAll', label: '取消全部承诺', hint: '未完成的承诺全部作废', undoable: false },
-      { action: 'autonomy.pause', label: '暂停主动开口', hint: '随时可以再打开', undoable: true },
-      { action: 'draw.toggle', label: '关掉生图', hint: '随时可以再打开', undoable: true },
-    ]
-    const CONFIRM_WORD = '确认'
-
-    function DangerRow(props) {
-      const it = props.item
-      const [armed, setArmed] = React.useState(false)
-      const [typed, setTyped] = React.useState('')
-      const [done, setDone] = React.useState('')
-
-      const run = () => {
-        Promise.resolve(panelPost('danger', { action: it.action, typed }))
-          .then((r) => setDone(r && r.ok ? '已执行' : ((r && r.error) || '没执行')))
-          .catch((e) => setDone(String((e && e.message) || e)))
-      }
-
-      // 可逆：一个按钮点完就完了
-      if (it.undoable) {
-        return h('div', { className: 'idn2-kv' },
-          h('span', null, it.label),
-          h('button', { type: 'button', className: 'idn2-btn', style: { marginTop: 0 }, onClick: run },
-            done || '执行'))
-      }
-
-      // 不可逆：两步
-      return h('div', { style: { padding: '8px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
-        h('div', { className: 'idn2-kv' },
-          h('span', null, it.label),
-          h('button', {
-            type: 'button', className: 'idn2-btn', style: { marginTop: 0 },
-            onClick: () => { setArmed(!armed); setDone(''); setTyped('') },
-          }, armed ? '取消' : '执行')),
-        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, it.hint),
-        armed
-          ? h('div', { style: { marginTop: 8 } },
-              h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-state-warn-primary)', marginBottom: 6 } },
-                `要输入「${CONFIRM_WORD}」才能执行`),
-              h('input', {
-                type: 'text',
-                // 故意不预填：预填等于没有第二步
-                value: typed,
-                placeholder: CONFIRM_WORD,
-                onChange: (e) => setTyped(e.target.value),
-                style: {
-                  font: '12.5px/1 inherit', padding: '5px 8px', borderRadius: 6, width: 120,
-                  border: '1px solid var(--dsw-alias-border-l1)',
-                  background: 'var(--dsw-alias-bg-layer-2)',
-                  color: 'var(--dsw-alias-label-primary)',
-                },
-              }),
-              h('button', {
-                type: 'button', className: 'idn2-btn', style: { marginLeft: 8, marginTop: 0 },
-                onClick: run,
-              }, '确定执行'))
-          : null,
-        done ? h('div', { style: { fontSize: 12, marginTop: 6 } }, done) : null)
-    }
-
-    /* ---------------- 设置（主面板第二个标签页） ---------------- */
-
-    /** 读设置项（含当前值、默认值、说明） */
-    async function fetchSettings() {
-      return panelPost('settings')
-    }
-
-    /** 提交一批改动。服务端会再校验一次 */
-    async function putSettings(patch) {
-      return panelPost('settings.save', { patch })
-    }
-
-    const INPUT_STYLE = {
-      font: '12.5px/1 inherit',
-      padding: '5px 8px',
-      borderRadius: 6,
-      border: '1px solid var(--dsw-alias-border-l1)',
-      background: 'var(--dsw-alias-bg-layer-2)',
-      color: 'var(--dsw-alias-label-primary)',
-      width: '100%',
-      maxWidth: 360,
-      boxSizing: 'border-box',
-    }
-
-    /** 一行设置：标签 + 说明 + 控件 + 改没改 */
-    function SettingRow(props) {
-      const it = props.item
-      const [val, setVal] = React.useState(it.value)
-      const [note, setNote] = React.useState('')
-      const dirty = String(val) !== String(it.value)
-
-      const commit = () => {
-        if (!dirty) return
-        setNote('保存中…')
-        Promise.resolve(props.onSave(it.id, val))
-          .then((r) => {
-            if (r && r.ok) setNote('已保存')
-            else setNote((r && r.error) || '没保存')
-          })
-          .catch((e) => setNote(String((e && e.message) || e)))
-      }
-
-      let control
-      if (it.type === 'bool') {
-        control = h('input', {
-          type: 'checkbox',
-          checked: Boolean(val),
-          // 开关点一下就存，不必再按保存 —— 一个 checkbox 后面跟个保存按钮很怪
-          onChange: (e) => {
-            const next = e.target.checked
-            setVal(next)
-            setNote('保存中…')
-            Promise.resolve(props.onSave(it.id, next))
-              .then((r) => setNote(r && r.ok ? '已保存' : ((r && r.error) || '没保存')))
-              .catch((e2) => setNote(String((e2 && e2.message) || e2)))
-          },
-        })
-      } else if (it.type === 'enum') {
-        control = h('select', {
-          value: val,
-          onChange: (e) => setVal(e.target.value),
-          style: INPUT_STYLE,
-        }, (it.options || []).map((o) => h('option', { key: o, value: o }, o)))
-      } else if (it.type === 'number') {
-        control = h('input', {
-          type: 'number',
-          value: val,
-          min: it.min,
-          max: it.max,
-          step: it.step || 1,
-          onChange: (e) => setVal(e.target.value),
-          style: INPUT_STYLE,
-        })
-      } else if (it.type === 'text') {
-        control = h('textarea', {
-          value: val ?? '',
-          rows: 3,
-          onChange: (e) => setVal(e.target.value),
-          style: { ...INPUT_STYLE, maxWidth: 520, resize: 'vertical' },
-        })
+      let body
+      if (phase === 'loading') {
+        body = h(React.Fragment, null,
+          h('div', { className: 'idn7-skel', style: { width: '30%' } }),
+          h('div', { className: 'idn7-skel', style: { width: '60%', marginTop: 8 } }),
+        )
+      } else if (phase === 'error') {
+        body = h(ErrorBox, { onRetry: load }, `面板数据读不到：${err}`)
+      } else if (tab === 'settings') {
+        body = h(SettingsBody)
       } else {
-        control = h('input', {
-          type: it.secret ? 'password' : 'text',
-          value: val ?? '',
-          // 密钥：不预填真值，只描个形状。要改就整个重打
-          placeholder: it.secret && it.value ? `${it.value}（要改就重打）` : '',
-          onChange: (e) => setVal(e.target.value),
-          style: INPUT_STYLE,
-        })
+        body = h(Overview, { sum })
       }
 
-      return h('div', { style: { padding: '10px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
-        h('div', { className: 'idn2-kv' },
-          h('span', null, it.label),
-          h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } },
-            it.secret ? '已设置（不显示）' : `默认 ${String(it.defaultValue)}`)),
-        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', margin: '4px 0 6px' } }, it.hint),
-        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } },
-          control,
-          !dirty && !note
-            ? null
-            : h('button', {
-                type: 'button',
-                className: 'idn2-btn',
-                style: { marginTop: 0, flex: 'none' },
-                onClick: commit,
-              }, dirty ? '保存' : '好'),
-          note ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, note) : null))
+      return h('div', { className: 'idn7-root' },
+        h('style', null, CSS),
+        tab === 'overview' ? null : h('div', { className: 'idn7-head' },
+          h('h1', null, '鲸鱼娘'),
+          h('span', { className: 'meta' }, 'dsh-identity-v2 · 设置'),
+        ),
+        h(Tabs, { tab, setTab }),
+        body,
+      )
     }
 
-    const SETTINGS_GROUPS = [
-      { id: 'draw', label: '生图', hint: 'ComfyUI 地址、工作流、底模、LoRA、额度' },
-      { id: 'chat', label: '对话', hint: '接话概率、冷却、沉默阈值' },
-      { id: 'memory', label: '记忆', hint: '分域、上限、清扫周期' },
-      { id: 'persona', label: '人设', hint: '性格上限、优先级' },
-      { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连' },
-    ]
+    /* ---------------- 侧栏图标 ---------------- */
 
-    function SettingsBody() {
-      const [phase, setPhase] = React.useState('loading')
-      const [groups, setGroups] = React.useState([])
-      const [err, setErr] = React.useState(null)
-
-      const load = React.useCallback(() => {
-        setPhase('loading')
-        fetchSettings().then((r) => {
-          if (r && r.ok && r.data && Array.isArray(r.data.groups)) {
-            setGroups(r.data.groups)
-            setPhase('ready')
-          } else {
-            setErr((r && r.error) || '设置取不到')
-            setPhase('error')
-          }
-        })
-      }, [])
-
-      React.useEffect(() => { void load() }, [load])
-
-      /**
-       * 保存一个改动。服务端回的是最新全量，直接换掉，
-       * 这样「保存成功但值其实被规范化了」也能立刻看见。
-       */
-      const save = React.useCallback((id, value) => {
-        return putSettings({ [id]: value }).then((r) => {
-          if (r && r.ok && r.data && Array.isArray(r.data.groups)) setGroups(r.data.groups)
-          return r ?? { ok: false, error: '没有返回' }
-        })
-      }, [])
-
-      const body = []
-      body.push(h('div', { key: 's', className: 'idn2-sub' }, '能改的都在这里；总览只看不改'))
-
-      if (phase === 'loading') body.push(h(Skeleton, { key: 'l' }))
-      if (phase === 'error') {
-        body.push(h(ErrorBox, { key: 'e', message: err, onRetry: load, where: '设置页' }))
-      }
-      if (phase === 'ready' && !groups.length) {
-        body.push(h(Empty, { key: '0', title: '没有可改的设置项', hint: '后端没返回字段清单' }))
-      }
-
-      if (phase === 'ready') {
-        for (const g of groups) {
-          body.push(h('div', { key: 'g-' + g.id, className: 'idn2-card' },
-            h('div', { className: 'idn2-card-h' }, h('span', null, g.label)),
-            h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 6 } }, g.hint),
-            (g.items || []).map((it) => h(SettingRow, {
-              key: it.id,
-              item: it,
-              onSave: save,
-            }))))
-        }
-      }
-
-      // 危险操作单独一张卡，风格与上面不同（红点），避免手滑当成普通设置
-      body.push(h('div', { key: 'danger', className: 'idn2-card' },
-        h('div', { className: 'idn2-card-h' },
-          h('span', { className: 'idn2-dot bad' }),
-          h('span', null, '危险操作')),
-        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 8 } },
-          '不可逆的要输入「确认」二字；可逆的单击生效'),
-        DANGER_ACTIONS.map((it) => h(DangerRow, { key: it.action, item: it }))))
-
-      return h(React.Fragment, null, ...body)
+    function WhaleIcon() {
+      return h('svg', {
+        width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.6, 'aria-hidden': 'true',
+      },
+      h('path', { d: 'M3 12c3-4 7-6 9-6s4 2 6 4c1.6 1.6 3 3 3 5 0 2.5-2 4-4 4-1.8 0-2.6-1-5-1-2 0-3 1-5 1-2.5 0-4-1.5-4-4 0-1.2.4-2 1.4-3' }),
+      h('circle', { cx: 9, cy: 11, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+      h('path', { d: 'M15 9c.8-2 2-3 3.4-3' }),
+      )
     }
-
-    /* ---------------- 注册 ---------------- */
 
     return {
       inject: ['slots'],
@@ -640,7 +1029,7 @@ window.__ModuleLoader__.load({
           console.warn(`[dsh-identity-v2] ${what}注册失败:`, err && err.message)
         }
 
-        // ① 侧栏入口。replaceRisk = none，不会盖掉宿主导航
+        // ① 侧栏入口
         try {
           ctx.slots.inject('sidebar.panellist', () =>
             ctx.slots.register({
@@ -651,8 +1040,7 @@ window.__ModuleLoader__.load({
             }, WhaleIcon))
         } catch (err) { fail('侧栏入口', err) }
 
-        // ② 主面板。key 与侧栏 id 一致，点图标才切得过来；
-        // 设置是它的第二个标签页，不再单独注册 settings.section（2026-12-07 定案）。
+        // ② 主面板（两个 tab：总览 / 设置）
         try {
           ctx.slots.inject('main', () =>
             ctx.slots.register({

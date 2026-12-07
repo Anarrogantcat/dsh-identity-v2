@@ -7084,9 +7084,10 @@ async function stage50Test() {
     all = line(/inject\('main'/.test(code), 'D2 注册主面板') && all
     all = line(!/inject\('settings\.section'/.test(code), 'D3 不注册 settings.section（设置是 tab）') && all
     all = line(/PANEL_PATH\s*=\s*'\/identity-action'/.test(code), 'D4 单入口路径一致') && all
-    all = line(/function TabBar/.test(code), 'D5 有 tab 切换') && all
-    all = line(/growth/.test(code) && /moodSeven/.test(code), 'D6 页面渲染成长/情绪字段') && all
-    all = line(/not_configured|没接上/.test(code), 'D7 接口缺失有明确提示') && all
+    all = line(/function Tabs/.test(code) && /useState\('overview'\)/.test(code), 'D5 两个 tab：总览/设置（demo 结构）') && all
+    all = line(/relation/.test(code) && /moodSeven/.test(code) && /persona/.test(code), 'D6 页面渲染关系/七情/人格字段（接 v7 结构）') && all
+    all = line(/idn7-root/.test(code) && /--dsw-alias-/.test(code), 'D7 用宿主 token + demo 作用域（idn7-root）') && all
+    all = line(/读不到|未配置|没接上/.test(code), 'D8 接口缺失有明确提示') && all
   }
 
   if (all) console.log('[汇总] 阶段 50 全部通过')

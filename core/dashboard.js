@@ -157,6 +157,64 @@ export async function dashboardSummary(opts = {}) {
 
   /* ---- 四层（S2-d）：§5.7.5 顺序：你和她 → 她活着吗 → 其他人 → 她怎么想 ---- */
   const bondScore = ownerBond?.data?.score ?? null
+  const bondEvents = ownerBond?.ok ? Number(ownerBond.data?.events ?? 0) : null
+  // 关系四档（v7 ① relation）：认得（说过话）/ 记得（往事召回 ≥1，未接）/
+  // 在意（好感 ≥0 且 事件 ≥3）/ 亲近（好感 ≥+5 且 事件 ≥3）。
+  // 「记得」要召回计数，dashboard 拿不到就不判 —— 档位只往前推进，不跳档。
+  const relationStage = bondEvents == null
+    ? null
+    : bondEvents >= 3 && bondScore != null && bondScore >= 5
+      ? 'close'
+      : bondEvents >= 3 && bondScore != null && bondScore >= 0
+        ? 'care'
+        : bondEvents >= 1
+          ? 'know'
+          : 'stranger'
+  const relation = bondEvents == null
+    ? null
+    : {
+        stage: relationStage,
+        events: bondEvents,
+        score: bondScore,
+        word: relationWord(bondScore),
+      }
+  // 她活着吗（v7 ① vital）：四格「在变/停着/没有」，答的是「是不是真在活着」，
+  // 不是「回复率多少」。每格都带一句为什么 —— 只说红绿等于没说。
+  const vital = {
+    mood: {
+      ok: Boolean(seven),
+      note: seven ? '七维 decay 已接' : '取不到情绪快照',
+    },
+    memory: {
+      ok: Boolean(memCard && memCard.count > 0),
+      note: memCard ? `账上 ${memCard.count} 条` : '记忆取不到',
+    },
+    bond: {
+      ok: bondEvents != null && bondEvents > 0,
+      note: bondEvents != null ? `好感流水 ${bondEvents} 条` : 'bond 未建',
+    },
+    stance: {
+      ok: Boolean(stanceRes?.ok && (stanceRes.data?.count ?? 0) > 0),
+      note: stanceRes?.ok ? `${stanceRes.data?.count ?? 0} 条立场` : 'stance 未建',
+    },
+  }
+  // 人格（v7 ④ persona）：三档只给中文 —— 观察中 / 已固化 / 已淘汰。
+  // 裸内部值（candidate/primary/dropped）不上页面（ui-plan §6.2）。
+  const persona = Array.isArray(tr?.data?.items)
+    ? {
+        items: tr.data.items.slice(0, 8).map((t) => ({
+          topic: t.topic ?? null,
+          status: t.status ?? null,
+          statusZh: t.status === 'primary' ? '已固化' : t.status === 'dropped' ? '已淘汰' : '观察中',
+          count: Number(t.count ?? 0) || 0,
+        })),
+        counts: {
+          primary: tr.data.primary ?? null,
+          candidate: tr.data.candidate ?? null,
+          dropped: tr.data.dropped ?? null,
+        },
+      }
+    : null
   const ownerLine = ownerLineRes?.data?.line ?? null
   const rosterItems = Array.isArray(rosterRes?.data?.items) ? rosterRes.data.items : null
   const stanceItems = Array.isArray(stanceRes?.data?.items) ? stanceRes.data.items : null
@@ -220,6 +278,12 @@ export async function dashboardSummary(opts = {}) {
     today,
     risks,
     memory: memCard,
+    // 关系四档（阶段 9，v7 ① relation）：认得/记得/在意/亲近。
+    relation,
+    // 她活着吗四格（阶段 9，v7 ① vital）
+    vital,
+    // 人格三档（阶段 9，v7 ④ persona）：只给中文，不给 candidate/primary 裸值
+    persona,
     // 成长卡（阶段 9，v7 ③）：观察中/已固化/已淘汰各几条 + 前 5 条词条。
     // 不编数：traits 取不到就整体 null，面板显示「取不到」。
     growth: tr?.data
