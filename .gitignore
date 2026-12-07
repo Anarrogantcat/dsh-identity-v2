@@ -15,3 +15,4 @@ data/
 *.webp
 docs/plan-*.md
 docs/commit-msg.txt
+.dsh-scratch/

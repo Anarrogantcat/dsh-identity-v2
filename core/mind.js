@@ -19,6 +19,7 @@ import * as mood from './mood.js'
 import * as memory from './memory.js'
 import * as traits from './traits.js'
 import * as promise from './promise.js'
+import * as bond from './bond.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
@@ -104,6 +105,11 @@ const impl = {
   promise,
   intent,
   reply,
+  // 体验层与好感：以前 impl 里没有 experience，mind 里那几处
+  // impl.experience.* 全被 try/catch 吞掉 —— 「刚才的对话」「我又没做到」
+  // 从来没进过上下文。S1-f 顺手补上（见 open-items）。
+  experience,
+  bond,
   llm: null,
   capabilities: null,
 }
@@ -548,11 +554,35 @@ async function handleInner(raw, opts = {}) {
     recentLine = ''
   }
 
+  // 好感段（S1-f）：掉到 40 分以下才出现——不是每句都念叨「我对你几分」，
+  // 而是「刚做砸过，有点不敢接话」。这正是代价系统要求的「行为改变」入口。
+  let bondLine = ''
+  try {
+    if (ev.who && typeof impl.bond?.score === 'function') {
+      const bs = await Promise.resolve(impl.bond.score(ev.who))
+      const sc = bs?.ok ? bs.data?.score : null
+      if (typeof sc === 'number' && sc < 40) {
+        let why = ''
+        try {
+          const h = await Promise.resolve(impl.bond.history?.(ev.who, { limit: 1 }))
+          const last = (h?.ok ? h.data?.items : h)?.[0] ?? null
+          if (last?.reason) why = `：${String(last.reason).slice(0, 40)}`
+        } catch {
+          /* ignore */
+        }
+        bondLine = `我对这个人有点心虚（好感 ${sc}/100）${why}`
+      }
+    }
+  } catch {
+    bondLine = ''
+  }
+
   const persona = buildPersona({
     scope: ev.scope,
     scene: sceneOf(ev.scope),
     traits,
     moodLine,
+    bondLine,
     promiseLine,
     recentLine,
     budget: cfg?.persona?.maxChars ?? 1400,
@@ -716,7 +746,9 @@ export async function health() {
       promise: impl.promise === promiseStub,
       intent: impl.intent === intentStub,
       reply: impl.reply === replyStub,
-      experience: Boolean(impl.experience?.record),
+      // 口径和其他键一致：true = 还是 stub。以前这里算成「有没有 record」，
+      // 恰好 impl 里没有 experience 时也返回 false，看着像接好了，其实没接。
+      experience: !impl.experience?.record,
     },
   }
 }

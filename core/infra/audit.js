@@ -45,6 +45,7 @@ export const REGISTERED_EVENTS = Object.freeze({
   'promise.add': 'state-change',
   'promise.done': 'state-change',
   'promise.failed': 'state-change',
+  'bond.update': 'state-change',
   'reply.out': 'decision',
   'reply.blocked': 'decision',
   // 她主动选择不说（N1 有立场）。必须与 reply.blocked 分开：

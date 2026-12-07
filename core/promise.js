@@ -20,6 +20,8 @@ import { dataPath, readJson } from './infra/store.js'
 import { putJson } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
+import * as bond from './bond.js'
+import * as experience from './experience.js'
 
 /** 承诺状态 */
 export const STATUS = Object.freeze(['open', 'overdue', 'done', 'failed', 'cancelled'])
@@ -212,6 +214,51 @@ export async function make(p = {}) {
   return { ok: true, data: { duplicate: false, item } }
 }
 
+/* ---------------- 代价记账（S1-f） ---------------- */
+
+const DAY = 86400000
+
+/**
+ * 承诺落定时的代价：做错要疼，做对也有正分（v12 §六 代价系统 / TQ-3 三档）。
+ *
+ * 这一步是「自己疼」，不是「被告知后果」：
+ *   · 没做到/超期 → bond 按拖多久分三档：当天 -3（medium）、跨天 -5（severe）；
+ *   · 做过期之后才补上 → -1（light，丢面子但不是没做到）；
+ *   · 准时做到 → +1（对称：做对也有正分）；
+ *   · 记账失败绝不许挡承诺流转 —— 外面 try/catch 吞掉。
+ */
+async function settleCost(item, to, at) {
+  try {
+    const when = Number(item.when) || 0
+    const lateMs = Math.max(0, at - when)
+
+    if (to === 'done') {
+      if (at <= when) {
+        await bond.reward({ who: item.who, reason: `准时做到：${item.what}`, at })
+      } else {
+        await bond.penalty({ who: item.who, level: 'light', reason: `拖到超时才算做到：${item.what}`, at })
+      }
+      return
+    }
+
+    if (to !== 'failed' && to !== 'overdue') return
+
+    // 三档按拖了多久，不按心情（TQ-3）
+    const level = lateMs >= DAY ? 'severe' : 'medium'
+    await bond.penalty({ who: item.who, level, reason: `答应的事没做到：${item.what}`, at })
+    // 自我印象：她自己记一笔「我又没做到」，下次回放时看得见（§六 ②）
+    await experience.record({
+      scope: item.scope,
+      who: 'self',
+      text: `我又没做到：${item.what}`,
+      mine: true,
+      at,
+    })
+  } catch {
+    /* 记账失败不影响承诺本身 */
+  }
+}
+
 /* ---------------- 状态流转 ---------------- */
 
 async function transition(scope, id, to, patch = {}) {
@@ -225,6 +272,7 @@ async function transition(scope, id, to, patch = {}) {
   Object.assign(item, patch)
   await save(state)
   void audit('promise.settle', { id, scope, status: to, eventClass: 'state-change', ...patch })
+  await settleCost(item, to, Number(item.doneAt) || Date.now())
   return { ok: true, data: item }
 }
 
@@ -271,6 +319,8 @@ export async function sweep(opts = {}) {
     }
   }
   await save(state)
+  // 每一条新超期的都要疼一次：她把事拖黄了，好感掉档、自己记一笔
+  for (const item of overdue) await settleCost(item, 'overdue', now)
   return { ok: true, data: { overdue: overdue.length, items: overdue } }
 }
 

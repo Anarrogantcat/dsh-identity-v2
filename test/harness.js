@@ -4906,6 +4906,149 @@ export async function stage34Test() {
   return all
 }
 
+/* ---------------- 阶段 35：代价系统（② 承受后果） ---------------- */
+
+/**
+ * 阶段 35 验收（S1-f）：代价系统 —— 好感三档（N10 -1/-3/-5）、写明原因、
+ * 对称正分、自我印象「我又没做到」、以及「行为改变」的入口（分低了话就变得谨慎）。
+ * 负控：同一档不许重复扣；分回到 45 后不许再出现「心虚」。
+ */
+export async function stage35Test() {
+  console.log('\n[阶段 35 验收]')
+  let all = true
+  const BASE = Date.now()
+
+  /* ---- 1 单元：三档不是统一 -3，原因必写，钳在 [0,100] ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      const bond = await import('../core/bond.js')
+      all = line(
+        bond.LEVELS.light === 1 && bond.LEVELS.medium === 3 && bond.LEVELS.severe === 5,
+        '三档分值按事的严重程度：-1 / -3 / -5（N10）',
+        JSON.stringify(bond.LEVELS),
+      ) && all
+      all = line((await bond.score('u35')).data.score === 50, '没记过的人起步 50') && all
+
+      await bond.penalty({ who: 'u35', level: 'light', reason: '说好早点睡又熬夜了', at: BASE })
+      all = line((await bond.score('u35')).data.score === 49, '轻微 -1', String((await bond.score('u35')).data.score)) && all
+      await bond.penalty({ who: 'u35', level: 'medium', reason: '答应了又忘了', at: BASE })
+      all = line((await bond.score('u35')).data.score === 46, '中等 -3', String((await bond.score('u35')).data.score)) && all
+      await bond.penalty({ who: 'u35', level: 'severe', reason: '答应的事彻底黄了', at: BASE })
+      all = line((await bond.score('u35')).data.score === 41, '严重 -5', String((await bond.score('u35')).data.score)) && all
+
+      const bad = await bond.penalty({ who: 'u35', level: 'medium' })
+      all = line(bad.ok === false && bad.code === 'incomplete', '不写原因不许扣分', `${bad.code}/${bad.error}`) && all
+
+      // 扣到底钳在 0：9 次 severe = -45 → 0
+      for (let i = 0; i < 9; i++) await bond.penalty({ who: 'u35', level: 'severe', reason: '还是一次记一笔', at: BASE })
+      all = line((await bond.score('u35')).data.score === 0, '好感最低钳到 0', String((await bond.score('u35')).data.score)) && all
+
+      await bond.reward({ who: 'u35', score: 1, reason: '准时做到：把伞带来', at: BASE })
+      all = line((await bond.score('u35')).data.score === 1, '对称：做对也给正分 +1', String((await bond.score('u35')).data.score)) && all
+      const hist = (await bond.history('u35', { limit: 1 })).data.items[0]
+      all = line(/准时做到：把伞带来/.test(hist?.reason ?? ''), '正分也写明原因', hist?.reason) && all
+      all = line(hist?.kind === 'reward', '流水分得清惩罚/正分', hist?.kind) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 2 全链路：「她答应的事黄了」→ 好感掉档 + 她记得「我又没做到」 ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      const bond = await import('../core/bond.js')
+      const promise = await import('../core/promise.js')
+      const experience = await import('../core/experience.js')
+      const { readAudit } = await import('../core/infra/audit.js')
+
+      const scope = 'dm:b35'
+      const when = BASE + 60_000
+      const mk = await promise.make({ scope, who: 'boss', what: '明天陪我看牙', when, at: BASE })
+      all = line(mk.ok, '先有一条像样的承诺', mk.data?.item?.id) && all
+
+      const sw = await promise.sweep({ now: BASE + 2 * 3600_000 })
+      all = line(sw.data?.overdue === 1, '过了期限扫描 → overdue', String(sw.data?.overdue)) && all
+
+      const sc = await bond.score('boss')
+      all = line(sc.data?.score === 47, '当天内超期 → 中等档 -3（50 → 47）', String(sc.data?.score)) && all
+      const b1 = (await bond.history('boss', { limit: 1 })).data.items[0]
+      all = line(/答应的事没做到：明天陪我看牙/.test(b1?.reason ?? ''), '代价写明是谁的什么事', b1?.reason) && all
+
+      const win = await experience.window(scope, { now: BASE + 3 * 3600_000, limit: 20 })
+      const self = (win.data?.turns ?? []).find((t) => t.mine && /我又没做到：明天陪我看牙/.test(t.text))
+      all = line(Boolean(self), '自我印象「我又没做到」进了体验层', self?.text ?? '（没有）') && all
+
+      const auditLines = await readAudit({ tail: 400 })
+      all = line(
+        auditLines.some((x) => x.event === 'bond.update' && x.kind === 'penalty'),
+        '好感变化进了审计（bond.update）',
+      ) && all
+
+      // 负控：已经 overdue 的不会再扫一次、不再扣第二遍
+      const sw2 = await promise.sweep({ now: BASE + 3 * 3600_000 })
+      all = line(sw2.data?.overdue === 0 && (await bond.score('boss')).data.score === 47, '同一件事只疼一次（重复 sweep 不重复扣）', String(sw2.data?.overdue)) && all
+
+      // 拖了两天才认账：严重档 -5
+      const WHEN2 = BASE + 4 * 3600_000 + 60_000
+      await promise.make({ scope, who: 'boss', what: '周五交房租', when: WHEN2, at: BASE + 4 * 3600_000 })
+      await promise.sweep({ now: WHEN2 + 2 * 86400_000 })
+      all = line((await bond.score('boss')).data.score === 42, '拖过一天 → 严重档 -5（47 → 42）', String((await bond.score('boss')).data.score)) && all
+
+      // 对称：准时做到 +1
+      const okMake = await promise.make({ scope, who: 'boss', what: '六点前回消息', when: BASE + 3600_000, at: BASE })
+      await promise.done(scope, okMake.data.item.id, { at: BASE + 600_000 })
+      all = line((await bond.score('boss')).data.score === 43, '准时做到 → +1（对称正分，42 → 43）', String((await bond.score('boss')).data.score)) && all
+
+      // 超期之后才补上：先 -3 再 -1（丢面子但不是没做到）
+      const WHEN3 = BASE + 5 * 3600_000 + 60_000
+      await promise.make({ scope, who: 'boss', what: '把照片发我', when: WHEN3, at: BASE + 5 * 3600_000 })
+      await promise.sweep({ now: BASE + 7 * 3600_000 })
+      const lateMake = (await promise.all()).data.items.find((x) => x.what === '把照片发我')
+      await promise.done(scope, lateMake.id, { at: BASE + 8 * 3600_000 })
+      all = line((await bond.score('boss')).data.score === 39, '超期才补上：先 -3 再 -1（43 → 39）', String((await bond.score('boss')).data.score)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 3 行为改变（③）：分低了，她说话就变得谨慎 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: { name: 'gen', async generate(req) { seen.push(req); return { text: '嗯' } } },
+    })
+    try {
+      const bond = await import('../core/bond.js')
+      const realReply = await import('../core/reply.js')
+      const persona = await import('../core/persona.js')
+
+      // 直接把人设段喂给 buildPersona 验结构（不依赖分数从哪来）
+      const pLow = persona.buildPersona({ scope: 'dm:c35', bondLine: '我对这个人有点心虚（好感 39/100）：答应的事没做到' })
+      all = line(pLow.ok !== false && pLow.data.text.includes('心虚') && pLow.data.kept.includes('bond'), '好感段进得了人设（kept 含 bond）', pLow.data.kept.join(',')) && all
+
+      // 端到端：她做砸过 → 下一次回话的人设里带「心虚」
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g35c', who: 'boss', mentionsMe: true }
+      for (let i = 0; i < 3; i++) await bond.penalty({ who: 'boss', level: 'severe', reason: '答应的事没做到：陪我看牙', at: BASE })
+      await h.feed('大肥鱼 在吗', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(sys.includes('心虚') && sys.includes('35/100'), '低好感 → 回话人设里出现「心虚」', sys.split('\n').filter((l) => l.includes('心虚')).join()) && all
+
+      // 负控：分数拉回 45 以上，就不该再心虚
+      for (let i = 0; i < 2; i++) await bond.reward({ who: 'boss', score: 5, reason: '这几天都准时做到了', at: BASE })
+      await h.feed('大肥鱼 今天吃什么', where)
+      const sys2 = seen[seen.length - 1]?.system ?? ''
+      all = line(!sys2.includes('心虚'), '分回到 45+ 后不再出现「心虚」', sys2.split('\n').filter((l) => l.includes('心虚')).join() || '（没有，对）') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4983,6 +5126,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage33'
                                       : process.argv.includes('--stage34')
                                         ? 'stage34'
+                                      : process.argv.includes('--stage35')
+                                        ? 'stage35'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5019,6 +5164,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage32') ok = (await stage32Test()) && ok
   if (mode === 'stage33') ok = (await stage33Test()) && ok
   if (mode === 'stage34') ok = (await stage34Test()) && ok
+  if (mode === 'stage35') ok = (await stage35Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

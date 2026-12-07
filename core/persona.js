@@ -95,6 +95,7 @@ export function kernelText(kernel = KERNEL) {
  *   traits?:{durable?:any[], tentative?:any[]},
  *   ownerLine?:string,
  *   moodLine?:string,
+ *   bondLine?:string,       // 好感段：刚做砸过事时的一句「不敢接话」
  *   promiseLine?:string,    // 还答应着的事
  *   recentLine?:string,     // 刚才的对话（带说话人）
  *   budget?:number,         // 总字数预算
@@ -129,6 +130,8 @@ export function buildPersona(opts = {}) {
 
   // 情绪段（最先被砍）
   const moodLine = String(opts.moodLine ?? '').trim()
+  // 好感段（S1-f）：只有 caller 判定了「刚才做砸过」才传，空串等于没有
+  const bondLine = String(opts.bondLine ?? '').trim()
   const ownerLine = String(opts.ownerLine ?? '').trim()
   // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
   const promiseLine = String(opts.promiseLine ?? '').trim()
@@ -171,10 +174,20 @@ export function buildPersona(opts = {}) {
     else dropped.push('mood')
   }
 
+  // 5.5) 好感段（S1-f）：她刚做砸过事时出现一句「有点不敢接话」——
+  //      代价要「行为改变」的入口就在这里：不是骂自己，是语气变谨慎。
+  let bondOut = ''
+  if (bondLine) {
+    const left = budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + reserve + 5)
+    if (left > 20) bondOut = fit(bondLine, left).text
+    else dropped.push('bond')
+  }
+
   // 6) 主人称谓（很短，优先级高于情绪）
   let ownerOut = ''
   if (ownerLine) {
-    const left = budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + reserve + 6)
+    const left =
+      budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + reserve + 6)
     if (left > 10) ownerOut = fit(ownerLine, left).text
     else dropped.push('owner')
   }
@@ -185,7 +198,7 @@ export function buildPersona(opts = {}) {
   if (promiseLine) {
     const left =
       budget -
-      (coreText.length + sceneOut.length + growthOut.length + moodOut.length + ownerOut.length + reserve + 7)
+      (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + ownerOut.length + reserve + 7)
     if (left > 20) promiseOut = fit(promiseLine, left).text
     else dropped.push('promise')
   }
@@ -198,6 +211,7 @@ export function buildPersona(opts = {}) {
         sceneOut.length +
         growthOut.length +
         moodOut.length +
+        bondOut.length +
         ownerOut.length +
         promiseOut.length +
         reserve +
@@ -214,6 +228,7 @@ export function buildPersona(opts = {}) {
   if (sceneOut) { parts.push(sceneOut); kept.push('scene') }
   if (growthOut) { parts.push(growthOut); kept.push('growth') }
   if (moodOut) { parts.push(moodOut); kept.push('mood') }
+  if (bondOut) { parts.push(bondOut); kept.push('bond') }
   if (promiseOut) { parts.push(promiseOut); kept.push('promise') }
   if (recentOut) { parts.push(recentOut); kept.push('recent') }
   parts.push(values)
