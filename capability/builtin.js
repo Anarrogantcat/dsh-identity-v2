@@ -54,6 +54,10 @@ export function capabilityEntries() {
           cfg,
           ev,
           scene,
+          // 聊天里带的图 → 参考图/图生图（draw 内部转参考图目录并内置映射出口）。
+          // 2026-12-08 主人问「小说角色一致」时发现：#画 命令路没转发媒体，
+          // 只有自然语言那条路转发，带图说「#画 …」会被当纯文字画。
+          media: Array.isArray(ev?.media) ? ev.media : undefined,
           // 存盘分类靠这三样：群聊图进「群-<id>」、私聊进「私聊-<id>」。
           // 不传 → saveDrawing 按 web 处理 → 全落「群-0」（2026-12-08 的坑）。
           userKey: params?.userKey ?? ev?.who,
@@ -115,6 +119,72 @@ export function capabilityEntries() {
           )
         }
         return { ok: true, data: { say: lines.join('\n') } }
+      },
+    },
+    {
+      id: '定妆',
+      provider: 'comfyui',
+      desc: '把一张图记成「她的脸」：之后画她的句子自动带上这张图走参考图；「#定妆 清空」取消',
+      async run({ cfg, params }) {
+        const text = String(params?.text ?? '').trim()
+        const ev = params?.ev ?? {}
+        const { readdir, stat, copyFile, mkdir } = await import('node:fs/promises')
+        const path = await import('node:path')
+        const { dataPath } = await import('../core/infra/store.js')
+        const { saveConfig } = await import('../core/infra/config.js')
+        const { registerRoot } = await import('../core/privacy.js')
+
+        if (/^(清空|取消|忘了|忘掉)/.test(text)) {
+          const r = await saveConfig({ draw: { character: '' } })
+          return r?.ok
+            ? { ok: true, data: { say: '好，忘了那张脸：以后按描述画。' } }
+            : { ok: false, code: 'save_failed', error: '没能清掉定妆图（配置没写进去）' }
+        }
+
+        // 来源：这次带的图优先；没带就取最近画的一张（主人说「锁定第一张图的角色脸」）
+        let src = ''
+        if (Array.isArray(ev.media)) {
+          const img = ev.media.find((m) => m && m.type === 'image' && (m.path || m.file))
+          if (img) src = String(img.path ?? img.file)
+        }
+        if (!src) {
+          const { resolveOutDir } = await import('./draw.js')
+          const root = resolveOutDir(cfg?.draw ?? {})
+          const found = []
+          const walk = async (d, depth) => {
+            let items = []
+            try { items = await readdir(d, { withFileTypes: true }) } catch { return }
+            for (const it of items) {
+              const p = path.join(d, it.name ?? String(it))
+              if (it.isDirectory?.()) { if (depth > 0) await walk(p, depth - 1) } else if (/\.(png|jpe?g|webp)$/i.test(p)) {
+                const st = await stat(p).catch(() => null)
+                if (st) found.push({ p, t: st.mtimeMs })
+              }
+            }
+          }
+          await walk(root, 1)
+          found.sort((a, b) => b.t - a.t)
+          if (found[0]) src = found[0].p
+        }
+        if (!src) {
+          return { ok: false, code: 'no_image', error: '没找到图：先画一张，或者带上图再 #定妆。' }
+        }
+
+        const dir = dataPath('character')
+        await mkdir(dir, { recursive: true })
+        const ext = path.extname(src) || '.png'
+        const dst = path.join(dir, `face${ext}`)
+        await copyFile(src, dst)
+        registerRoot(cfg, dir)
+        const r = await saveConfig({
+          draw: { character: dst },
+          privacy: { fileRoots: Array.isArray(cfg?.privacy?.fileRoots) ? cfg.privacy.fileRoots : [] },
+        })
+        if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
+        return {
+          ok: true,
+          data: { say: `记住了，这张脸以后「画你 / 画她」都会带上它走参考图（#定妆 清空 可取消）。` },
+        }
       },
     },
     {

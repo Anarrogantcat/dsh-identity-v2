@@ -25,7 +25,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, writeFile, copyFile, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
@@ -50,6 +50,21 @@ export const KREA2_VAE_WHITELIST = Object.freeze([
   'qwen_image_vae.safetensors',
   'sharp_vae_plus_bf16.safetensors',
 ])
+
+/**
+ * 「画她」的判定词：命中就自动带上 #定妆 记下的那张脸（走参考图出口）。
+ * 只认明确的说法，不做「默认带上」—— 参考图会压风格，自由创作时不该被她的脸绑架。
+ */
+const HER_WORDS = /画你|画她|她自己|大肥鱼|自拍|我的样子|她本人/
+
+/**
+ * 这句是不是在「画她」。#定妆 的参考图要不要带，就看这个。
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function wantsHerFace(text) {
+  return HER_WORDS.test(String(text ?? ''))
+}
 
 /**
  * 五个生图分支 → master 工作流文件。
@@ -868,6 +883,25 @@ export async function saveDrawing({ bytes, scene = 'group', sender = '', groupId
  * 不带 diag 的情况只有一种：入参就是空的（「没说要画什么」），
  * 那不是故障，不需要诊断。
  */
+/**
+ * 参考图/图生图出口的内置映射：带图的请求不该先让人去设置里映射一遍。
+ * @param {object|null} cfg
+ * @returns {object}
+ */
+function withReferenceBranches(cfg) {
+  return {
+    ...(cfg ?? {}),
+    draw: {
+      ...(cfg?.draw ?? {}),
+      workflowBranches: {
+        ...(cfg?.draw?.workflowBranches ?? {}),
+        reference: 'assets/comfyui/krea2_master_reference.json',
+        img2img: 'assets/comfyui/krea2_master_img2img.json',
+      },
+    },
+  }
+}
+
 export async function draw(input = {}) {
   // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
   if (!input.referenceDir && Array.isArray(input.media)) {
@@ -879,18 +913,26 @@ export async function draw(input = {}) {
       await copyFile(String(img.path ?? img.file), path.join(dir, `ref${ext}`))
       // 带图默认走参考图/图生图出口：内置映射，不需要用户先配置
       const want = input.branch ?? (/图生图|img2img/.test(String(input.text)) ? 'img2img' : 'reference')
-      const cfg2 = {
-        ...(input.cfg ?? {}),
-        draw: {
-          ...(input.cfg?.draw ?? {}),
-          workflowBranches: {
-            ...(input.cfg?.draw?.workflowBranches ?? {}),
-            reference: 'assets/comfyui/krea2_master_reference.json',
-            img2img: 'assets/comfyui/krea2_master_img2img.json',
-          },
-        },
+      input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, branch: want }
+    }
+  }
+
+  // 定妆图：主人 #定妆 记过「她的脸」后，画她的句子自动带上这张图走参考图。
+  // 带图、或这次明确点了分支（动漫/精修/双人）时让位 —— 用户给了更明确的东西就不猜。
+  if (!input.referenceDir && !input.branch && input.cfg?.draw?.character && HER_WORDS.test(String(input.text ?? ''))) {
+    const ch = String(input.cfg.draw.character)
+    try {
+      const st = await stat(ch)
+      if (st.isFile()) {
+        const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `face-${Date.now()}`)
+        await mkdir(dir, { recursive: true })
+        const ext = path.extname(ch) || '.png'
+        await copyFile(ch, path.join(dir, `ref${ext}`))
+        input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, branch: 'reference' }
       }
-      input = { ...input, cfg: cfg2, referenceDir: dir, branch: want }
+    } catch {
+      // 定妆图被删了就当作没设过：不该为了一个可选资产把整次出图打断
+      void audit('draw.character.missing', { path: ch, eventClass: 'decision' })
     }
   }
   const r = await drawOnce(input)
@@ -1327,6 +1369,28 @@ export function selfTest() {
       name: '工作流文件读不到 → 明确报读不了',
       pass: noFileTpl.ok === false && /读不了工作流文件/.test(noFileTpl.error),
       got: noFileTpl.error,
+    })
+
+    const wantFace = ['画你', '画一张她的自拍', '画她自己']
+    const noFace = ['画一只猫', '画窗边的橘猫']
+    cases.push({
+      name: '定妆只用词表命中「画她」的句子',
+      pass: wantFace.every((t) => wantsHerFace(t)) && noFace.every((t) => !wantsHerFace(t)),
+      got: `${wantFace.map((t) => wantsHerFace(t)).join(',')} / ${noFace.map((t) => wantsHerFace(t)).join(',')}`,
+    })
+    cases.push({
+      name: '说了其他画风时不抢定妆',
+      pass: (await (async () => {
+        const r = await draw({
+          text: '画你，日系动漫风',
+          cfg: { ...cfg, draw: { ...cfg.draw, character: 'Z:/definitely/not/here.png' } },
+          client: capClient,
+          queue: { submit: async (j) => j.run() },
+          branch: 'anime',
+        })
+        return r.ok === true
+      })()),
+      got: 'anime 分支不被定妆覆盖',
     })
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }

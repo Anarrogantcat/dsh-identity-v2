@@ -193,6 +193,11 @@ export const DEFAULTS = Object.freeze({
      * 换错架构的 VAE（ae/flux-ae/wan）不是报错，是颜色与细节全崩，别静默换。
      */
     vaeName: 'qwen_image_vae.safetensors',
+    /**
+     * 定妆图（她的脸）：#定妆 会把一张图记到这里，之后「画你 / 画她」自动带上它走参考图。
+     * 空 = 没定过妆。路径必须是 privacy.fileRoots 允许的根（#定妆 自己会登记）。
+     */
+    character: '',
     // 角色 LoRA（aigirls 是合集，靠触发词选人，三个变体随机）
     characterLora: '', // sd15 用
     characterLoraKrea2: 'aigirls_krea2 V1.safetensors',

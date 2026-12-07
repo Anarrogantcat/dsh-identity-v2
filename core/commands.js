@@ -40,6 +40,7 @@ export const COMMANDS = Object.freeze([
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
   { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
+  { name: '定妆', alias: ['定妆图', '记住脸'], usage: '#定妆｜#定妆 清空（带图则以带的那张为准）', desc: '把一张图记成她的脸，画她时自动带上' },
   { name: '取消', alias: ['cancel'], usage: '#取消｜#取消 全部', desc: '撤掉还排着的出图（全部只给主人）' },
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
 
@@ -260,6 +261,14 @@ export async function dispatch(req = {}) {
     case '语音':
     case '说话':
       return runCapability(p.name, p.args, req)
+
+    // ---- 定妆（她的脸）：全局资产，只给主人改 ----
+    case '定妆': {
+      if (!requireOwner(ev, cfg)) {
+        return { handled: true, ok: false, code: 'not-allowed', say: '定妆只能主人来定。' }
+      }
+      return runCapability(p.name, p.args, req)
+    }
 
     // ---- 生图帮助：出一张图卡（旧插件行为；token 0，不走模型）----
     case '画帮助': {
@@ -710,6 +719,15 @@ export async function selfTest() {
   {
     const r = await dispatch({ ev: { text: '#状态' }, cfg: { roles: { owners: ['a'] }, scope: { groups: ['1'], dmUsers: [] } } })
     c('状态能报出数量', r.ok === true && /群白名单：1/.test(r.say), r.say)
+  }
+
+  // ---- 定妆只给主人 ----
+  {
+    const cfg = { roles: { owners: ['boss'] } }
+    c('#定妆 能认（带参数）', parse('#定妆').ok === true && parse('#定妆 清空').args === '清空')
+    c('帮助里有定妆', /#定妆/.test(helpText()))
+    const other = await dispatch({ ev: { text: '#定妆', who: 'stranger' }, cfg })
+    c('陌生人不能定妆', other.ok === false && /主人/.test(other.say ?? ''), other.say)
   }
 
   // ---- 白名单只有主人能看 ----
