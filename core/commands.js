@@ -9,6 +9,8 @@
  * 这一层不认识 QQ：只吃 Event，吐一句回复文本。通道层负责发出去。
  */
 import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.js'
+import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
+import { sceneOf } from './event.js'
 
 /** 命令前缀。只认这两种，别的当普通聊天 */
 export const PREFIXES = Object.freeze(['#', '＃'])
@@ -373,48 +375,35 @@ async function runPersona(name, args, req) {
   return { handled: true, ok: true, say: `办完了：${String(target.text ?? '').slice(0, 40)}` }
 }
 
-/** 画图 / 语音：交给能力层，不在命令层重写业务 */
+/**
+ * 画图 / 语音：交给能力注册表，命令层不认具体实现。
+ *
+ * 阶段 7 之前这里是 switch + 动态 import draw/queue：
+ * 「谁负责画」被写死在命令层，加一个能力就要改命令层。
+ * 现在命令层只做三件事：拼参数、问注册表、把结果翻译成回复。
+ * 没注册的能力要说「没接上」，而不是假装跑了一遍。
+ */
 async function runCapability(name, args, req) {
   const ev = req.ev ?? {}
   const cfg = req.cfg ?? {}
+  // #说话 是 #语音 的别名：别名在命令层归一，能力只认一个 id
+  const id = name === '说话' ? '语音' : String(name)
   const text = String(args ?? '').trim()
 
-  if (name === '画') {
-    if (!text) return { handled: true, ok: false, code: 'bad_request', say: '用法：#画 <想画什么>' }
-    const { draw } = await import('../capability/draw.js')
-    const r = await draw({ text, cfg, ev, scene: ev.scene })
-    if (!r?.ok) {
-      return { handled: true, ok: false, code: r?.code, say: `画不出来：${r?.error ?? r?.diag?.say ?? '未知原因'}` }
-    }
-    // 图交给上层发（命令层只负责跑）
-    return { handled: true, ok: true, say: r.data?.say ?? '画好了。', media: r.data?.media ?? null }
+  const cap = getCapability(id)
+  if (!cap) {
+    return { handled: true, ok: false, code: 'not_configured', say: `能力「${id}」还没接上。` }
   }
 
-  if (name === '画状态') {
-    const { status } = await import('../capability/queue.js')
-    const st = typeof status === 'function' ? await status() : null
-    return {
-      handled: true,
-      ok: true,
-      say: st ? `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}` : '画图队列还没起来。',
-    }
+  const r = await runRegisteredCapability(id, { text, ev, scene: ev.scene }, { cfg })
+  if (!r?.ok) {
+    return { handled: true, ok: false, code: r?.code ?? 'error', say: r?.error ?? `能力「${id}」没跑成。` }
   }
 
-  if (name === '画历史') {
-    const { history } = await import('../capability/draw.js')
-    const h = typeof history === 'function' ? await history({ cfg, limit: 8 }) : null
-    const items = Array.isArray(h?.data?.items) ? h.data.items : []
-    if (!items.length) return { handled: true, ok: true, say: '还没画过。' }
-    const lines = ['最近画过：']
-    for (const [i, it] of items.entries()) {
-      lines.push(`  ${i + 1}. ${String(it.text ?? '').slice(0, 40)}  ${it.at ? new Date(it.at).toLocaleString() : ''}`)
-    }
-    return { handled: true, ok: true, say: lines.join('\n') }
-  }
-
-  // 语音 / 说话
-  if (!text) return { handled: true, ok: false, code: 'bad_request', say: `用法：#${name} <要念的话>` }
-  return { handled: true, ok: true, say: '', voice: text }
+  const d = r.data ?? {}
+  // 语音只回文本，合成在连接层；图交给上层发（能力不足时 outbound 降级）
+  if (d.voice) return { handled: true, ok: true, say: '', voice: String(d.voice) }
+  return { handled: true, ok: true, say: d.say ?? '好了。', media: d.media ?? null }
 }
 
 /** 群管理 / 点赞 / 戳 / 名册：一律要主人或管理员 */
@@ -435,7 +424,7 @@ async function runAdmin(name, args, req) {
   }
 
   const argv = String(args ?? '').trim().split(/\s+/).filter(Boolean)
-  const groupId = String(ev.scope ?? '').startsWith('group:') ? String(ev.scope).slice(6) : null
+  const groupId = sceneOf(ev.scope) === 'group' ? String(ev.scope).slice(6) : null
 
   switch (name) {
     case '撤回': {
@@ -625,10 +614,20 @@ export async function selfTest() {
 
   // ---- 语音命令把要说的话带回上层 ----
   {
+    // 命令层只问注册表，所以自检得先把内置能力装进去（生产里由 bootstrap 装）。
+    // 放在自检里动态 import：core 不许静态依赖 capability/（G7）。
+    const { capabilityEntries } = await import('../capability/builtin.js')
+    for (const entry of capabilityEntries()) registerCapability(entry)
+
     const r = await dispatch({ ev: { text: '#语音 在的呀', who: 'u' }, cfg: { scope: { enforce: false } } })
     c('语音命令带回要念的文本', r.ok === true && r.voice === '在的呀', JSON.stringify(r).slice(0, 80))
     const empty = await dispatch({ ev: { text: '#语音', who: 'u' }, cfg: { scope: { enforce: false } } })
     c('语音没给内容时提示用法', empty.ok === false && /用法/.test(empty.say ?? ''), empty.say)
+
+    // 没注册的能力要说没接上，不能假装跑过
+    unregisterCapability('语音')
+    const gone = await dispatch({ ev: { text: '#语音 在吗', who: 'u' }, cfg: { scope: { enforce: false } } })
+    c('能力没注册时明确说没接上', gone.ok === false && gone.code === 'not_configured', gone.code)
   }
 
   return { ok: cases.every((x) => x.pass), cases }

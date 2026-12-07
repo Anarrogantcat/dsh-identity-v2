@@ -6421,6 +6421,223 @@ async function stage46Test() {
 }
 
 
+/* ============================================================
+ * 阶段 7：有手有脚不绑死（v12 §3.2 + G6/G7/G8）
+ * 注册表真接生产、能力按「命令名」找而不是写死分支、
+ * 发之前按通道能力降级、core 不按串猜场景/不碰协议原文。
+ * ============================================================ */
+async function stage47Test() {
+  console.log('\n[阶段 7] 有手有脚不绑死（注册表 + 能力 + 通道能力降级）')
+  const reg = await import('../core/registry.js')
+  const outbound = await import('../core/outbound.js')
+  const cmd = await import('../core/commands.js')
+  const fs = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  let all = true
+  const line = (ok, name, got = '') => {
+    if (!ok) all = false
+    console.log(`${ok ? '  ✓' : '  ✗'} ${name}${got ? `  [${got}]` : ''}`)
+    return ok
+  }
+  const capsOff = { images: false, fileOut: false, videoOut: false, voice: false, quoteOut: false, mergedForwardOut: false }
+
+  /* ---------- A 注册表真接生产 ---------- */
+  console.log('[A] 注册表真接生产（bootstrap 注册能力、命令走注册表）')
+  {
+    const boot = await import('../core/bootstrap.js')
+    let r = null
+    try {
+      r = await boot.bootstrap({ cfg: { transport: { qq: { url: '' } }, work: {} } })
+      line(r.ok === true, 'bootstrap 起来（不连 QQ）', (r.problems ?? []).join(';') || 'ok')
+      const capStarted = (r.started ?? []).filter((s) => String(s).startsWith('capability:'))
+      line(capStarted.length === 4, 'started 里记了四个 capability', capStarted.join(','))
+
+      const ids = reg.listCapabilities().map((c) => c.id)
+      line(['画', '画状态', '画历史', '语音'].every((id) => ids.includes(id)), '四个能力都进了注册表', ids.join(','))
+
+      const v = await cmd.dispatch({ ev: { text: '#语音 在吗', who: 'u47' }, cfg: { scope: { enforce: false } } })
+      line(v.ok === true && v.voice === '在吗' && String(v.say ?? '') === '', '#语音 走注册表回来（say 空、voice 有）', JSON.stringify(v))
+
+      const bad = await reg.runCapability('画', { text: '' }, { cfg: {} })
+      line(bad.ok === false && bad.code === 'bad_request', '#画 没说要画什么：明确 bad_request', JSON.stringify(bad))
+
+      reg.unregisterCapability('语音')
+      const gone = await cmd.dispatch({ ev: { text: '#语音 在吗', who: 'u47' }, cfg: { scope: { enforce: false } } })
+      line(
+        gone.ok === false && gone.code === 'not_configured' && /还没接上/.test(String(gone.say ?? '')),
+        '能力没注册：明说没接上（不是假装发了）',
+        JSON.stringify(gone),
+      )
+    } finally {
+      if (r?.stop) await r.stop().catch(() => {})
+    }
+    const after = reg.listCapabilities().map((c) => c.id)
+    line(!after.includes('画') && !after.includes('语音'), 'stop 把能力从单例注册表摘干净（重启不残留）', after.join(','))
+  }
+
+  /* ---------- B 降级纯函数 ---------- */
+  console.log('[B] 发之前按通道能力降级（degrade 纯函数）')
+  {
+    const full = { images: true, fileOut: true, videoOut: true, voice: true, quoteOut: true, mergedForwardOut: true }
+    const inRep = {
+      text: '在的',
+      voice: '哈喽',
+      media: [{ kind: 'image', file: 'a.png' }, { kind: 'file', file: 'b.pdf' }],
+      replyTo: { id: 1 },
+      forwardNodes: [{ x: 1 }],
+    }
+    const pass = outbound.degrade(inRep, full)
+    line(
+      pass.dropped.length === 0 && JSON.stringify(pass.reply) === JSON.stringify(inRep),
+      '能力全开：原样发',
+      JSON.stringify(pass.reply),
+    )
+
+    const vOnly = outbound.degrade({ voice: '嗨' }, capsOff)
+    line(
+      vOnly.reply.voice === null && /发不了语音/.test(String(vOnly.reply.text ?? '')),
+      '只有语音、通道不会念：补一句人话（不是空回复）',
+      JSON.stringify(vOnly.reply),
+    )
+
+    const vText = outbound.degrade({ text: '在的', voice: '嗨' }, capsOff)
+    line(vText.reply.voice === null && vText.reply.text === '在的', '有文字时摘掉语音不改文字', JSON.stringify(vText.reply))
+
+    const img = outbound.degrade(
+      { text: '收到', media: [{ kind: 'image', file: 'a.png' }, { kind: 'file', file: 'b.pdf' }] },
+      { images: false, fileOut: true },
+    )
+    line(
+      img.reply.media.length === 1 &&
+        img.reply.media[0].kind === 'file' &&
+        /发不了图/.test(String(img.reply.text ?? '')),
+      '图摘掉、文件留下，文字说清少了什么',
+      JSON.stringify(img.reply),
+    )
+
+    const allMedia = outbound.degrade(
+      { text: '收到', media: [{ kind: 'image', file: 'a' }, { kind: 'file', file: 'b' }, { kind: 'video', file: 'c' }] },
+      capsOff,
+    )
+    line(
+      allMedia.reply.media.length === 0 &&
+        /发不了图/.test(allMedia.reply.text) &&
+        /发不了文件/.test(allMedia.reply.text) &&
+        /发不了视频/.test(allMedia.reply.text),
+      '三种媒体都发不了：各自说明',
+      allMedia.reply.text,
+    )
+
+    const unk = outbound.degrade({ text: 'x', media: [{ kind: 'sticker', file: 's' }] }, capsOff)
+    line(unk.reply.media.length === 1 && unk.dropped.length === 0, '不认识的媒体种类原样保留（不瞎丢）', JSON.stringify(unk.reply))
+
+    const q = outbound.degrade({ text: 'x', replyTo: { id: 2 }, forwardNodes: [{ y: 2 }] }, capsOff)
+    line(q.reply.replyTo === null && q.reply.forwardNodes === null, '引用/合并转发：不支持就不带', JSON.stringify(q.reply))
+
+    line(inRep.media.length === 2 && inRep.voice === '哈喽', '不改入参（回复对象可能还被审计读着）', JSON.stringify({ media: inRep.media.length, voice: inRep.voice }))
+  }
+
+  /* ---------- C 端到端：假通道注册 → 取能力 → 降级 → 发出去 ---------- */
+  console.log('[C] 端到端：假通道注册 → 取能力 → 降级 → 发出去的已经是降级后的')
+  {
+    const { createHash } = await import('node:crypto')
+    const { join: pjoin } = await import('node:path')
+    const coreDir = fileURLToPath(new URL('../core/', import.meta.url))
+    const files = []
+    const walkDir = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = pjoin(d, e.name)
+        if (e.isDirectory()) walkDir(p)
+        else if (p.endsWith('.js')) files.push(p)
+      }
+    }
+    walkDir(coreDir)
+    files.push(fileURLToPath(new URL('../index.js', import.meta.url)))
+    files.push(fileURLToPath(new URL('../capability/builtin.js', import.meta.url)))
+    const sha = () => {
+      const h = createHash('sha256')
+      for (const f of [...files].sort()) h.update(fs.readFileSync(f))
+      return h.digest('hex')
+    }
+    const before = sha()
+
+    const probe = createFakeChannel({ channel: 'probe47' })
+    reg.registerChannel(probe)
+    const caps = outbound.capsOf({ channel: 'probe47', scope: 'group:c47', text: 'x' })
+    line(caps.voice === false && caps.images === false, 'capsOf 从注册表拿到 probe47 的保守能力', JSON.stringify(caps))
+
+    const dg = outbound.degrade({ text: '收到', voice: '好呀', media: [{ kind: 'image', file: 'p.png' }] }, caps)
+    await probe.outbound(dg.reply)
+    const got = probe.sent.at(-1)
+    line(
+      Boolean(got) &&
+        got.voice == null &&
+        got.media.length === 0 &&
+        /收到/.test(String(got.text ?? '')) &&
+        /发不了图/.test(String(got.text ?? '')),
+      '发出去的是降级后的回复（图没了、文字说清了）',
+      JSON.stringify(got),
+    )
+
+    line(Object.keys(outbound.capsOf({ channel: 'nope47' })).length === 0, '未注册通道按「什么都不会」处理（宁降级不误发）')
+    line(sha() === before, '注册 probe47 不改任何生产文件指纹')
+    line(
+      !files.map((f) => fs.readFileSync(f, 'utf8')).join('\n').includes('probe47'),
+      '生产源码里没有测试专用通道名（没为测试开后门）',
+    )
+    reg.unregisterChannel('probe47')
+  }
+
+  /* ---------- D 门禁变异负控 ---------- */
+  console.log('[D] 门禁变异负控（G6/G7/G8 该红的时候真红）')
+  {
+    const { createRequire } = await import('node:module')
+    const { join: pjoin } = await import('node:path')
+    const require = createRequire(import.meta.url)
+    const gate = require('../docs/gate.cjs')
+    const src = {
+      bootstrap: fs.readFileSync(fileURLToPath(new URL('../core/bootstrap.js', import.meta.url)), 'utf8'),
+      outbound: fs.readFileSync(fileURLToPath(new URL('../core/outbound.js', import.meta.url)), 'utf8'),
+      index: fs.readFileSync(fileURLToPath(new URL('../index.js', import.meta.url)), 'utf8'),
+    }
+    const put = (root, relPath, text) => {
+      const p = pjoin(root, relPath)
+      fs.mkdirSync(pjoin(p, '..'), { recursive: true })
+      fs.writeFileSync(p, text)
+    }
+    const mk = (name, over = {}) => {
+      const root = pjoin(TMP, `gate-fakeroot-${name}`)
+      put(root, 'core/bootstrap.js', over.bootstrap ?? src.bootstrap)
+      put(root, 'core/outbound.js', over.outbound ?? src.outbound)
+      put(root, 'index.js', over.index ?? src.index)
+      return root
+    }
+    const base = mk('base')
+    line(
+      gate.checkG6(base) === true && gate.checkG7(base) === true && gate.checkG8(base) === true,
+      '基线副本：G6/G7/G8 全绿',
+      '',
+    )
+
+    const g6 = mk('g6', { bootstrap: src.bootstrap.replace('registerCapability(entry)', 'registerCapabilityX(entry)') })
+    line(gate.checkG6(g6) === false, '变异：bootstrap 删掉 registerCapability 调用 → G6 红')
+
+    const g7 = mk('g7', { bootstrap: src.bootstrap + "\nexport function oops(x) { return String(x).startsWith('group:'); }\n" })
+    line(gate.checkG7(g7) === false, '变异：core 里按 group: 前缀猜场景 → G7 红')
+
+    const g7raw = mk('g7raw', { bootstrap: src.bootstrap + "\nexport function oopsRaw(ev) { return ev.raw; }\n" })
+    line(gate.checkG7(g7raw) === false, '变异：core 里读 Event.raw → G7 红')
+
+    const g8 = mk('g8', { outbound: src.outbound.split('（这边发不了图）').join('') })
+    line(gate.checkG8(g8) === false, '变异：outbound 去掉「发不了图」→ G8 红')
+  }
+
+  if (all) console.log('[汇总] 阶段 7 全部通过')
+  else console.log('[汇总] 阶段 7 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -6522,6 +6739,8 @@ const mode = process.argv.includes('--smoke')
                                           ? 'stage45'
                                           : process.argv.includes('--stage46')
                                             ? 'stage46'
+                                            : process.argv.includes('--stage47')
+                                              ? 'stage47'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6570,6 +6789,7 @@ const mode = process.argv.includes('--smoke')
     if (mode === 'stage44') ok = (await stage44Test()) && ok
   if (mode === 'stage45') ok = (await stage45Test()) && ok
   if (mode === 'stage46') ok = (await stage46Test()) && ok
+  if (mode === 'stage47') ok = (await stage47Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

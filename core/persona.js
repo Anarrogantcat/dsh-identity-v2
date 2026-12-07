@@ -11,6 +11,8 @@
  *   这里：底线段先扣，不参与截断；砍的顺序是「情绪 → 生长 → 内核举例」，底线永不砍
  */
 
+import { sceneOf } from './event.js'
+
 /** L1 底座：从旧库 lib/identity.js 的 KERNEL 搬过来，一个字不重写。 */
 export const KERNEL = Object.freeze({
   name: '大肥鱼',
@@ -165,7 +167,7 @@ export function kernelText(kernel = KERNEL) {
  * @returns {{ok:boolean, data:{text:string, used:number, kept:string[], dropped:string[], boundariesIntact:boolean}}}
  */
 export function buildPersona(opts = {}) {
-  const scene = opts.scene ?? sceneFromScope(opts.scope)
+  const scene = opts.scene ?? sceneOf(opts.scope)
   const budget = clampBudget(opts.budget)
   const kernel = opts.kernel ?? KERNEL
 
@@ -389,13 +391,6 @@ function clampBudget(n) {
   const v = Number(n)
   if (!Number.isFinite(v)) return 1400
   return Math.max(200, Math.min(4000, Math.floor(v)))
-}
-
-function sceneFromScope(scope) {
-  const s = String(scope ?? '')
-  if (s.startsWith('group:')) return 'group'
-  if (s.startsWith('dm:')) return 'c2c'
-  return 'web'
 }
 
 /** 从自定义 baseText 里抠出「底线」段；抠不到就用内置的 */

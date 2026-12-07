@@ -8,6 +8,8 @@
  * 原则：宁可多脱，不可漏脱。
  */
 
+import { sceneOf } from '../event.js'
+
 /** 凭据类键名（大小写不敏感） */
 const CRED_KEYS = [
   'apikey', 'api_key', 'token', 'access_token', 'refresh_token',
@@ -109,7 +111,7 @@ export function digestPrivate(text) {
  * @param {string} scope
  */
 export function privateRecord(text, scope) {
-  const isDm = typeof scope === 'string' && scope.startsWith('dm:')
+  const isDm = sceneOf(scope) === 'c2c'
   if (!isDm) return { text: redactText(text) }
   return digestPrivate(text)
 }

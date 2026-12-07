@@ -22,7 +22,7 @@ import * as mood from './mood.js'
 import * as memory from './memory.js'
 import * as traits from './traits.js'
 import * as promise from './promise.js'
-import { registerChannel, registerSource } from './registry.js'
+import { registerChannel, registerSource, registerCapability, unregisterCapability } from './registry.js'
 
 /**
  * 最近一次 QQ 传输状态。
@@ -132,6 +132,27 @@ export async function bootstrap(opts = {}) {
     else problems.push(`busyguard 未注册：${r.error}`)
   } catch (err) {
     problems.push(`busyguard 加载失败：${String(err?.message ?? err)}`)
+  }
+
+  // ---- 2.5 能力注册 ----
+  // 命令层只说「我要画」，注册表负责找谁跑。
+  // 这里必须**动态** import：core 静态依赖 capability/ 会被 G7 判红 ——
+  // core 认识的是「能力」这个概念，不认识 draw/ComfyUI。
+  const capabilityIds = []
+  try {
+    const { capabilityEntries } = await import('../capability/builtin.js')
+    const entries = typeof capabilityEntries === 'function' ? capabilityEntries() : []
+    for (const entry of entries) {
+      const r = registerCapability(entry)
+      if (r.ok) {
+        capabilityIds.push(entry.id)
+        started.push(`capability:${entry.id}`)
+      } else {
+        problems.push(`能力 ${entry.id} 未注册：${r.error}`)
+      }
+    }
+  } catch (err) {
+    problems.push(`能力层加载失败：${String(err?.message ?? err)}`)
   }
 
   // ---- 3 QQ 连接 ----
@@ -318,6 +339,9 @@ export async function bootstrap(opts = {}) {
         reg.unregisterChannel?.('qq')
         // 只摘真正登记过的源：getSource 顺带当「在不在」的判据，摘不存在的反而是噪声
         if (reg.getSource?.('busyguard')) reg.unregisterSource?.('busyguard')
+        // 能力同理：停一次就摘干净，否则同一个进程里再 bootstrap 会看到上一轮残留
+        // （registry 是模块级单例，测试和重启都吃这个亏）
+        for (const id of capabilityIds) reg.unregisterCapability?.(id)
         void audit('shutdown', {
           queue: queueStats(),
           config: configStats(),

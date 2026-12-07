@@ -14,6 +14,7 @@
 import { dataPath, readJson } from './infra/store.js'
 import { putJson } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
+import { sceneOf } from './event.js'
 
 /** 同类负面情绪至少这么多次，才算「有立场」（v12 §5.2） */
 export const FORM_AT = 3
@@ -166,7 +167,7 @@ export async function correct(opts = {}) {
 export async function isPrivateGroup(scope) {
   const groups = await privateGroups()
   const s = String(scope ?? '')
-  if (!s.startsWith('group:')) return false
+  if (sceneOf(s) !== 'group') return false
   return groups.includes(s.slice('group:'.length))
 }
 

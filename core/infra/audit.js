@@ -13,6 +13,7 @@
  */
 import { dataPath, appendJsonl, readJsonl, readText } from './store.js'
 import { redact, privateRecord } from './redact.js'
+import { sceneOf } from '../event.js'
 
 /** 三个合法分类 */
 export const EVENT_CLASSES = Object.freeze(['state-change', 'decision', 'noise'])
@@ -224,7 +225,7 @@ function scrub(event, data) {
   for (const [k, v] of Object.entries(data)) {
     if (k === 'text' || k === 'content' || k === 'said' || k === 'original') {
       // 原话类字段：私聊只留长度+哈希，群聊脱敏后保留
-      out[k] = typeof v === 'string' && String(data.scope ?? '').startsWith('dm:')
+      out[k] = typeof v === 'string' && sceneOf(data.scope) === 'c2c'
         ? privateRecord(v, data.scope)
         : redact(v)
     } else {

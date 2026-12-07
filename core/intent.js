@@ -15,6 +15,7 @@
  */
 import { INTENT, insertProbability } from './weights.js'
 import * as experience from './experience.js'
+import { sceneOf } from './event.js'
 
 /** 硬信号词（被叫到） */
 const NAME_PATTERNS = [/大肥鱼/, /肥鱼/, /鲸鱼娘/, /鱼鱼/, /小鲸/i]
@@ -127,8 +128,9 @@ function pickTarget(s) {
 export function decide(ev = {}, opts = {}) {
   const text = String(ev.text ?? '')
   const scope = String(ev.scope ?? '')
-  const isDm = scope.startsWith('dm:')
-  const isWeb = scope.startsWith('web:')
+  const scene = sceneOf(scope)
+  const isDm = scene === 'c2c'
+  const isWeb = scene === 'web'
   const relation = RELATIONS.includes(opts.relation) ? opts.relation : 'stranger'
 
   // ---- 硬信号 ----

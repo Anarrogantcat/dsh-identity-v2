@@ -25,6 +25,7 @@ import { dashboardSummary } from './core/dashboard.js'
 import { audit } from './core/infra/audit.js'
 import { dataPath } from './core/infra/store.js'
 import { putJson } from './core/infra/writequeue.js'
+import { capsOf, degrade } from './core/outbound.js'
 
 /**
  * 描述一个 webServer 实例，给诊断用。
@@ -604,7 +605,19 @@ async function handleOne(ev) {
     }
     const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
 
-    const sent = await link.send(r.data, where)
+    // 出站前按通道能力降级（v12 G8）：这条通道不会念语音、发不了图，
+    // 就把那部分换成一句人话，而不是让整条回复在 send 里失败。
+    const dg = degrade(r.data, capsOf(ev))
+    if (dg.dropped.length) {
+      void audit('reply.degraded', {
+        scope: ev.scope,
+        channel: ev.channel ?? '',
+        dropped: dg.dropped.join(','),
+        eventClass: 'noise',
+      })
+    }
+
+    const sent = await link.send(dg.reply, where)
     if (!sent?.ok) {
       logger?.error?.('[identity] 发送失败：', sent?.code, sent?.error)
       void audit('reply.fail', {

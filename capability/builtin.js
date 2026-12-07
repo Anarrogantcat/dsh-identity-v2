@@ -1,0 +1,113 @@
+/**
+ * 内置能力清单：注册表落地（阶段 7）。
+ *
+ * 为什么单独一个文件：
+ *   registry 是「谁在跑」的表，命令层是「用户说了什么」的解析，
+ *   这里负责把两者之间的**具体实现**装进去。
+ *   以前 commands.js 里直接 `await import('../capability/draw.js')`：
+ *   命令层认识 draw、认识 queue，等于把能力实现钉死在命令层 ——
+ *   换模型、换 TTS、加一个「帮我找图」的能力都要改命令层。
+ *
+ * 一条底线：**core 不认识具体能力**。
+ *   · 命令层只拿 id（`画`/`语音`/…）去注册表问「谁负责」；
+ *   · 能力自己知道要用哪个模块、超时多久、失败怎么说。
+ *   · 所以 `capabilityEntries()` 只能被 bootstrap 动态 import，
+ *     core 里出现 `../capability/` 的静态 import 会被 G7 判红。
+ *
+ * id 用用户的命令名而不是实现名：
+ *   `画` 背后今天是 ComfyUI，明天换成别家，命令层一个字都不用动。
+ */
+
+/**
+ * 内置能力条目。每个条目直接喂给 registry.registerCapability。
+ *
+ * run 收到的参数是 `{ cfg, params, logger, llm }`（registry 的契约）：
+ *   · params 里塞的是命令层给的 `{ text, ev, scene }`；
+ *   · registry **不会**替我们传 ev —— 这点踩过，能力里拿不到事件就画不出角色。
+ *
+ * 成功统一返回 `{ ok: true, data }`：
+ *   · `data.say`   —— 直接给人看的一句话；
+ *   · `data.media` —— 图，交给上层发（通道能力不足时由 outbound 降级）；
+ *   · `data.voice` —— 语音文本，合成交给连接层。
+ * 失败返回 `{ ok: false, code, error }`，error 是能直接给人看的原因。
+ *
+ * @returns {Array<object>} registry 能直接注册的条目
+ */
+export function capabilityEntries() {
+  return [
+    {
+      id: '画',
+      provider: 'comfyui',
+      // 生图比普通能力慢得多（排队 + ComfyUI 出图），默认 30s 会误杀
+      timeoutMs: 180_000,
+      async run({ cfg, params }) {
+        const text = String(params?.text ?? '').trim()
+        if (!text) return { ok: false, code: 'bad_request', error: '用法：#画 <想画什么>' }
+
+        // draw 是重模块（ComfyUI 客户端、工作流、LoRA），用到再加载：
+        // 进程起来时不该为「可能一辈子不画图」付这份启动成本。
+        const { draw } = await import('./draw.js')
+        const r = await draw({
+          text,
+          cfg,
+          ev: params?.ev,
+          scene: params?.scene ?? params?.ev?.scene,
+        })
+        if (!r?.ok) {
+          return {
+            ok: false,
+            code: r?.code ?? 'error',
+            error: `画不出来：${r?.error ?? r?.diag?.say ?? '未知原因'}`,
+          }
+        }
+        return {
+          ok: true,
+          data: { say: r.data?.say ?? '画好了。', media: r.data?.media ?? null },
+        }
+      },
+    },
+    {
+      id: '画状态',
+      provider: 'comfyui',
+      async run() {
+        const { status } = await import('./queue.js')
+        const st = typeof status === 'function' ? await status() : null
+        return {
+          ok: true,
+          data: {
+            say: st
+              ? `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}`
+              : '画图队列还没起来。',
+          },
+        }
+      },
+    },
+    {
+      id: '画历史',
+      provider: 'comfyui',
+      async run({ cfg }) {
+        const { history } = await import('./draw.js')
+        const h = typeof history === 'function' ? await history({ cfg, limit: 8 }) : null
+        const items = Array.isArray(h?.data?.items) ? h.data.items : []
+        if (!items.length) return { ok: true, data: { say: '还没画过。' } }
+        const lines = ['最近画过：']
+        for (const [i, it] of items.entries()) {
+          lines.push(
+            `  ${i + 1}. ${String(it.text ?? '').slice(0, 40)}  ${it.at ? new Date(it.at).toLocaleString() : ''}`,
+          )
+        }
+        return { ok: true, data: { say: lines.join('\n') } }
+      },
+    },
+    {
+      id: '语音',
+      provider: 'tts',
+      async run({ params }) {
+        const text = String(params?.text ?? '').trim()
+        if (!text) return { ok: false, code: 'bad_request', error: '用法：#语音 <要念的话>' }
+        // 只回文本：真正的语音合成在连接层（qq-link），核心不碰协议细节。
+        return { ok: true, data: { voice: text } }
+      },
+    },
+  ]
+}
