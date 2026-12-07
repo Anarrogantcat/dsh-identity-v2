@@ -4560,6 +4560,183 @@ export async function stage31Test() {
   return all
 }
 
+/**
+ * 阶段 32 验收：S1「会学习」—— 特征观测的真实链路。
+ *
+ * 守三件事：
+ *   ① 学习发生在真实链路里（不是我拿 observe 直接喂数据 —— 以前 662~689 行就是这么绿的）；
+ *   ② 关系口径真的在判（主人学、陌生人被门槛挡住、认得的人从第一面之后起算）；
+ *   ③ 学到的东西真的进了下一句的人设（persona 生长段）。
+ *
+ * 「情绪参与」也在这里量：观测时必须把当时的七维带进去，权重才不是一条直线。
+ */
+export async function stage32Test() {
+  console.log('\n[阶段 32 验收] S1 人格观测链路')
+  let all = true
+  const traitsMod = await import('../core/traits.js')
+  const mood = await import('../core/mood.js')
+
+  /* ---- 1 主人：三遍同一话题 → primary，且写进下一句的人设 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: { name: 'gen', async generate(req) { seen.push(req); return { text: '嗯' } } },
+    })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g32a', who: 'boss', mentionsMe: true }
+      for (let i = 0; i < 3; i++) await h.feed(`大肥鱼 今晚一起打本吗，我排位掉了${i}星`, where)
+
+      const items = (await traitsMod.all()).data.items
+      all = line(items.length === 1, '同话题只长一条特征（不按句数刷条目）', `items=${items.length}`) && all
+      const it = items[0] ?? {}
+      all = line(it.topic === '游戏' && it.source === 'chat', '来源/话题记对了', `${it.source}/${it.topic}`) && all
+      all = line(it.count === 3 && it.status === 'primary', '主人说三遍 → primary', `${it.count}/${it.status}`) && all
+      all = line(it.weight >= 0.75, '权重到门槛（≥0.75）', String(it.weight)) && all
+      all = line(
+        typeof it.quote === 'string' && it.quote.length >= 4 && it.quote.includes('打本'),
+        '证据留的是原话（不是模型编的）',
+        it.quote,
+      ) && all
+      all = line(it.judgment === '' && it.confidence === null, 'S1 不下判断（judgment 空、confidence 空）') && all
+      all = line(
+        Array.isArray(it.days) && it.days.length === 1 && /^\d{4}-\d{2}-\d{2}$/.test(it.days[0]),
+        '有「哪天说过」的记录',
+        JSON.stringify(it.days),
+      ) && all
+
+      const prim = (await traitsMod.primary()).data
+      all = line(prim.length === 1 && prim[0].trait === '爱聊「游戏」', 'primary 转成人话', prim[0]?.trait) && all
+
+      // 第 3 句升级发生在回复之后，所以生长段要看第 4 句的人设
+      await h.feed('大肥鱼 打本去', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(
+        sys.includes('我确定的事') && sys.includes('爱聊「游戏」'),
+        '下一句的人设里长出「我确定的事」',
+        sys.split('\n').filter((l) => l.includes('爱聊')).join(),
+      ) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 2 负控：第一次来的人不算 ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      const r = await h.feed('大肥鱼 今晚打本吗', { groupId: 'g32b', who: 'u-unknown', mentionsMe: true })
+      all = line(r.event?.relation === 'stranger', '第一次来的人判成陌生人', r.event?.relation) && all
+      all = line((await traitsMod.all()).data.items.length === 0, '陌生人不写特征（权重到不了门槛就不落盘）') && all
+      all = line(Boolean(r.reply?.text), '陌生人照样有回话（观测不挡回复）', r.reply?.text) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 3 关系口径：认得的人从第二面起算 familiar ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      const where = { groupId: 'g32c', who: 'u1', mentionsMe: true }
+      const r1 = await h.feed('大肥鱼 在吗', where)
+      const r2 = await h.feed('大肥鱼 今晚打本吗', where)
+      all = line(r1.event?.relation === 'stranger', '第一面是陌生人', r1.event?.relation) && all
+      all = line(r2.event?.relation === 'familiar', '说上话就成「认得」', r2.event?.relation) && all
+      const items = (await traitsMod.all()).data.items
+      all = line(
+        items.length === 1 && items[0].count === 1,
+        '认得的人：从第一面之后开始学（count 从 1 起）',
+        JSON.stringify(items.map((i) => [i.topic, i.count])),
+      ) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 4 门槛：一条不升级；词表外不硬编 ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g32d', who: 'boss', mentionsMe: true }
+      await h.feed('大肥鱼 今天天气不错', where)
+      await h.feed('大肥鱼 今天股票涨了', where)
+      const items = (await traitsMod.all()).data.items
+      const weather = items.find((i) => i.topic === '天气')
+      all = line(items.length === 1, '词表外的话题不硬编（股票不算）', JSON.stringify(items.map((i) => i.topic))) && all
+      all = line(
+        weather?.status === 'candidate' && weather.count === 1,
+        '说一次只是候选，不是 primary',
+        `${weather?.status}/${weather?.count}`,
+      ) && all
+      all = line((await traitsMod.primary()).data.length === 0, '候选不进人设') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 5 情绪参与（①）：观测时真带上七维，权重被情绪放大 ---- */
+  {
+    const seenObs = []
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      const real = await import('../core/traits.js')
+      h.install({
+        traits: {
+          ...real,
+          observe: async (obs) => {
+            seenObs.push(obs)
+            return real.observe(obs)
+          },
+        },
+      })
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g32e', who: 'boss', mentionsMe: true }
+      await h.feed('大肥鱼 谢谢你！这次考了第一，太开心了', where)
+      await h.feed('大肥鱼 今晚打本吗', where)
+
+      const g = (await traitsMod.all()).data.items.find((i) => i.topic === '游戏')
+      const obs = seenObs.find((o) => o.topic === '游戏') ?? {}
+      all = line(
+        obs.seven && typeof obs.seven.joy === 'number',
+        '观测带了当时的七维（不是空对象）',
+        JSON.stringify(obs.seven ?? null),
+      ) && all
+      all = line(obs.seven?.joy > 0.3, '刚被夸过：观测时比默认的 0.3 更高兴', String(obs.seven?.joy)) && all
+      all = line(g && g.raw > 0.5, '情绪参与了权重（0.5 → 被放大）', String(g?.raw)) && all
+      const snap = await mood.snapshot()
+      all = line(snap.valence > 0, '当时的效价确实是正的', String(snap.valence)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 6 证据长度 / 跨话题不串 ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g32f', who: 'boss', mentionsMe: true }
+      await h.feed('大肥鱼 ' + '我最近一直在打本，'.repeat(40) + '排位又掉了', where)
+      await h.feed('大肥鱼 你的歌单不错', where)
+      const items = (await traitsMod.all()).data.items
+      const game = items.find((i) => i.topic === '游戏')
+      const music = items.find((i) => i.topic === '音乐')
+      all = line(game?.quote?.length === 200, '证据截断到 200 字（不整段贴回来）', String(game?.quote?.length)) && all
+      all = line(
+        items.length === 2 && game?.count === 1 && music?.count === 1,
+        '两个话题各记一笔（不串）',
+        JSON.stringify(items.map((i) => [i.topic, i.count])),
+      ) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4631,6 +4808,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage30'
                                       : process.argv.includes('--stage31')
                                         ? 'stage31'
+                                      : process.argv.includes('--stage32')
+                                        ? 'stage32'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4664,6 +4843,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage29') ok = (await stage29Test()) && ok
   if (mode === 'stage30') ok = (await stage30Test()) && ok
   if (mode === 'stage31') ok = (await stage31Test()) && ok
+  if (mode === 'stage32') ok = (await stage32Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

@@ -12,7 +12,7 @@
     "check:plan": "node docs/check-plan.cjs",
     "check:draw": "node docs/check-draw-plan.cjs",
     "check:ui": "node docs/check-ui-plan.cjs",
-    "test": "node --test test/",
+    "test": "node --test \"test/**/*.test.mjs\"",
     "smoke": "node test/harness.js --smoke"
   },
   "engines": {

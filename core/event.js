@@ -51,8 +51,12 @@ export function makeEvent(input = {}) {
   if (!SOURCES.includes(source)) {
     return { ok: false, code: 'not_allowed', error: `source 非法：${source}` }
   }
-  const relation = String(input.relation ?? 'stranger')
-  if (!RELATIONS.includes(relation)) {
+  // relation 不在这里默认成 'stranger'：
+  //   通道层的「缺省陌生人」会让 mind 的 1.3 段永远跳过（它只在 relation 为空时真算），
+  //   结果 主人/认得的人 永远推不出来 —— 记忆的 pinned、情绪的 owner 阈值、人格观测的门槛全都吃不到。
+  //   这里留 null = 「没给」，由 mind 按 主人 > 认得 > 陌生人 推（关系是系统的判断，不是通道的口径）。
+  const relation = input.relation == null ? null : String(input.relation)
+  if (relation != null && !RELATIONS.includes(relation)) {
     return { ok: false, code: 'not_allowed', error: `relation 非法：${relation}` }
   }
 

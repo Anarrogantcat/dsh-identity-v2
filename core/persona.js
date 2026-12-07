@@ -277,26 +277,30 @@ function fit(text, cap) {
 
 /**
  * 生长段：durable 常驻（肯定语气），tentative 挑几条（犹豫语气）。
+ *
+ * 2026-12-07（S1-b）：以前只认 trait/text，traits 模块的条目字段是 topic，
+ * 于是生长段只剩一个标题「我确定的事：」、零条内容 —— 静默的空段。
+ * 现在认 trait/text/topic；并且**没有内容就不输出标题**。
  */
 function buildGrowth(traits) {
   if (!traits) return ''
   const durable = Array.isArray(traits.durable) ? traits.durable : []
   const tentative = Array.isArray(traits.tentative) ? traits.tentative : []
+  const textOf = (t) => (typeof t === 'string' ? t : t?.trait ?? t?.text ?? t?.topic ?? '')
   const lines = []
-  if (durable.length) {
+
+  const durableText = durable.map(textOf).filter(Boolean).slice(0, 12)
+  if (durableText.length) {
     lines.push('我确定的事：')
-    for (const t of durable.slice(0, 12)) {
-      const text = typeof t === 'string' ? t : t?.trait ?? t?.text ?? ''
-      if (text) lines.push('- ' + text)
-    }
+    for (const text of durableText) lines.push('- ' + text)
   }
-  if (tentative.length) {
+
+  const tentativeText = tentative.map(textOf).filter(Boolean).slice(0, 5)
+  if (tentativeText.length) {
     lines.push('我好像……还没太想明白：')
-    for (const t of tentative.slice(0, 5)) {
-      const text = typeof t === 'string' ? t : t?.trait ?? t?.text ?? ''
-      if (text) lines.push('- ' + text + '（不太确定）')
-    }
+    for (const text of tentativeText) lines.push('- ' + text + '（不太确定）')
   }
+
   return lines.join('\n')
 }
 

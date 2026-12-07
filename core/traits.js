@@ -55,10 +55,24 @@ function keyOf(source, topic) {
   return `${source}::${String(topic ?? '').trim().toLowerCase()}`
 }
 
+/** 观测发生在哪一天（UTC 日期）。用来数「不同的天」——条件 ④ 时间间隔的证据 */
+function noteDay(days, at) {
+  const d = new Date(at).toISOString().slice(0, 10)
+  const arr = Array.isArray(days) ? days.slice() : []
+  if (!arr.includes(d)) arr.push(d)
+  return arr.slice(-30)
+}
+
 /**
  * 观测到一次行为。这是唯一的写入入口。
  *
- * @param {{source:string, topic?:string, relation?:string, seven?:object, at?:number}} obs
+ * 阶段 1 补上留痕（requirements §六 ③）：
+ *   quote   —— 她听到的原话（证据，能被推翻时用来对账）
+ *   judgment—— 她对这件事的判断（阶段 1 留空，模型侧判断归阶段 4/6）
+ *   days    —— 出现过这个行为的日期（最多留 30 天）
+ *
+ * @param {{source:string, topic?:string, relation?:string, seven?:object, at?:number,
+ *          quote?:string, judgment?:string, confidence?:number}} obs
  */
 export async function observe(obs = {}) {
   const source = String(obs.source ?? '')
@@ -67,6 +81,9 @@ export async function observe(obs = {}) {
   }
   const topic = String(obs.topic ?? '').trim()
   const at = Number(obs.at) || Date.now()
+  const quote = String(obs.quote ?? '').trim().slice(0, 200)
+  const judgment = String(obs.judgment ?? '').trim().slice(0, 200)
+  const confidence = Number.isFinite(obs.confidence) ? obs.confidence : null
   const state = await load()
   const k = keyOf(source, topic)
 
@@ -80,12 +97,25 @@ export async function observe(obs = {}) {
       status: 'candidate', // candidate | primary | dropped
       firstAt: at,
       lastAt: at,
+      quote: '',
+      firstQuote: '',
+      judgment: '',
+      confidence: null,
+      days: [],
     }
     state.items.push(item)
   }
 
   item.count += 1
   item.lastAt = at
+  // 证据：最近一次原话 + 第一次原话都留着（推翻时能追到源头）
+  if (quote) {
+    if (!item.firstQuote) item.firstQuote = quote
+    item.quote = quote
+  }
+  if (judgment) item.judgment = judgment
+  if (confidence != null) item.confidence = confidence
+  item.days = noteDay(item.days, at)
 
   const days = Math.max(0, (at - item.firstAt) / 86400_000)
   const { drop, w, raw } = weights.traitWeight({
@@ -135,6 +165,14 @@ export async function observe(obs = {}) {
   return { ok: true, data: { dropped: false, action, weight: w, raw, item } }
 }
 
+/** 一条特征→人设里的一句话（显示串放这里，persona 保持通用） */
+function traitText(t) {
+  const label = SOURCE_LABEL[t.source] ?? ''
+  const topic = String(t.topic ?? '').trim()
+  if (!topic) return label
+  return `${label}「${topic}」`
+}
+
 /** 只取已立住的特征（进人设用） */
 export async function primary(limit = 8) {
   const state = await load()
@@ -142,6 +180,8 @@ export async function primary(limit = 8) {
     .filter((t) => t.status === 'primary')
     .sort((a, b) => b.weight - a.weight)
     .slice(0, limit)
+    // trait 是给人设渲染用的显示串（如「爱聊『游戏』」）；原始字段一个不动
+    .map((t) => ({ ...t, trait: traitText(t) }))
   return { ok: true, data: items }
 }
 

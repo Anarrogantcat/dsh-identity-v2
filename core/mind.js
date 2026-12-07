@@ -26,6 +26,7 @@ import * as voice from './voice.js'
 import * as commands from './commands.js'
 import * as vitality from './vitality.js'
 import { isDrawRequest } from './intent.js'
+import { topicOf } from './topic.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
@@ -648,6 +649,34 @@ async function handleInner(raw, opts = {}) {
     await impl.experience.record({ scope: ev.scope, who: 'self', text: outText, mine: true, at })
   } catch {
     /* ignore */
+  }
+
+  // 8.5) 人格观测：这是 traits.observe 唯一的**生产**入口（S1-a）。
+  //      以前只写体验、不写特征 —— traits.json 永远是空的，所以「会学习」是假的。
+  //      三条口径：
+  //        · 陌生人不学：0.5×0.25×2×2 = 0.5 < PROMOTE_AT(0.75)，学了也立不住；
+  //          不写盘就不会让陌生人刷出候选条目。关系由 relationOf 判，不靠猜。
+  //        · 只认封闭词表内的话题（core/topic.js），词表外不硬编。
+  //        · 失败不挡回话：观测是旁路，不许把一次回话带崩。
+  try {
+    if (ev.text && ev.relation !== 'stranger') {
+      const cand = topicOf(ev.text)
+      if (cand) {
+        const snap = await impl.mood.snapshot?.({ now: at })
+        // snapshot 有裸对象和 {ok,data} 两种返回形状（阶段 0~4 一路改过），两种都认
+        const seven = snap?.seven ?? snap?.data?.seven ?? {}
+        await impl.traits.observe?.({
+          source: 'chat',
+          topic: cand.topic,
+          quote: cand.quote,
+          relation: ev.relation,
+          seven,
+          at,
+        })
+      }
+    }
+  } catch {
+    /* 观测坏了不影响这次回话 */
   }
 
   void audit('reply.out', {

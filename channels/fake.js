@@ -42,7 +42,7 @@ export function createFakeChannel(opts = {}) {
         userId: raw.userId,
         sessionId: raw.sessionId,
         who: raw.who ?? null,
-        relation: raw.relation ?? 'stranger',
+        relation: raw.relation ?? null,
         text: raw.text ?? '',
         media: raw.media ?? [],
         quote: raw.quote ?? null,
@@ -79,7 +79,7 @@ export function createFakeChannel(opts = {}) {
     return adapter.inbound({
       text: String(text),
       who: where.who ?? `u${seq}`,
-      relation: where.relation ?? 'stranger',
+      relation: where.relation ?? null,
       groupId: where.groupId,
       userId: where.userId,
       sessionId: where.sessionId,
