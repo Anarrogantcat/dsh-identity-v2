@@ -250,7 +250,10 @@ export function toChannelEvent(raw = {}) {
     return { ok: false, code: 'not_allowed', error: '算不出 scope' }
   }
 
-  return toEvent({ ...p, scope })
+  // 适配器算好 scene 与能力声明（阶段 0 任务 3 / A1'）：
+  // 群消息 scene='group'、私聊 scene='c2c'；能力表随事件带走，核心不猜通道。
+  const scene = p.channel === 'qq-group' ? 'group' : 'c2c'
+  return toEvent({ ...p, scope, scene, channelCaps: capabilities })
 }
 
 /**

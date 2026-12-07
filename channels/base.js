@@ -12,7 +12,7 @@
  *     outbound(reply) → Promise<void>
  *   }
  */
-import { makeEvent, sceneOf } from '../core/event.js'
+import { makeEvent } from '../core/event.js'
 
 /** 声明一个通道需要实现什么（校验用） */
 export const CONTRACT = Object.freeze({
@@ -84,6 +84,10 @@ export function toEvent(raw = {}) {
     media: raw.media ?? [],
     quote: raw.quote ?? null,
     raw: raw.raw ?? null,
+    // 通道能力与 scene：适配器算好、显式带下去（阶段 0 任务 3 / A1'）。
+    // 不在这里带，核心只能靠 scope 猜 scene，能力表核心永远读不到。
+    channelCaps: raw.channelCaps ?? {},
+    scene: raw.scene,
     // 意图判断的两个硬信号必须带下去。
     // 早期版本的 toEvent 不认识这两个字段，于是它们到核心就没了，
     // 表现成「明明 @ 了却不回」—— 静默丢字段比报错更难查。
@@ -95,8 +99,7 @@ export function toEvent(raw = {}) {
     inListedGroup: raw.inListedGroup === true,
   })
   if (!made.ok) return made
-  // scene 由 scope 推出，这里确保一致
-  made.data.scene = raw.scene ?? sceneOf(made.data.scope)
+  // scene 已由 makeEvent 按 raw.scene ?? sceneOf(scope) 定好，不再覆盖。
   return made
 }
 

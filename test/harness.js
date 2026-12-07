@@ -979,9 +979,31 @@ export async function stage6Test() {
     all = line(g.ok && g.data.scope === 'group:12345', '群消息 scope = group:12345', g.data?.scope) && all
     all = line(g.ok && g.data.scene === 'group', 'scene 由 scope 推出', g.data?.scene) && all
 
+    // 2b 能力声明 + scene 可传入（阶段 0 任务 3 / A1'）
+    all = line(
+      g.ok && g.data.channelCaps?.images === true,
+      '通道能力带进事件（images）',
+      JSON.stringify(g.data?.channelCaps),
+    ) && all
+    const { makeEvent } = await import('../core/event.js')
+    const over = makeEvent({ scope: 'group:1', scene: 'c2c', channelCaps: { images: true } })
+    all = line(over.ok && over.data.scene === 'c2c', 'makeEvent 用传入的 scene', over.data?.scene) && all
+    all = line(
+      over.ok && over.data.channelCaps?.images === true,
+      'makeEvent 用传入的 channelCaps',
+      JSON.stringify(over.data?.channelCaps),
+    ) && all
+    const noCaps = makeEvent({ scope: 'web:1' })
+    all = line(
+      noCaps.ok && JSON.stringify(noCaps.data.channelCaps) === '{}',
+      '没声明能力时 channelCaps = {}',
+      JSON.stringify(noCaps.data?.channelCaps),
+    ) && all
+
     // 3 私聊 → dm:<用户号>
     const d = qq.toChannelEvent({ message_type: 'private', user_id: 678, message: '你好' })
     all = line(d.ok && d.data.scope === 'dm:678', '私聊 scope = dm:678', d.data?.scope) && all
+    all = line(d.ok && d.data.scene === 'c2c', '私聊 scene 由适配器给成 c2c', d.data?.scene) && all
 
     // 4 @ 她能识出来
     const at = qq.toChannelEvent({

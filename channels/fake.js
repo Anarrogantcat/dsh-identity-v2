@@ -47,6 +47,10 @@ export function createFakeChannel(opts = {}) {
         media: raw.media ?? [],
         quote: raw.quote ?? null,
         raw: raw.raw ?? null,
+        // 假通道也声明能力、也带 scene（阶段 0 任务 3 / A1'）：
+        // 少了这两样，测试里的 Event 和真通道的 Event 就不是一个形状。
+        channelCaps: adapter.capabilities,
+        scene: raw.scene,
       })
       if (!made.ok) return null
       return made.data

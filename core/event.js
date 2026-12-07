@@ -63,8 +63,14 @@ export function makeEvent(input = {}) {
       at: Number(input.at) || Date.now(),
       source,
       channel: String(input.channel ?? 'unknown'),
+      // 通道能力声明（阶段 0 任务 3 / A1'）：这条来路能干什么。
+      // 只在 Event 上带一份快照，core 不反查通道表 —— 加通道仍是加字符串。
+      channelCaps:
+        input.channelCaps && typeof input.channelCaps === 'object' ? { ...input.channelCaps } : {},
       scope,
-      scene: sceneOf(scope),
+      // scene 优先用适配器传入的（适配器知道这条消息的来路），
+      // 没传才按 scope 推 —— scope 推不出来「qq 群里的私聊」这种细活。
+      scene: input.scene ?? sceneOf(scope),
       who: input.who == null ? null : String(input.who),
       relation,
       text: String(input.text ?? ''),
