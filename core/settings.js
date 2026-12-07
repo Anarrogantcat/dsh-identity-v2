@@ -25,7 +25,7 @@ import { EFFORTS } from '../llm/effort.js'
  *   string  单行文本，可带 maxLen
  *   text    多行文本，可带 maxLen
  */
-export const TYPES = Object.freeze(['number', 'bool', 'enum', 'string', 'text', 'list', 'rules', 'map'])
+export const TYPES = Object.freeze(['number', 'bool', 'enum', 'string', 'text', 'list', 'rules', 'map', 'lora'])
 
 /** 分组顺序即界面顺序 */
 export const GROUPS = Object.freeze([
@@ -162,6 +162,22 @@ export const SCHEMA = Object.freeze([
     type: 'string',
     label: '动漫分支底模',
     hint: 'anime 出口用的底模，名字要和 ComfyUI 里一致',
+    maxLen: 200,
+  },
+  {
+    id: 'draw.animeModel',
+    group: 'draw',
+    type: 'enum',
+    label: '动漫底模',
+    hint: 'redmix = RedMix + 动漫风格条（37-43s，默认）；dedicated = 旧 krea2_turbo_anime 模板（≈100s，纯平涂 2D）',
+    options: ['redmix', 'dedicated'],
+  },
+  {
+    id: 'draw.animeStyleLora',
+    group: 'draw',
+    type: 'lora',
+    label: '动漫风格条',
+    hint: '写 文件名@强度，画动漫/轻小说时自动追加；默认 krea2-masterpieces-v51.safetensors@1.5，想平涂改成 Flat_anime_Krea_@.safetensors@0.6',
     maxLen: 200,
   },
   {
@@ -631,6 +647,41 @@ export function coerce(field, raw) {
     return { ok: true, value: rules }
   }
 
+  // 单条 LoRA：`文件名@强度`，也接受已解析的 {name, strength}（动漫风格条用）。
+  if (type === 'lora') {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const name = String(raw.name ?? '').trim()
+      const strength = Number(raw.strength ?? 1)
+      if (!name) return { ok: false, error: `${field.label} 缺文件名` }
+      if (!/\.(safetensors|pt|ckpt|bin)$/i.test(name)) {
+        return { ok: false, error: `${field.label} 要带扩展名（.safetensors）` }
+      }
+      if (name.length > (field.maxLen ?? 200)) return { ok: false, error: `${field.label} 文件名太长` }
+      if (!Number.isFinite(strength) || strength < 0 || strength > 2) {
+        return { ok: false, error: `${field.label} 强度要 0~2` }
+      }
+      return { ok: true, value: { name, strength } }
+    }
+    const s = String(raw ?? '').trim()
+    if (!s) return { ok: false, error: `${field.label} 不能为空（要 文件名@强度）` }
+    // 从右往左找「@数字」段：文件名里可能带 @（例如 Flat_anime_Krea_@.safetensors），
+    // 所以不能简单 split('@')。
+    const at = s.lastIndexOf('@')
+    const tail = at > 0 ? s.slice(at + 1) : ''
+    const hasStrength = at > 0 && /^\d+(?:\.\d+)?$/.test(tail)
+    const name = (hasStrength ? s.slice(0, at) : s).trim()
+    if (!name || name === '@') return { ok: false, error: `${field.label} 缺文件名` }
+    if (!/\.(safetensors|pt|ckpt|bin)$/i.test(name)) {
+      return { ok: false, error: `${field.label} 要带扩展名（.safetensors）` }
+    }
+    if (name.length > (field.maxLen ?? 200)) return { ok: false, error: `${field.label} 文件名太长` }
+    const strength = hasStrength ? Number(tail) : 1
+    if (!Number.isFinite(strength) || strength < 0 || strength > 2) {
+      return { ok: false, error: `${field.label} 强度要 0~2` }
+    }
+    return { ok: true, value: { name, strength } }
+  }
+
   // 分支→工作流映射：一行一条 `分支=>相对路径`（也接受已解析的对象）。
   if (type === 'map') {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ok: true, value: raw }
@@ -719,6 +770,9 @@ export function describe(cfg = {}) {
       }
       if (f.type === 'map' && x && typeof x === 'object') {
         return Object.entries(x).map(([k, v]) => `${k}=>${v}`).join('\n')
+      }
+      if (f.type === 'lora' && x && typeof x === 'object') {
+        return x.name ? `${x.name}@${x.strength ?? 1}` : ''
       }
       return x
     }
@@ -821,6 +875,25 @@ export function selfTest() {
     const i = BY_ID['persona.maxChars']
     cases.push({ name: '整数字段拒小数', pass: coerce(i, 1.5).ok === false })
     cases.push({ name: '整数能被字符串形式接受', pass: coerce(i, '2000').ok === true })
+  }
+
+  // 校验：单条 LoRA（动漫风格条）
+  {
+    const f = BY_ID['draw.animeStyleLora']
+    const a = coerce(f, 'krea2-masterpieces-v51.safetensors@1.5')
+    cases.push({
+      name: 'LoRA 设置项认 文件名@强度',
+      pass: a.ok && a.value.name === 'krea2-masterpieces-v51.safetensors' && a.value.strength === 1.5,
+      got: JSON.stringify(a.value ?? a.error),
+    })
+    const b = coerce(f, 'Flat_anime_Krea_@.safetensors@0.6')
+    cases.push({
+      name: '文件名里带 @ 也能解析（从右往左取强度）',
+      pass: b.ok && b.value.name === 'Flat_anime_Krea_@.safetensors' && b.value.strength === 0.6,
+      got: JSON.stringify(b.value ?? b.error),
+    })
+    cases.push({ name: 'LoRA 不带扩展名被拒', pass: coerce(f, 'abc@1').ok === false })
+    cases.push({ name: 'LoRA 强度越界被拒', pass: coerce(f, 'abc.safetensors@3').ok === false })
   }
 
   // 校验：布尔

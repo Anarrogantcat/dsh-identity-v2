@@ -435,10 +435,18 @@ async function drawOnce(input = {}) {
   }
   // 2026-12-08 主人定：RedMix 也画动漫（质量够好就用同一个底模）。
   // 实测 RedMix-fp8 走旧动漫模板（krea2_turbo_anime，8+8 步）要 100s；同底模走 fast 模板
-  // （4 步）+ 动漫风格条只要 37-41s，动漫味和细节都不差。所以动漫/轻小说意图默认改成
+  // （4 步）+ 动漫风格条只要 37-43s，动漫味和细节都不差。所以动漫/轻小说意图默认改成
   // fast 模板，靠 draw.animeStyleLora 追加风格条；draw.animeModel='dedicated' 时保留旧
   // 动漫底模模板；用户自己配了 workflowBranches.anime 的也尊重配置，不覆盖。
-  const animeMode = String(baseDraw.animeModel ?? 'redmix')
+  // 单次覆盖：说「用动漫底模画」这一张走 dedicated、说「用 RedMix 画」这一张走 redmix。
+  const animeMode = String(
+    input.animeModel ??
+      (/动漫底模|专用动漫底模|用动漫模型/.test(text)
+        ? 'dedicated'
+        : /redmix|红混/i.test(text)
+          ? 'redmix'
+          : (baseDraw.animeModel ?? 'redmix')),
+  )
   if (branch === 'anime' && !baseDraw.workflowBranches?.anime && animeMode !== 'dedicated') branch = 'fast'
   const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
@@ -1436,6 +1444,36 @@ export function selfTest() {
       name: 'animeStyleLora 换成 masterpieces 时真的挂上',
       pass: styleDraw.ok === true && JSON.stringify(submitted ?? {}).includes('krea2-masterpieces-v51'),
       got: styleDraw.data?.inject?.loraStrategy,
+    })
+    // 单次覆盖：说「用动漫底模画」就走 dedicated（哪怕配置是 redmix）
+    submitted = null
+    const sayDedicated = await draw({
+      text: '用动漫底模画一张水手服少女',
+      cfg: { draw: { enabled: true } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 11,
+    })
+    cases.push({
+      name: '说「用动漫底模画」→ 走旧动漫模板（dedicated）',
+      pass: sayDedicated.ok === true && sayDedicated.data?.branch === 'anime',
+      got: `branch=${sayDedicated.data?.branch} ${sayDedicated.error ?? ''}`,
+    })
+    // 反向：说「用 RedMix 画」→ 即使配置是 dedicated 也走 fast
+    submitted = null
+    const sayRedmix = await draw({
+      text: '用RedMix画一张动漫风少女',
+      cfg: { draw: { enabled: true, animeModel: 'dedicated' } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 12,
+    })
+    cases.push({
+      name: '说「用 RedMix 画」→ 强制走 fast 模板',
+      pass: sayRedmix.ok === true && sayRedmix.data?.branch === 'fast',
+      got: `branch=${sayRedmix.data?.branch} ${sayRedmix.error ?? ''}`,
     })
 
     /* ---- 7 私聊 ---- */
