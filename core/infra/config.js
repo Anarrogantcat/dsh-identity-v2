@@ -235,9 +235,19 @@ export const DEFAULTS = Object.freeze({
       ],
       // 画她时角色 LoRA 自带画风，风格底子让位，免得 4.85+1 超上限后被静默砍两条
       characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
+      // 提示词自动补的 LoRA 抢额度时，让最低价值的默认先走（不然会被 cap 砍掉 Detailer）
+      autoReplaces: ['photoreal_epoch_10e9.safetensors'],
       // 只在 NSFW 开关打开时追加
       nsfw: [],
     },
+    // 提示词/自然语言自动启用（2026-12-08 主人要求：身材类可共存、按描述自动补）。
+    // when 是正则；lora 可写文件名或 catalog 里的 label；arch 不符（非 krea2）自动忽略。
+    loraRules: [
+      { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },
+      { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
+      { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
+      { when: '胸围|大胸|胸部尺寸', lora: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.3 },
+    ],
     // 排队
     queue: {
       concurrency: 1,
@@ -349,8 +359,18 @@ export async function loadConfig(opts = {}) {
   }
 
   cached = deepMerge(structuredClone(DEFAULTS), data)
-  repairLegacy(cached)
+  const repaired = repairLegacy(cached)
   cachedMtime = mt
+  // 迁移只改内存、不落盘的话，面板与画图会各读各的（用户实测：设置页像是旧的、
+  // 画出来还是单条 photoreal）。修过的形态写回一次，之后读到的就是同一份。
+  if (repaired) {
+    try {
+      writeJsonNow(file, cached)
+      cachedMtime = await mtimeOf(file)
+    } catch {
+      // 写回失败不影响本次使用，下次启动再试
+    }
+  }
   return cached
 }
 

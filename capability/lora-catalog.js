@@ -112,7 +112,7 @@ export function pick(entries, arg) {
  */
 
 const TAGS = [
-  { tag: 'body', re: /胸|臀|体态|身形|腿|腰|腹|bust|breast|butt|hip|body|thigh|waist/i, label: '身体形状' },
+  { tag: 'body', re: /胸|臀|体态|身材|身形|腿|腰|腹|bust|breast|butt|hip|body|thigh|waist/i, label: '身体形状' },
   { tag: 'real', re: /写实|真实|超写实|real|photoreal|photography|snapshot|hyperreal/i, label: '写实画风' },
   { tag: 'anime', re: /动漫|二次元|anime|卡通|chibi|画风/i, label: '动漫画风' },
   { tag: 'upscale', re: /细节|放大|超分|detail|upscal|sharpen|sharp/i, label: '细节/放大' },
@@ -168,4 +168,33 @@ export function checkConflicts(items, entries = null) {
     }
   }
   return { hard, soft }
+}
+
+/**
+ * 按提示词/自然语言自动挑 LoRA。
+ * @param {string} text 用户的画图描述
+ * @param {Array<{when:string,lora:string,strength?:number}>} rules 规则表（when 是正则，lora 是文件名或 label）
+ * @param {Array} entries catalog 条目
+ * @returns {Array<{name:string,strength:number,from:'auto'}>}
+ */
+export function resolveAuto(text, rules = [], entries = []) {
+  const s = String(text ?? '')
+  const out = []
+  for (const r of Array.isArray(rules) ? rules : []) {
+    if (!r || !r.when || !r.lora) continue
+    let hit = false
+    try {
+      hit = new RegExp(String(r.when), 'i').test(s)
+    } catch {
+      hit = s.includes(String(r.when))
+    }
+    if (!hit) continue
+    const e = (Array.isArray(entries) ? entries : []).find(
+      (x) => x && (x.name === r.lora || x.label === r.lora),
+    )
+    if (!e || e.arch !== 'krea2') continue
+    if (out.some((x) => x.name === e.name)) continue
+    out.push({ name: e.name, strength: Number(r.strength) > 0 ? Number(r.strength) : 0.5, from: 'auto' })
+  }
+  return out
 }

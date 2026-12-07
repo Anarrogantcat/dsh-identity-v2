@@ -116,6 +116,11 @@ const HELP_CARDS = Object.freeze({
   '状态': 'status-help.png',
   '诊断': 'status-help.png',
   '排查': 'status-help.png',
+  'lora': 'lora-help.png',
+  'LoRA': 'lora-help.png',
+  '叠层': 'lora-help.png',
+  '画状态': 'draw-help.png',
+  '画历史': 'draw-help.png',
 })
 
 function helpCard(topic = '') {

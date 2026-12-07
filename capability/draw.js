@@ -33,7 +33,7 @@ import { createClient } from './comfy.js'
 import { createQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { merge as mergeLoras } from './loras.js'
-import { readNotes, checkConflicts } from './lora-catalog.js'
+import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lora-catalog.js'
 import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
@@ -338,6 +338,42 @@ async function drawOnce(input = {}) {
     }
   }
 
+  // 提示词自动启用：规则命中 → 追加；同一条不重复；arch 不符自动忽略。
+  let autoLoras = []
+  let catEntries = []
+  try {
+    const rules = Array.isArray(d.loraRules) ? d.loraRules : []
+    if (rules.length) {
+      const cat = await catalog({})
+      catEntries = cat.entries ?? []
+      autoLoras = resolveAuto(input.text ?? '', rules, catEntries).filter(
+        (a) => !overlay.some((x) => x?.name === a.name) && !charLoras.some((x) => x?.name === a.name),
+      )
+      if (autoLoras.length) {
+        void audit('draw.autoLora', {
+          names: autoLoras.map((x) => x.name),
+          strengths: autoLoras.map((x) => x.strength),
+          eventClass: 'decision',
+        })
+      }
+    }
+  } catch {
+    // 规则坏了不影响出图；错误在 draw.loraBad 里另有记录
+  }
+
+  // 提示词自动补抢额度时，先让最低价值的默认让位（默认让 photoreal），别把 Detailer 挤掉
+  // 且：自动补命中「身材类」时，默认的身材条让位（同区域叠两条会放大身体比例/细节，
+  // 用户实测胸乳头被画坏就是两类身材条叠出来的）
+  const autoReplaces = Array.isArray(d.loras?.autoReplaces) ? d.loras.autoReplaces.map(String) : []
+  const autoBodyHit = autoLoras.some((x) => classify(x, catEntries).includes('body'))
+  const panelForMerge = autoLoras.length
+    ? panelDefaults.filter((x) => {
+        if (autoReplaces.includes(String(x?.name ?? ''))) return false
+        if (autoBodyHit && classify(x, catEntries).includes('body')) return false
+        return true
+      })
+    : panelDefaults
+
   const merged = mergeLoras(
     {
       // 角色最高优先级：画她时必须锁形
@@ -346,10 +382,10 @@ async function drawOnce(input = {}) {
       explicit: [...(input.opts?.loras ?? []), ...overlay],
       // 画风自带
       style: input.opts?.styleLoras ?? [],
-      // 面板默认（含皮肤细节那条）
-      panel: panelDefaults,
-      // 身体词自动补（暂未实现，留位置）
-      body: [],
+      // 面板默认（含皮肤细节那条）；自动补命中时让出 autoReplaces 里的低价值项
+      panel: panelForMerge,
+      // 提示词自动补（身材/细节词）
+      body: autoLoras,
     },
     { arch: input.arch ?? d.arch, cfg, archMap: await loadLoraArch() },
   )

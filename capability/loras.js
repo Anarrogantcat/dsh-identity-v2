@@ -25,8 +25,8 @@ export const PRIORITY = Object.freeze({
   character: 1, // 角色，最高，不许被覆盖
   explicit: 2, // 用户显式点名
   style: 3, // 画风自带
-  panel: 4, // 面板默认
-  body: 5, // 身体词自动补
+  body: 4, // 提示词自动补（身材/细节词）——比面板默认更贴近这次描述
+  panel: 5, // 面板默认垫底：额度不够时先让位
 })
 
 /** 默认配额 */

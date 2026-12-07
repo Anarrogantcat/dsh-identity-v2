@@ -6897,6 +6897,7 @@ async function stage48Test() {
     line(dup.hard.some((x) => x.tag === 'duplicate'), '冲突检测：同一条重复 → 硬冲突')
     const twoChar = L.checkConflicts([{ name: 'g.safetensors', label: '角色甲' }, { name: 'h.safetensors', label: '角色乙' }])
     line(twoChar.hard.some((x) => x.tag === 'character'), '冲突检测：两个角色 → 硬冲突')
+    line(L.classify({ name: 'krea2-Cc-天魔-身材.safetensors' }).includes('body'), '身材类被认作身体形状（自动补身材时默认身材条要让位）')
     const helped = await commands.dispatch({ ev: { text: '#画帮助' }, cfg: {} })
     const hp = helped?.media?.[0]?.path ?? ''
     const hpOk = await (await import('node:fs/promises')).access(hp).then(() => true, () => false);
@@ -6906,6 +6907,8 @@ async function stage48Test() {
     line(helpedMain.ok && /help-main\.png$/.test(hm) && (await (await import('node:fs/promises')).access(hm).then(() => true, () => false)), '帮助 → 总帮助图卡', hm)
     const helpedMem = await commands.dispatch({ ev: { text: '#帮助 记忆' }, cfg: {} })
     line(/memory-help\.png$/.test(helpedMem?.media?.[0]?.path ?? ''), '#帮助 记忆 → 记忆图卡')
+    const helpedLora = await commands.dispatch({ ev: { text: '#帮助 lora' }, cfg: {} })
+    line(/lora-help\.png$/.test(helpedLora?.media?.[0]?.path ?? ''), '#帮助 lora → LoRA 图卡')
     const helpedOne = await commands.dispatch({ ev: { text: '#帮助 种子' }, cfg: {} })
     line(!helpedOne.media?.length && /没有这个命令/.test(helpedOne.say), '#帮助 <无图主题> 退化成文字说明')
   }
