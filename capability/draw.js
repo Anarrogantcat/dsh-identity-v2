@@ -147,16 +147,41 @@ export const CANVAS = Object.freeze({
 })
 
 function r32(n) { return Math.max(256, Math.min(2560, Math.round(Number(n) / 32) * 32)) }
-function sized(ratio, longEdge, why) {
+/** 显式像素用 8 的倍数就行（latent 要 /8）：1920x1080 别被 32 取整成 1920x1088 */
+function r8(n) { return Math.max(256, Math.min(2560, Math.round(Number(n) / 8) * 8)) }
+function sized(ratio, longEdge, why, step = 32) {
+  const r = step === 8 ? r8 : r32
   const [a, b] = ratio
   const L = Math.max(512, Math.min(2560, Number(longEdge) || 2048))
-  return { width: r32(a >= b ? L : (L * a) / b), height: r32(b >= a ? L : (L * b) / a), why: why + ` · 长边 ${L}` }
+  return { width: r(a >= b ? L : (L * a) / b), height: r(b >= a ? L : (L * b) / a), why: why + ` · 长边 ${L}` }
 }
 
-/** 判断构图的关键词 */
-const LANDSCAPE_WORDS = ['风景', '全景', '横', '场景', 'landscape', 'background', 'cityscape']
+/** 判断构图的关键词
+ *
+ * 2026-12-08 主人报「2K 电脑壁纸（2560x1440）16:9」出成竖图 —— 自动画布没认出来。
+ * 以前只认「风景/横/场景」这类词，**不认显式像素和比例**，所以「电脑壁纸」「16:9」
+ * 全落进默认 3:4。改成分四层，越靠前越硬：
+ *   1 显式像素（2560x1440 / 1920×1080）
+ *   2 显式比例（16:9 / 21:9 / 9:16 …）
+ *   3 竖屏/横屏这类量词（先判竖，再判横：「手机壁纸」别被「壁纸」带成横图）
+ *   4 构图词（特写 > 方图 > 人像），最后默认竖图
+ */
+const LANDSCAPE_WORDS = ['风景', '全景', '横', '场景', '宽屏', '壁纸', '桌面', '显示器', '横版', '横幅', '海报', 'landscape', 'wallpaper', 'desktop', 'banner', 'cityscape', 'background', 'wide']
+const VERTICAL_WORDS = ['竖屏', '竖版', '竖图', '手机壁纸', '手机屏幕', '书封', '封面竖']
 const SQUARE_WORDS = ['头像', '方图', '正方形', 'avatar', 'icon']
 const PORTRAIT_WORDS = ['立绘', '全身', '半身', '人像', 'portrait', '全身像']
+
+/** 显式比例：先长后短，21:9 别被 16:9 先截走（两者都是独立正则，顺序只影响 why 文案） */
+const RATIO_WORDS = [
+  { re: /(21\s*[:：]\s*9|超宽|带鱼屏|宽银幕|电影画幅)/, ratio: [21, 9], why: '超宽屏' },
+  { re: /(16\s*[:：]\s*9|16比9|一六比九)/, ratio: [16, 9], why: '16:9 横屏' },
+  { re: /(9\s*[:：]\s*16|9比16)/, ratio: [9, 16], why: '9:16 竖屏' },
+  { re: /(4\s*[:：]\s*3|4比3)/, ratio: [4, 3], why: '4:3' },
+  { re: /(3\s*[:：]\s*2|3比2)/, ratio: [3, 2], why: '3:2' },
+  { re: /(3\s*[:：]\s*4|3比4)/, ratio: [3, 4], why: '3:4' },
+  { re: /(2\s*[:：]\s*3|2比3)/, ratio: [2, 3], why: '2:3' },
+  { re: /(1\s*[:：]\s*1|1比1|正方形)/, ratio: [1, 1], why: '1:1 方图' },
+]
 
 /**
  * 猜画布。猜不出就给默认，并说明理由。
@@ -173,7 +198,23 @@ export function pickCanvas(text, override = {}) {
   const wants1k = /(1k|1Ｋ|1024|小图|草稿|低分辨率|省点时间)/i.test(t)
   const longEdge = Number(override.longEdge) || (wants2k ? 2048 : wants1k ? 1024 : 2048)
   const le = Math.max(512, Math.min(2560, longEdge))
+
+  // 1) 显式像素：2560x1440 / 2560×1440 / 1920*1080 —— 长边按说的给（上限 2560），比例照抄
+  const px = t.match(/(\d{3,4})\s*[x×*]\s*(\d{3,4})/)
+  if (px) {
+    const w = Number(px[1])
+    const h = Number(px[2])
+    if (w >= 256 && h >= 256) return sized([w, h], Math.min(2560, Math.max(w, h)), '显式像素', 8)
+  }
+  // 2) 显式比例
+  const ratio = RATIO_WORDS.find((r) => r.re.test(t))
+  if (ratio) return sized(ratio.ratio, le, ratio.why)
+
+  // 3) 竖屏量词要在横屏词前面：「手机壁纸」不能被「壁纸」带走
+  if (VERTICAL_WORDS.some((w) => t.includes(w))) return sized([9, 16], le, '竖屏')
   if (LANDSCAPE_WORDS.some((w) => t.includes(w))) return sized([16, 9], le, '横图')
+
+  // 4) 构图词
   if (/(特写|大头|面部|closeup|close-up|headshot)/i.test(t)) return sized([3, 4], le, '特写')
   if (SQUARE_WORDS.some((w) => t.includes(w))) return sized([1, 1], le, '方图')
   if (PORTRAIT_WORDS.some((w) => t.includes(w))) return sized([3, 4], le, '人像竖图')
@@ -830,6 +871,19 @@ export function selfTest() {
     name: '显式画布优先',
     pass: pickCanvas('画风景', { width: 512, height: 512 }).why === '显式指定',
   })
+  // 2026-12-08 主人报「2K 电脑壁纸（2560x1440）16:9」出成竖图：显式像素/比例/壁纸量词都得认
+  {
+    const c = pickCanvas('画一张2K电脑壁纸（2560x1440），16:9宽屏比例')
+    cases.push({ name: '显式像素 2560x1440 照抄', pass: c.width === 2560 && c.height === 1440, got: `${c.width}x${c.height}` })
+    const c2 = pickCanvas('16:9 横构图')
+    cases.push({ name: '显式比例 16:9 → 2048x1152', pass: c2.width === 2048 && c2.height === 1152, got: `${c2.width}x${c2.height}` })
+    const c3 = pickCanvas('画一张电脑壁纸')
+    cases.push({ name: '电脑壁纸 → 横图', pass: c3.width === 2048 && c3.height === 1152, got: `${c3.width}x${c3.height}` })
+    const c4 = pickCanvas('手机壁纸')
+    cases.push({ name: '手机壁纸 → 竖图（不被壁纸带跑）', pass: c4.width === 1152 && c4.height === 2048, got: `${c4.width}x${c4.height}` })
+    const c5 = pickCanvas('横屏 特写')
+    cases.push({ name: '横屏优先于特写', pass: c5.width === 2048 && c5.height === 1152, got: `${c5.width}x${c5.height}` })
+  }
 
   return (async () => {
     const { mkdtemp, readFile: readF } = await import('node:fs/promises')

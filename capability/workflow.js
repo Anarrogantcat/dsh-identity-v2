@@ -513,6 +513,25 @@ export function build(template, values = {}) {
     }
   }
 
+  /* --- 原生直出：2K 及以上不放大，第二段采样留在原生分辨率 ---
+   *
+   * 2026-12-08 主人要求「原生直出」：底模支持 2K 直出，别靠 LatentUpscaleBy 1.5× 拉大。
+   * 精修/动漫分支的 1.5× 放大在 2K 画布上会到 3K~4K（慢且容易糊），所以长边 ≥2048 时
+   * 把 scale_by 收到 1：第二段 KSampler（denoise 0.39）原地细修，出来的就是原生 2K。
+   * 1K 草稿仍按 1.5× 放大，不然小图细节不够。
+   */
+  if (values.width && values.height && Math.max(Number(values.width), Number(values.height)) >= 2048) {
+    let n = 0
+    for (const id of Object.keys(wf)) {
+      const node = wf[id]
+      if (node?.class_type === 'LatentUpscaleBy' && node.inputs && 'scale_by' in node.inputs) {
+        node.inputs.scale_by = 1
+        n += 1
+      }
+    }
+    if (n) applied.push('native')
+  }
+
   /* --- 种子：所有采样器一起改，不然精修阶段还是老种子 --- */
   if (values.seed !== undefined && Number.isFinite(Number(values.seed))) {
     const seed = Math.floor(Number(values.seed))
@@ -755,6 +774,15 @@ export function selfTest() {
   push('种子改了', b.workflow['7'].inputs.seed === 12345)
   push('文件名前缀改了', b.workflow['9'].inputs.filename_prefix === 'her')
   push('不动原模板（纯函数）', tinyWf()['4'].inputs.text === 'old pos')
+
+  /* --- 3b 原生直出：2K 不放大，1K 照旧 1.5× --- */
+  const hiWf = tinyWf()
+  hiWf[10] = { class_type: 'LatentUpscaleBy', inputs: { upscale_method: 'bicubic', scale_by: 1.5, samples: ['7', 0] } }
+  const b2k = build(hiWf, { prompt: 'p', width: 2048, height: 1152 })
+  push('2K 画布把 1.5× 放大收到 1（原生直出）', b2k.ok && b2k.workflow['10'].inputs.scale_by === 1, `scale_by=${b2k.workflow['10']?.inputs?.scale_by}`)
+  push('报告里记了 native', (b2k.report.applied ?? []).includes('native'), JSON.stringify(b2k.report.applied))
+  const b1k = build(hiWf, { prompt: 'p', width: 1024, height: 576 })
+  push('1K 草稿仍放大 1.5×', b1k.workflow['10'].inputs.scale_by === 1.5, `scale_by=${b1k.workflow['10']?.inputs?.scale_by}`)
 
   /* --- 4 LoRA 自己插，不靠模板有没有 --- */
   const withLora = build(tinyWf(), {
