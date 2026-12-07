@@ -5217,7 +5217,7 @@ export async function stage38Test() {
       const bond = await import('../core/bond.js')
 
       const ps = people.selfTest()
-      all = line(ps.ok && ps.cases.length === 3, 'people 自检 3 条全过', JSON.stringify(ps.cases)) && all
+      all = line(ps.ok && ps.cases.length === 4, 'people 自检 4 条全过（S3 加了 facts 格子）', JSON.stringify(ps.cases)) && all
 
       all = line((await bond.score('owner')).data.score === 3, 'owner 初始 3（字面量口径保留）', String((await bond.score('owner')).data.score)) && all
       all = line((await bond.score('u_zz')).data.score === 0, '普通人初始 0', String((await bond.score('u_zz')).data.score)) && all
@@ -5402,6 +5402,171 @@ export async function stage39Test() {
   return all()
 }
 
+/* ---------------- 阶段 40（阶段 3 / S3-a~d）：记忆注入 + 人物事实 ---------------- */
+
+export async function stage40Test() {
+  let pass = 0
+  let fail = 0
+  const line = (ok, text, detail = '') => {
+    if (ok) { pass++; console.log(`  ok   ${text}${detail ? ` — ${detail}` : ''}`) }
+    else { fail++; console.log(`  FAIL ${text}${detail ? ` — ${detail}` : ''}`) }
+  }
+  const all = () => {
+    console.log(`\n[汇总] ${fail === 0 ? `全部通过（${pass}）` : `有不通过（通过 ${pass} / 不通过 ${fail}）`}`)
+    return fail === 0
+  }
+  const memory = await import('../core/memory.js')
+  const people = await import('../core/people.js')
+  const { readJson } = await import('../core/infra/store.js')
+
+  // ---------- A 纯函数与过滤规则 ----------
+  console.log('  —— 记忆注入 / 规则（S3-a）——')
+  line(
+    memory.INJECT.maxItems === 3 && memory.INJECT.maxCharsPerItem === 40 && memory.INJECT.maxTotalChars === 120,
+    '上限：3 条 / 单条 40 字 / 总 120 字（G17 规则）',
+  )
+  line(memory.relevanceOf('我养了只猫', '我家猫最近') >= 0.3, '相关度：问猫命中养猫记忆')
+  line(memory.relevanceOf('我养了只猫', '怎么修电脑') < 0.3, '相关度：无关话题被滤掉')
+  line(memory.relevanceOf('我养了只猫', '') === 1, '相关度：空 query 不过滤（不据此判无关）')
+  const tl = memory.injectLine({ text: '我养了只猫', at: Date.now() - 3 * 86400_000 }, { now: Date.now() })
+  line(/好像/.test(tl) && /3 天前/.test(tl), '注入行带 hedge 与时间提示（规则二）', tl)
+
+  const now = Date.now()
+  const mk = (o) => ({
+    id: `m_${Math.random().toString(36).slice(2, 8)}`,
+    about: null,
+    who: 'u1',
+    channel: 'fake',
+    scope: o.scope,
+    emotion: null,
+    confidence: 1,
+    at: now - 1000,
+    lastHitAt: null,
+    status: 'active',
+    hits: 0,
+    ...o,
+  })
+  const { scopeFile } = memory
+  const F = 'group:F'
+  await putJson(scopeFile(F), {
+    version: 1,
+    scope: F,
+    items: [
+      mk({ scope: F, text: '我养了只猫', importance: 1 }),
+      mk({ scope: F, text: '我养了只猫但不太重要', importance: 0.2 }),
+      mk({ scope: F, text: '我养了只猫但不确定', importance: 0.8, confidence: 0.4 }),
+      mk({ scope: F, text: '我养了只猫但忘了', importance: 0.8, status: 'dormant' }),
+    ],
+  })
+  const rF = await memory.pickInject({ scope: F, query: '猫', now })
+  line(
+    rF.ok && rF.data.items.length === 1 && rF.data.items[0].text === '我养了只猫',
+    '五类过滤：低重要/低置信/沉睡都进不来',
+    JSON.stringify(rF.data.dropped),
+  )
+
+  // G17 场景：2 条今天的高分「水」+ 1 条 10 天前的低分（摔出断崖）+ 2 条低分人物卡
+  const G = 'group:G'
+  await putJson(scopeFile(G), {
+    version: 1,
+    scope: G,
+    items: [
+      mk({ scope: G, text: '小明今天吃了火锅', importance: 1 }),
+      mk({ scope: G, text: '小明今天加班', importance: 1 }),
+      mk({ scope: G, text: '小明上周去爬山', importance: 0.3, at: now - 10 * 86400_000 }),
+      mk({ scope: G, text: '小明养了一只猫', importance: 0.4, about: 'u9', at: now - 60 * 86400_000 }),
+      mk({ scope: G, text: '小明是程序员', importance: 0.4, about: 'u9', at: now - 61 * 86400_000 }),
+    ],
+  })
+  const rG = await memory.pickInject({ scope: G, query: '小明今天怎么样', who: 'u9', now })
+  line(rG.data.count === 3, '注入上限 3 条（多的一条不塞）', String(rG.data.count))
+  line(
+    rG.data.items.filter((x) => x.kind === 'person').length === 2,
+    '人物卡保底：低分的两条也在（G17）',
+    rG.data.items.map((x) => `${x.kind}:${x.text}`).join(' | '),
+  )
+  line(rG.data.cliff === true, '断崖：相邻 0.5 的落差之后被截断', JSON.stringify(rG.data.dropped))
+
+  // 老事补位：只有 1 条相关的今天记忆时，从原始桶补 1 条 2~7 天前、importance≥0.5
+  // 的「无关老事」（query 用「火锅」，老事「看海」与它无关 → 走补位而不是相关度）
+  const O = 'group:O'
+  await putJson(scopeFile(O), {
+    version: 1,
+    scope: O,
+    items: [
+      mk({ scope: O, text: '今天吃了火锅', importance: 1 }),
+      mk({ scope: O, text: '周末想去看海', importance: 0.6, at: now - 4 * 86400_000 }),
+    ],
+  })
+  const rO = await memory.pickInject({ scope: O, query: '火锅', now })
+  line(rO.data.count === 2, '老事补位：不满 3 条时补一条（总数 2）', String(rO.data.count))
+  line(
+    rO.data.items.some((x) => x.kind === 'old' && x.text === '周末想去看海'),
+    '老事补位：补的是 2~7 天前那条老事（§7.5.3）',
+    rO.data.items.map((x) => x.kind).join(','),
+  )
+
+  // 注入不许改 hits（注入 ≠ 主动召回）
+  const hitsBefore = (await readJson(scopeFile(F), null)).data.items[0].hits ?? 0
+  await memory.pickInject({ scope: F, query: '猫', now })
+  const hitsAfter = (await readJson(scopeFile(F), null)).data.items[0].hits ?? 0
+  line(hitsAfter === hitsBefore, '注入不改 hits、不重置半衰（bump:false）', `${hitsBefore} → ${hitsAfter}`)
+
+  // ---------- B 真链路：注入进 user 侧 ----------
+  console.log('  —— 注入真进回复（S3-b）——')
+  const calls = []
+  const fakeLlm = {
+    name: 'fake',
+    async generate(req) {
+      calls.push(req)
+      return { ok: true, text: '嗯，记得。' }
+    },
+  }
+  const h = await createHarness({ llm: fakeLlm })
+  try {
+    const t = Date.now()
+    await memory.add({ scope: 'group:B', text: '我下周二去爬山', who: 'u2', relation: 'familiar', at: t }, { at: t })
+    const r = await h.feed('大肥鱼 下周二去爬山吗', { groupId: 'B', who: 'u2', mentionsMe: true })
+    line(r.result?.ok === true, '回话链路正常')
+    const call = calls[calls.length - 1] ?? {}
+    const user = String(call.user ?? '')
+    line(user.includes('（我记得') && user.includes('爬山'), '记忆注入放 user 侧、带原话', user.slice(0, 60))
+    line(user.trim().endsWith('下周二去爬山吗'), '注入前缀 + 原话（不吞用户这句）', user.slice(-20))
+    line(!String(call.system ?? '').includes('（我记得'), 'system 里没有记忆正文（规则三：system 只放规则）')
+    line((user.match(/我记得/g) ?? []).length === 1, '一次只注入一次，不累积')
+  } finally {
+    await h.cleanup()
+  }
+
+  // ---------- C 人物事实（S3-d） ----------
+  console.log('  —— 事实进人物卡（S3-d）——')
+  const h2 = await createHarness()
+  try {
+    const t = Date.now()
+    await people.addFact({ who: 'owner', text: '我玩《原神》', at: t })
+    const f0 = await people.facts('owner')
+    line(f0.data.items[0]?.text === '我玩《原神》', '事实落 owner 卡')
+    const one = await people.oneLine('owner')
+    line(String(one.data.line).includes('你好像'), '一句话优先事实（不报数字）', String(one.data.line))
+    await people.addFact({ who: 'owner', text: '我玩《原神》', at: t })
+    line((await people.facts('owner')).data.items.length === 1, '同一句事实不重复记')
+
+    // mind 生产入口：认的人说了含事实的话 → 进他的卡
+    await memory.add({ scope: 'group:C', text: '随便聊聊', who: 'u3', relation: 'familiar', at: t }, { at: t })
+    const r = await h2.feed('大肥鱼 我玩《原神》', { groupId: 'C', who: 'u3', mentionsMe: true })
+    const f = await people.facts('u3')
+    line(
+      r.result?.ok === true && f.data.items.some((x) => x.text.includes('原神')),
+      '认的人说的话里的事实进卡（mind 接线）',
+      JSON.stringify(f.data.items),
+    )
+  } finally {
+    await h2.cleanup()
+  }
+
+  return all()
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -5489,6 +5654,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage38'
                                       : process.argv.includes('--stage39')
                                         ? 'stage39'
+                                      : process.argv.includes('--stage40')
+                                        ? 'stage40'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5530,9 +5697,12 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage37') ok = (await stage37Test()) && ok
   if (mode === 'stage38') ok = (await stage38Test()) && ok
   if (mode === 'stage39') ok = (await stage39Test()) && ok
+  if (mode === 'stage40') ok = (await stage40Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
+
 
 
 

@@ -57,6 +57,57 @@ export function looksFactual(text) {
   return /\d{1,4}年|\d{1,2}月|\d{1,2}日|\d{1,2}[:：]\d{2}|\d{2,}|[A-Z][a-zA-Z]{2,}|《|》|「.+?」/.test(t)
 }
 
+/* ---------------- 注入候选（阶段 3 / S3-a，方案 §7.5.5 + §7.5.6） ---------------- */
+
+/**
+ * 注入配额（写死，方案 §7.5.6）：
+ *   ≤3 条、每条 ≤40 字、总 ≤120 字；必须带时间提示 + 不确定词；人物卡保底 2 条、先于断崖。
+ */
+export const INJECT = Object.freeze({
+  maxItems: 3,
+  maxCharsPerItem: 40,
+  maxTotalChars: 120,
+  minImportance: 0.3,
+  minConfidence: 0.5,
+  minRelevance: 0.3,
+  cliffGapRatio: 0.5,
+  cliffFloor: 0.2,
+  personMax: 2,
+  oldStoryMinDays: 2,
+  oldStoryMaxDays: 7,
+  oldStoryMinImportance: 0.5,
+})
+
+/** 查询相关度（0~1）：query 里的汉字有多少比例出现在记忆里。query 空 = 1（不据此过滤）。
+ *  分母封顶 3：短问句（「小明是谁」）命中两个字就该算相关，否则中文按字算永远过不了 0.3。 */
+export function relevanceOf(text, query) {
+  const q = String(query ?? '')
+    .replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '')
+    .toLowerCase()
+  if (!q) return 1
+  const uniq = [...new Set(q)]
+  const t = String(text ?? '').toLowerCase()
+  let hit = 0
+  for (const ch of uniq) if (t.includes(ch)) hit++
+  return hit ? hit / Math.min(uniq.length, 3) : 0
+}
+
+/** 时间提示（注入必须带，方案 §7.5.5 规则二） */
+export function timeHint(at, now, name = '你') {
+  const days = Math.max(0, Math.floor((Number(now) - Number(at)) / 86400_000))
+  if (days <= 0) return '今天说'
+  if (days <= 7) return `${days} 天前说`
+  return `大概 ${Math.max(2, Math.round(days / 7))} 周前说`
+}
+
+/** 拼一条注入行：带「好像/大概」+ 时间；单条截 40 字。 */
+export function injectLine(m, { now, name = '你' } = {}) {
+  const text = String(m?.text ?? '').trim().slice(0, INJECT.maxCharsPerItem)
+  const t = timeHint(m?.at, now)
+  return `（我记得${name}好像说过「${text}」，${t.replace('说', '')}）`
+}
+
+
 /* ---------------- 读写 ---------------- */
 
 async function loadBucket(scope) {
@@ -181,7 +232,8 @@ export async function query(q = {}) {
   const picked = scored.slice(0, limit).map((s) => s.item)
 
   // hits + 1 并重置半衰（方案：被取用一次 hits+1，半衰期重置）
-  if (picked.length) {
+  // 阶段 3：注入/面板要看记忆但不许改记忆（每轮聊天都注入会把这几条「永生」），传 bump:false。
+  if (q.bump !== false && picked.length) {
     for (const m of picked) {
       m.hits = (m.hits ?? 0) + 1
       m.lastHitAt = now
@@ -207,6 +259,153 @@ export async function knows(scope, who) {
   const bucket = await loadBucket(s)
   const hit = bucket.items.some((m) => m.scope === s && m.who === w && m.status === 'active')
   return { ok: true, data: hit }
+}
+
+/* ---------------- 注入候选（阶段 3 / S3-a，方案 §7.5.5） ---------------- */
+
+/**
+ * 取「这次回复要带进去的记忆」：≤3 条、人物卡保底、断崖截断、老事补位。
+ *
+ * 规则（写死，方案 §7.5.5）：
+ *   五类不注入：importance<0.3 / confidence<0.5 / 非 active / 相关度<0.3 / superseded
+ *   人物卡（about=who）保底前 2 条，**不参与断崖**；其余走「地板 + 相邻最大落差」断崖
+ *   不满 3 条时补 1 条 2~7 天前、importance≥0.5 的老事（给「上次说的事她主动提」留机会）
+ *
+ * 只读：不 bump hits、不重置半衰（注入 ≠ 主动召回；每轮都 bump 会让这几条永生）。
+ * @param {{scope:string, query?:string, who?:string, name?:string, now?:number, cfg?:object, limit?:number}} q
+ */
+export async function pickInject(q = {}) {
+  const scope = String(q?.scope ?? '')
+  if (!scope) return { ok: false, code: 'not_allowed', error: '注入必须给 scope' }
+
+  const now = Number(q?.now) || Date.now()
+  const name = String(q?.name ?? '你')
+  const cap = Math.min(Math.max(1, Number(q.limit) || INJECT.maxItems), INJECT.maxItems)
+  const who = q?.who ? String(q.who) : ''
+  const query = String(q?.query ?? '').trim()
+
+  const bucket = await loadBucket(scope)
+  const halfLife = Number((await loadConfig())?.memory?.baseHalfLifeDays) || MEMORY.baseHalfLifeDays
+
+  const dropped = { filter: 0, relevance: 0, cliff: 0, cap: 0 }
+  const scored = []
+  for (const m of bucket.items) {
+    if (!m || m.scope !== scope) continue
+    if (m.status !== 'active') {
+      dropped.filter++
+      continue
+    }
+    if (!(Number(m.importance) >= INJECT.minImportance)) {
+      dropped.filter++
+      continue
+    }
+    if (!(Number(m.confidence ?? 1) >= INJECT.minConfidence)) {
+      dropped.filter++
+      continue
+    }
+    // 只滤掉「关于别人」的记忆；不带 about 的通用记忆对谁都可能有用（那是场景层）
+    if (who && m.about && m.about !== who) {
+      dropped.filter++
+      continue
+    }
+    const rel = relevanceOf(m.text, query)
+    if (rel < INJECT.minRelevance) {
+      dropped.relevance++
+      continue
+    }
+    const days = Math.max(0, (now - m.at) / 86400_000)
+    const hl = m.emotion ? MEMORY.emotionHalfLifeDays : halfLife
+    scored.push({ m, rel, days, score: memoryScore({ importance: m.importance, days, halfLifeDays: hl, hits: m.hits }) })
+  }
+  scored.sort((a, b) => b.score - a.score || b.rel - a.rel)
+
+  // 1) 人物卡保底（方案 §4.2 冲突 D2 裁决：先保底人物，再断崖）
+  const persons = who ? scored.filter((s) => s.m.about === who).slice(0, INJECT.personMax) : []
+  const personIds = new Set(persons.map((s) => s.m.id))
+
+  // 2) 其余记忆：先过地板，再按相邻最大落差断崖（断崖之后都是陪跑，带进去只稀释注意力）
+  const restAll = scored.filter((s) => !personIds.has(s.m.id))
+  const rest = restAll.filter((s) => s.score >= INJECT.cliffFloor)
+  dropped.cliff += restAll.length - rest.length
+  let cutAt = rest.length
+  for (let i = 1; i < rest.length; i++) {
+    const prev = rest[i - 1].score
+    const gap = prev > 0 ? (prev - rest[i].score) / prev : 0
+    if (gap >= INJECT.cliffGapRatio) {
+      cutAt = i
+      break
+    }
+  }
+  dropped.cliff += rest.length - cutAt
+  const afterCliff = rest.slice(0, cutAt)
+
+  const picked = [...persons, ...afterCliff].slice(0, cap)
+  const pickedIds = new Set(picked.map((p) => p.m.id))
+
+  // 3) 老事补位：候选不满 cap 时补 1 条 2~7 天前的中高重要性记忆。
+  //    从**原始桶**里找，不走相关度过滤 —— 这一步是故意「提一句与今天话题无关、
+  //    但值得记着的老事」（方案 §7.5.3 的叙事连续）。走 scored 的话这类老事
+  //    分数（≥.52）永远不会被断崖切掉、也就永远轮不到补位，分支成了死代码（踩过）。
+  if (picked.length < cap) {
+    const old = bucket.items
+      .filter((m) => {
+        if (!m || m.status !== 'active' || pickedIds.has(m.id)) return false
+        if (!(Number(m.importance) >= INJECT.oldStoryMinImportance)) return false
+        if (!(Number(m.confidence ?? 1) >= INJECT.minConfidence)) return false
+        if (who && m.about && m.about !== who) return false
+        const days = Math.max(0, (now - m.at) / 86400_000)
+        return days >= INJECT.oldStoryMinDays && days <= INJECT.oldStoryMaxDays
+      })
+      .map((m) => ({ m, days: Math.max(0, (now - m.at) / 86400_000), score: memoryScore({ importance: m.importance, days: Math.max(0, (now - m.at) / 86400_000), halfLifeDays: halfLife }), kind: 'old' }))
+      .sort((a, b) => b.score - a.score)[0]
+    if (old) {
+      picked.push(old)
+      pickedIds.add(old.m.id)
+    }
+  }
+
+  // 4) 拼行 + 硬配额（3 条 / 单条 40 字正文 / 总 120 字），超了记 dropped 不静默
+  const items = []
+  let chars = 0
+  for (const s of picked) {
+    if (items.length >= cap) {
+      dropped.cap++
+      continue
+    }
+    const kind = s.m.about === who ? 'person' : s.kind === 'old' ? 'old' : 'memory'
+    const line = injectLine(s.m, { now, name })
+    if (chars + line.length > INJECT.maxTotalChars) {
+      dropped.cap++
+      continue
+    }
+    chars += line.length
+    items.push({ id: s.m.id, kind, line, score: s.score, days: Math.round(s.days), at: s.m.at, text: s.m.text })
+  }
+
+  const lines = items.map((x) => x.line)
+  void audit('memory.inject', {
+    scope,
+    count: items.length,
+    chars,
+    dropped,
+    cliff: cutAt < rest.length,
+    eventClass: 'decision',
+  })
+
+  return {
+    ok: true,
+    data: {
+      scope,
+      items,
+      lines,
+      text: lines.join('\n'),
+      count: items.length,
+      chars,
+      dropped,
+      cliff: cutAt < rest.length,
+      cap: { maxItems: cap, maxCharsPerItem: INJECT.maxCharsPerItem, maxTotalChars: INJECT.maxTotalChars },
+    },
+  }
 }
 
 /**
@@ -392,6 +591,16 @@ export function selfTest() {
   // 事实判定
   cases.push({ name: '能认出含数字的事实', pass: looksFactual('明年3月15日见面') === true })
   cases.push({ name: '普通闲聊不算事实', pass: looksFactual('哈哈哈') === false })
+
+  // 注入候选（阶段 3 / S3-a）
+  const t0 = 1_700_000_000_000
+  cases.push({ name: '相关度：问猫命中养猫记忆', pass: relevanceOf('我养了只猫', '我家猫最近') >= 0.3 })
+  cases.push({ name: '相关度：无关话题被滤掉', pass: relevanceOf('我养了只猫', '怎么修电脑') < 0.3 })
+  cases.push({ name: '时间提示带天数', pass: timeHint(t0 - 2 * 86400_000, t0) === '2 天前说' })
+  cases.push({ name: '时间提示：当天说今天', pass: timeHint(t0, t0) === '今天说' })
+  const line = injectLine({ text: '我养了只猫', at: t0 - 3 * 86400_000 }, { now: t0 })
+  cases.push({ name: '注入行带「好像」与时间', pass: /好像/.test(line) && /3 天前/.test(line) })
+  cases.push({ name: '注入行单条正文截 40 字', pass: injectLine({ text: '猫'.repeat(80), at: t0 }, { now: t0 }).length <= 60 })
 
   return { ok: cases.every((c) => c.pass), cases }
 }

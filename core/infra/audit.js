@@ -38,6 +38,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   'mood.decay': 'noise',
   'memory.add': 'state-change',
   'memory.drop': 'state-change',
+  // 注入是「她这次带了哪些记忆进回复」的决策留痕（阶段 3 / S3-a）。
+  // 只看条数与丢了几条，不看正文（正文进审计就是隐私事故）。
+  'memory.inject': 'decision',
   'trait.observe': 'state-change',
   'trait.promote': 'state-change',
   'trait.demote': 'state-change',

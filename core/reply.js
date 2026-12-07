@@ -167,12 +167,20 @@ export async function compose(opts = {}) {
   const llm = opts.llm ?? opts.impl?.llm ?? null
   const ev = opts.ev ?? {}
 
+  // 阶段 3（S3-b）：记忆注入只放 user 侧（方案 §7.5.5 规则三：放 system 会被当成规则）。
+  const memoryLines = Array.isArray(opts.memoryLines)
+    ? opts.memoryLines.filter((x) => typeof x === 'string' && x.trim())
+    : []
+  const userText = memoryLines.length
+    ? `${memoryLines.join('\n')}\n\n${String(ev.text ?? '')}`
+    : String(ev.text ?? '')
+
   if (llm && typeof llm.generate === 'function') {
     let draft
     try {
       draft = await llm.generate({
         system: opts.persona ?? '',
-        user: String(ev.text ?? ''),
+        user: userText,
         ev,
       })
     } catch (err) {

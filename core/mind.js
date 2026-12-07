@@ -628,6 +628,27 @@ async function handleInner(raw, opts = {}) {
   })
 
   // 5) 组装回复
+  // 阶段 3（S3-b）：这次带哪些记忆进去（≤3 条、人物保底、断崖、老事补位），只读不 bump。
+  // 放 user 侧前缀，不许进 system（方案 §7.5.5 规则三）。
+  let memoryLines = []
+  try {
+    if (typeof impl.memory?.pickInject === 'function') {
+      const mi = await Promise.resolve(
+        impl.memory.pickInject({
+          scope: ev.scope,
+          query: ev.text,
+          who: ev.who,
+          name: ev.relation === 'owner' ? '你' : '他',
+          now: at,
+          cfg,
+        }),
+      )
+      if (mi?.ok) memoryLines = Array.isArray(mi.data?.lines) ? mi.data.lines : []
+    }
+  } catch {
+    memoryLines = []
+  }
+
   let draft
   try {
     draft = await impl.reply.compose({
@@ -637,6 +658,7 @@ async function handleInner(raw, opts = {}) {
       persona: persona.data.text,
       moodLine,
       traits,
+      memoryLines,
       impl,
     })
   } catch (err) {
@@ -779,9 +801,18 @@ async function handleInner(raw, opts = {}) {
         }
       }
 
+      // 阶段 3（S3-d）：含明确事实的话记进人物卡（实体层，「三个月后还成立吗？」）。
+      //   判据复用 memory.looksFactual（数字/日期/专名/书名号）——语义判断留给将来接模型。
+      if (memory.looksFactual(ev.text)) {
+        await impl.people?.addFact?.({
+          who: ev.relation === 'owner' ? 'owner' : ev.who,
+          text: ev.text,
+          at,
+        })
+      }
+
       if (cand) {
-        const snap = await impl.mood.snapshot?.({ now: at })
-        // snapshot 有裸对象和 {ok,data} 两种返回形状（阶段 0~4 一路改过），两种都认
+        const snap = await impl.mood.snapshot?.({ now: at })        // snapshot 有裸对象和 {ok,data} 两种返回形状（阶段 0~4 一路改过），两种都认
         const seven = snap?.seven ?? snap?.data?.seven ?? {}
         await impl.traits.observe?.({
           source: 'chat',

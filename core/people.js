@@ -18,6 +18,7 @@ import { topicOf } from './topic.js'
 const VERSION = 1
 const MAX_SHARED = 50
 const MAX_JUDGMENTS = 20
+const MAX_FACTS = 20
 
 function safeId(who) {
   return String(who).replace(/[^\w.-]/g, '_').slice(0, 80)
@@ -33,6 +34,7 @@ function blank(who) {
     version: VERSION,
     who,
     kind: who === 'owner' ? 'owner' : 'person',
+    facts: [],
     sharedHistory: [],
     judgments: [],
     updatedAt: 0,
@@ -46,6 +48,7 @@ async function load(who) {
     ...blank(who),
     ...data,
     kind: who === 'owner' ? 'owner' : 'person',
+    facts: Array.isArray(data.facts) ? data.facts : [],
     sharedHistory: Array.isArray(data.sharedHistory) ? data.sharedHistory : [],
     judgments: Array.isArray(data.judgments) ? data.judgments : [],
   }
@@ -125,6 +128,33 @@ export async function judgments(who, opts = {}) {
 }
 
 /**
+ * 记一条「他是个什么样的人」（实体层，阶段 3 / S3-d）。
+ * 判据：「三个月后还成立吗？」——「我养了只猫」成立，「我明天要考试」不成立（那是流水）。
+ * @param {{who?:string, text?:string, at?:number}} opts
+ */
+export async function addFact(opts = {}) {
+  const who = clean(opts.who, 40)
+  const text = clean(opts.text, 80)
+  if (!who) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
+  if (!text) return { ok: false, code: 'incomplete', error: '要写清事实（text）' }
+  const card = await load(who)
+  if (card.facts.some((f) => f.text === text)) return { ok: true, data: { who, count: card.facts.length, duplicate: true } }
+  card.facts.unshift({ at: Number(opts.at) || Date.now(), text })
+  if (card.facts.length > MAX_FACTS) card.facts.length = MAX_FACTS
+  await save(card)
+  return { ok: true, data: { who, count: card.facts.length } }
+}
+
+/** 这个人的事实（最近几条）。面板人物卡段/注入用。 */
+export async function facts(who, opts = {}) {
+  const id = clean(who, 40)
+  if (!id) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
+  const limit = Math.max(1, Math.min(MAX_FACTS, Math.round(Number(opts.limit) || 6)))
+  const card = await load(id)
+  return { ok: true, data: { who: id, items: card.facts.slice(0, limit) } }
+}
+
+/**
  * 一句话：她对这个人的印象，能进人设的那种。没东西可记就返回空串（不编）。
  * 只挑最近的一条判断或最近一件事，不报数。
  * @param {string} who
@@ -135,6 +165,8 @@ export async function oneLine(who) {
   const card = await load(id)
   const judge = card.judgments[0]
   if (judge?.text) return { ok: true, data: { who: id, line: `你在我这儿，${judge.text}` } }
+  const fact = card.facts[0]
+  if (fact?.text) return { ok: true, data: { who: id, line: `你好像${clean(fact.text, 24)}` } }
   const last = card.sharedHistory[0]
   if (!last) return { ok: true, data: { who: id, line: '' } }
   const felt = last.howItFelt ? `，我当时${last.howItFelt}` : ''
@@ -204,5 +236,6 @@ export function selfTest() {
   c('owner 单独文件、其他人一人一卡', /[\\/]people[\\/]owner\.json$/.test(cardPath('owner')) && /[\\/]people[\\/]u_1\.json$/.test(cardPath('u_1')))
   c('关系词不报数字（G42 的词表）', BOND_WORDS.every((x) => !/\d/.test(x.word)))
   c('owner 卡片有共同经历与判断两个格子', 'sharedHistory' in blank('owner') && 'judgments' in blank('owner'))
+  c('实体层有 facts 格子（阶段 3）', Array.isArray(blank('u_1').facts))
   return { ok: cases.every((x) => x.pass), cases }
 }
