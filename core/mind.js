@@ -518,6 +518,20 @@ async function handleInner(raw, opts = {}) {
     return { ok: false, code: 'error', error: String(err?.message ?? err) }
   }
 
+  // 模型自己报的失败（quota / timeout / empty / not_configured…）不是「不说话」。
+  // compose 现在会把 code/error 带出来，这里必须接住：不接住就又是
+  // 「她选择不说话」的静默吞掉，查「她怎么不回我」时什么都看不到。
+  // 空文本的成功回复（模型真说了空）仍然是合法的沉默，draft.error 为空。
+  if (draft?.error) {
+    void audit('reply.blocked', {
+      reason: 'llm-error',
+      code: draft.code ?? 'error',
+      scope: ev.scope,
+      error: String(draft.error),
+    })
+    return { ok: false, code: draft.code ?? 'error', error: String(draft.error) }
+  }
+
   const reply = makeReply(draft ?? {})
   if (!reply.ok) {
     // 空回复是合法的「不说话」，不记 blocked

@@ -125,6 +125,26 @@ export function finish(text, opts = {}) {
 }
 
 /**
+ * 从模型返回里取出文本。
+ *
+ * 模型返回有**两种形状**，都必须认：
+ *   { text }                      —— 裸形状（老的假模型、部分调用点）
+ *   { ok:true, data:{ text } }    —— llm/index.js 的 generate 真实形状
+ *
+ * 只认第一种就是 B1：真模型接上以后这里读到 undefined，
+ * finish('') → {text:''}，上游当成「她选择不说话」，不记 blocked、不告警。
+ *
+ * @param {any} draft
+ * @returns {string}
+ */
+export function pickDraftText(draft) {
+  if (typeof draft === 'string') return draft
+  if (!draft || typeof draft !== 'object') return ''
+  const t = draft.text ?? draft.data?.text
+  return typeof t === 'string' ? t : ''
+}
+
+/**
  * 拼一条 Reply。
  *
  * 这一层**不生成内容** —— 说话的是模型（阶段 7 的 llm）。
@@ -139,13 +159,30 @@ export async function compose(opts = {}) {
   const ev = opts.ev ?? {}
 
   if (llm && typeof llm.generate === 'function') {
-    const draft = await llm.generate({
-      system: opts.persona ?? '',
-      user: String(ev.text ?? ''),
-      ev,
-    })
-    const text = typeof draft === 'string' ? draft : draft?.text
-    const out = finish(text ?? '', { history: opts.history ?? [] })
+    let draft
+    try {
+      draft = await llm.generate({
+        system: opts.persona ?? '',
+        user: String(ev.text ?? ''),
+        ev,
+      })
+    } catch (err) {
+      // 模型抛错不是「她选择不说话」，必须带出去让上游记账。
+      return { text: '', code: 'error', error: String(err?.message ?? err) }
+    }
+
+    // 模型自己报了失败（quota / timeout / empty…）：不许压成空串。
+    // 空串会被当成「她选择不说话」，超时会被当成「她很冷淡」，两者都是假的。
+    if (draft && draft.ok === false) {
+      return {
+        text: '',
+        code: String(draft.code ?? 'error'),
+        error: String(draft.error ?? '模型调用失败'),
+      }
+    }
+
+    const text = pickDraftText(draft)
+    const out = finish(text, { history: opts.history ?? [] })
     if (!out.ok) return { text: '' }
     return {
       text: out.data.text,

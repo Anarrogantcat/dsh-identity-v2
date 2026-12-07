@@ -739,11 +739,14 @@ export async function apply(ctx, config = {}) {
         // 但群里收到的是「（还没接模型）」。
         try {
           const mind = await import('./core/mind.js')
-          const { generate } = await import('./llm/index.js')
-          // generate 是个闭包，它内部读 hostTransport。
-          // 所以卸载时只要 clearHostLlm()，这个闭包自然就取不到通道了，不用额外清 impl.llm
+          const { createLlm } = await import('./llm/index.js')
+          // 必须塞 createLlm()，不能塞裸 generate：
+          // generate 返回的是 {ok, data:{text}}，而 reply.compose 从 impl.llm 取的是
+          // {text} —— 直接塞裸 generate 就是 B1，「她一个字都不说」。
+          // createLlm 内部调的就是这个闭包（读模块级 hostTransport），
+          // 所以卸载时只要 clearHostLlm()，这个对象自然就取不到通道了，不用额外清 impl.llm
           // —— 保留了「想单独替换 impl.llm」的余地。
-          mind.install({ llm: { generate, name: 'host' } })
+          mind.install({ llm: createLlm() })
           started.push('llm')
         } catch (err) {
           problems.push(`模型通道挂到 mind 失败：${err?.message ?? err}`)

@@ -1090,6 +1090,60 @@ export async function stage7Test() {
       r1.reply?.text,
     ) && all
 
+    // ---- B1 回归：真模型的 {ok,data:{text}} 形状必须能穿过 compose ----
+    //
+    // 之前测试里塞的假模型都返回裸 {text}，而 llm/index.js 真返回 {ok,data:{text}}，
+    // 于是测试全绿、真机一个字不说。下面两条把这个形状钉死。
+    const fixture = await import('./fixtures/fake-llm.mjs')
+    all = line(
+      fixture.fakeGenerate !== undefined && fixture.fakeRawLlm !== undefined,
+      'B1 假模型夹具已就位（test/fixtures/fake-llm.mjs）',
+    ) && all
+
+    const rawShape = fixture.fakeGenerate
+    const rawDraft = await rawShape({ user: '在吗' })
+    all = line(
+      rawDraft?.ok === true && typeof rawDraft?.data?.text === 'string' && rawDraft.data.text.length > 0,
+      '假模型返回的是真形状 {ok,data:{text}}（不是裸 text）',
+      JSON.stringify(rawDraft)?.slice(0, 60),
+    ) && all
+
+    // 直接调 reply.compose，塞「真形状」的 llm —— 不许换成 {text} 再测
+    const replyMod = await import('../core/reply.js')
+    const viaRealShape = await replyMod.compose({
+      ev: { scope: 'group:g9', text: '在吗' },
+      llm: fixture.fakeRawLlm(),
+    })
+    all = line(
+      String(viaRealShape.text ?? '').includes('在吗') && !viaRealShape.error,
+      'reply.compose 认得 {ok,data:{text}}（B1 修复的判据）',
+      JSON.stringify(viaRealShape)?.slice(0, 80),
+    ) && all
+
+    // 兼容老形状：裸 {text} 仍然要能走
+    const replyBare = await import('../core/reply.js')
+    const viaBare = await replyBare.compose({
+      ev: { scope: 'group:g9', text: '在吗' },
+      llm: { name: 'bare', async generate() { return { text: '裸形状也能走' } } },
+    })
+    all = line(viaBare.text === '裸形状也能走', 'reply.compose 仍认老形状 {text}（不打破历史测试）', viaBare.text) && all
+
+    // 模型报失败时不许压成空串：code 要带出来
+    const failed = await replyMod.compose({
+      ev: { scope: 'group:g9', text: '在吗' },
+      llm: fixture.fakeRawLlm === undefined ? null : { name: 'f', generate: () => fixture.fakeGenerateFail('quota') },
+    })
+    all = line(
+      failed.text === '' && failed.code === 'quota',
+      '模型失败带 code 出来（不冒充「她选择不说话」）',
+      `${failed.code}|${failed.error}`,
+    ) && all
+
+    // 接线用的适配器：createLlm 把 {ok,data} 换算成 {text}
+    const wired = llm.createLlm({ transport: { async chat() { return { text: '接线通了' } } }, cfg: { llm: {} } })
+    const wiredDraft = await wired.generate({ user: '在吗' })
+    all = line(wiredDraft?.text === '接线通了', 'createLlm 把真形状换算成 {text}（index.js 接线用的就是它）', JSON.stringify(wiredDraft)) && all
+
     // 模型坏了不许装死，也不许说空话
     mind.install({
       llm: {
@@ -1104,6 +1158,19 @@ export async function stage7Test() {
       r2.reply === null || typeof r2.reply?.text === 'string',
       '模型抛错时链路不崩（返回 null 或占位，不抛异常）',
       r2.reply === null ? 'null' : 'text',
+    ) && all
+
+    // 模型报失败（ok:false）不是「她选择不说话」：必须带着 code 返回，并记 reply.blocked。
+    // 不记的话，「她怎么不回我」永远查不出是额度/超时。
+    mind.install({
+      llm: { name: 'quota-out', async generate() { return { ok: false, code: 'quota', error: '额度超了' } } },
+    })
+    const r3 = await h.feed('大肥鱼 在吗', { groupId: 'g10', who: 'u1', mentionsMe: true })
+    const blockedLines = (await readAudit({ tail: 20 })).filter((l) => l.event === 'reply.blocked' && l.reason === 'llm-error')
+    all = line(
+      r3.result.ok === false && r3.result.code === 'quota' && blockedLines.length > 0,
+      '模型失败代码穿透到调用方并记 reply.blocked(reason=llm-error)',
+      `ok=${r3.result.ok} code=${r3.result.code} blocked=${blockedLines.length}`,
     ) && all
   } finally {
     await h.cleanup()

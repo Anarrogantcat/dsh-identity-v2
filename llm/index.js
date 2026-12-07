@@ -182,14 +182,27 @@ export function pickText(res) {
 
 /**
  * 造一个可以塞进 mind 的 llm 对象。
+ *
+ * 这是**唯一**把 `generate` 的 {ok,data:{text}} 转成 reply 认的形状的地方。
+ * 接线点（index.js）以前直接塞裸 generate，reply 读 draft.text 拿到 undefined，
+ * 表现成「她选择不说话」—— 这就是 B1。
+ *
  * @param {{transport?:object, cfg?:object}} opts
  */
 export function createLlm(opts = {}) {
   return {
     name: 'dsh-llm',
-    async generate(req) {
-      const r = await generate({ ...req, transport: opts.transport, cfg: opts.cfg })
-      if (!r.ok) return { text: '', error: r.error }
+    async generate(req = {}) {
+      // 只在显式传了才覆盖：以前无条件写 transport/cfg 为 undefined，
+      // 会把调用方 req 里的配置一起抹掉，逼着每次重新 loadConfig()。
+      const r = await generate({
+        ...req,
+        ...(opts.transport ? { transport: opts.transport } : {}),
+        ...(opts.cfg ? { cfg: opts.cfg } : {}),
+      })
+      // 失败时把 code 一起带出去：quota / timeout / empty 是三种不同的事，
+      // 丢掉 code 就只剩一句「没说出话」，上游再也分不清。
+      if (!r.ok) return { text: '', code: r.code, error: r.error }
       return { text: r.data.text, effort: r.data.effort, ms: r.data.ms }
     },
   }
