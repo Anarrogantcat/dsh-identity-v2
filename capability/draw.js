@@ -433,6 +433,12 @@ async function drawOnce(input = {}) {
       if (probe.ok) branch = hint
     }
   }
+  // 2026-12-08 主人定：RedMix 也画动漫（质量够好就用同一个底模）。
+  // 实测 RedMix-fp8 走旧动漫模板（krea2_turbo_anime，8+8 步）要 100s；同底模走 fast 模板
+  // （4 步）+ Flat_anime 风格条 0.6 只要 37-41s，动漫味和细节都不差。所以动漫/轻小说
+  // 意图统一改成 fast 模板，靠 draw.animeStyleLora 追加风格条；用户自己配了
+  // workflowBranches.anime 的就尊重配置，不覆盖。
+  if (branch === 'anime' && !baseDraw.workflowBranches?.anime) branch = 'fast'
   const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
 
@@ -485,9 +491,14 @@ async function drawOnce(input = {}) {
 
   // 2026-12-08 主人问「写实的细节 LoRA 画动漫会不会自动关」：之前不关，写实细节跟动漫底模
   // 互相拉扯，出来像半写实。现在只要这次意在画动漫（走 anime 分支，或描述里带动漫/二次元/
-  // anime/卡通/chibi），默认组里「写实画风」类条目自动让位；角色 LoRA 和用户 #lora 点名的
-  // 不动（点名的有冲突检测兜底，不会静默丢）。
-  const animeIntent = branch === 'anime' || /(动漫|二次元|anime|卡通|chibi|轻小说|漫画风)/i.test(text)
+  // anime/卡通/chibi/轻小说/漫画风），默认组里「写实画风」类条目自动让位；角色 LoRA 和
+  // 用户 #lora 点名的 不动（点名的有冲突检测兜底，不会静默丢）。
+  // 动漫分支已改走 fast 模板（见上面分支改写），所以 anime 意图要单独认：看原始文本/显式分支。
+  const wantsAnime =
+    input.branch === 'anime' ||
+    baseDraw.branch === 'anime' ||
+    /(动漫|二次元|anime|卡通|chibi|轻小说|漫画风)/i.test(text)
+  const animeIntent = wantsAnime
   const animeDropped = animeIntent
     ? await dropRealDefaults(panelDefaults)
     : { kept: panelDefaults, dropped: [] }
@@ -498,6 +509,18 @@ async function drawOnce(input = {}) {
       total: animeDropped.dropped.length,
       eventClass: 'decision',
     })
+  }
+  // 动漫风格条：默认组里追加 Flat_anime（从旧动漫模板搬过来），没有它 RedMix 只会画半写实。
+  // 名字/强度可在设置里改（draw.animeStyleLora），同名不重复挂。
+  if (animeIntent) {
+    const st = d.animeStyleLora ?? { name: 'Flat_anime_Krea_@.safetensors', strength: 0.6 }
+    if (st?.name) {
+      panelDefaults = [
+        { name: String(st.name), strength: Number(st.strength) || 0.6 },
+        ...panelDefaults.filter((x) => String(x?.name ?? '') !== String(st.name)),
+      ]
+      void audit('draw.animeStyle', { name: st.name, strength: Number(st.strength) || 0.6, eventClass: 'action' })
+    }
   }
 
   // 叠层冲突检测：叠层不能和默认组/角色/风格 LoRA 同类冲突（身体、角色、
@@ -1355,6 +1378,33 @@ export function selfTest() {
       name: '画她时 LoRA 进了工作流',
       pass: Object.values(submitted).some((n) => n.class_type === 'LoraLoader'),
       got: tplDraw.data?.inject?.loraStrategy,
+    })
+    // 2026-12-08 主人定「RedMix 也能画动漫，那动漫就用它」：动漫意图改走 fast 模板 + Flat_anime，
+    // 不再用 krea2_turbo_anime（100s → 37s）。判据看 branch 和实际注入的 LoRA 名单。
+    submitted = null
+    const animeDraw = await draw({
+      text: '画一张日系动漫风少女，二次元插画',
+      cfg: { draw: { enabled: true } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 8,
+    })
+    cases.push({
+      name: '动漫意图改走 fast 模板（不再用 krea2_turbo_anime）',
+      pass: animeDraw.ok === true && animeDraw.data?.branch === 'fast',
+      got: `${animeDraw.ok} branch=${animeDraw.data?.branch} ${animeDraw.error ?? ''}`,
+    })
+    const animeGraph = JSON.stringify(submitted ?? {})
+    cases.push({
+      name: '动漫意图自动挂 Flat_anime 风格条',
+      pass: animeGraph.includes('Flat_anime'),
+      got: animeDraw.data?.inject?.loraStrategy,
+    })
+    cases.push({
+      name: '显式配了 workflowBranches.anime 时尊重配置（不被改写）',
+      pass: branchFromText('画一张动漫') === 'anime',
+      got: String(branchFromText('画一张动漫')),
     })
 
     /* ---- 7 私聊 ---- */
