@@ -18,6 +18,42 @@ import { plainChatText, splitBubbles } from './humanize.js'
 import { guard } from './anti8gu.js'
 import { strip as stripCatchphrase, warm as warmCatchphrase } from './catchphrase.js'
 import { audit } from './infra/audit.js'
+import { readFile } from 'node:fs/promises'
+
+/**
+ * 入站图片 → image ContentBlock。
+ * QQ 适配器给的是 {type:'image', ref: url|file, remote:true}：
+ *   http(s) → 下载；本地路径 → readFile。
+ * 失败/超限就跳过（宁可告诉模型「没看到」，也不假装看过）。
+ */
+async function imageContentBlocks(mediaList, limit = 3) {
+  const blocks = []
+  for (const m of mediaList.slice(0, limit)) {
+    const ref = String(m?.ref ?? m?.path ?? m?.file ?? '')
+    if (!ref) continue
+    try {
+      let bytes
+      let mimeType = 'image/png'
+      if (/^https?:/i.test(ref)) {
+        const r = await fetch(ref, { signal: AbortSignal.timeout(8000) })
+        if (!r.ok) continue
+        bytes = Buffer.from(await r.arrayBuffer())
+        mimeType = String(r.headers.get('content-type') ?? 'image/png').split(';')[0] || mimeType
+      } else {
+        bytes = await readFile(ref)
+        const low = ref.toLowerCase()
+        if (low.endsWith('.jpg') || low.endsWith('.jpeg')) mimeType = 'image/jpeg'
+        else if (low.endsWith('.webp')) mimeType = 'image/webp'
+        else if (low.endsWith('.gif')) mimeType = 'image/gif'
+      }
+      if (!bytes?.length || bytes.length > 8 * 1024 * 1024) continue
+      blocks.push({ type: 'image', data: bytes.toString('base64'), mimeType })
+    } catch {
+      // 读不到就跳过：下面按「看不了图」处理
+    }
+  }
+  return blocks
+}
 
 /** 开头比较的字数 */
 export const HEAD_CHARS = 8
@@ -235,13 +271,16 @@ export async function compose(opts = {}) {
   const memoryLines = Array.isArray(opts.memoryLines)
     ? opts.memoryLines.filter((x) => typeof x === 'string' && x.trim())
     : []
-  // 阶段 9 补：图片入站诚实提示 —— 现役模型是纯文本，看不见像素。
-  // 不提示的话她会顺着「[图片]」假装看过（用户实测投诉点之一）。
+  // 图片：能读/能下就作为 image ContentBlock 直接给模型看；
+  // 读不到再退化成「看不了图」的诚实提示（不许装看过）。
   const mediaList = Array.isArray(ev.media)
     ? ev.media.filter((m) => String(m?.type ?? '').startsWith('image'))
     : []
+  const imageBlocks = await imageContentBlocks(mediaList)
   const mediaNote = mediaList.length
-    ? `（对方这条消息带了 ${mediaList.length} 张图片；你这边看不了图，别假装看过。可以请对方说说图里是什么，或者直接说没看见。）`
+    ? imageBlocks.length
+      ? `（对方这条消息带了 ${mediaList.length} 张图片，已附在下面；看得见就说图里有什么，看不见才说没看见。）`
+      : `（对方这条消息带了 ${mediaList.length} 张图片，但图没取到；别假装看过，可以请对方说说图里是什么。）`
     : ''
   const userText = [memoryLines.join('\n'), mediaNote, String(ev.text ?? '')]
     .filter((s) => typeof s === 'string' && s.trim())
@@ -259,10 +298,14 @@ export async function compose(opts = {}) {
     const tools = Array.isArray(opts.tools) && opts.tools.length ? opts.tools : null
     const toolRunner = typeof opts.toolRunner === 'function' ? opts.toolRunner : null
     const maxRounds = Math.max(1, Math.min(4, Number(opts.toolRounds) || 4))
-    const messages = [{ role: 'user', content: [{ type: 'text', text: userPrompt }] }]
+    const messages = [{
+      role: 'user',
+      content: [{ type: 'text', text: userPrompt }, ...imageBlocks],
+    }]
     let draft
     let rounds = 0
     let loopExhausted = false
+    let visionRetried = false
 
     for (let round = 0; round < maxRounds; round++) {
       try {
@@ -282,6 +325,17 @@ export async function compose(opts = {}) {
       // 模型自己报了失败（quota / timeout / empty…）：不许压成空串。
       // 空串会被当成「她选择不说话」，超时会被当成「她很冷淡」，两者都是假的。
       if (draft && draft.ok === false) {
+        // 上游不吃 image ContentBlock 时别连文字回复一起丢：
+        // 第一轮失败且错误像「内容块/图片不支持」，换纯文字再跑一次。
+        const errText = String(draft.error ?? '')
+        if (!visionRetried && imageBlocks.length && /image|content|media|vision|block|unsupported|invalid/i.test(errText)) {
+          visionRetried = true
+          messages[0] = {
+            role: 'user',
+            content: [{ type: 'text', text: `${userPrompt}\n\n（图片没传成功，按文字回答）` }],
+          }
+          continue
+        }
         return {
           text: '',
           code: String(draft.code ?? 'error'),

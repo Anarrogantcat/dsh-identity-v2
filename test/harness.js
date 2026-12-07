@@ -1211,22 +1211,45 @@ export async function stage7Test() {
     })
     all = line(viaBare.text === '裸形状也能走', 'reply.compose 仍认老形状 {text}（不打破历史测试）', viaBare.text) && all
 
-    // 阶段 9 补：带图消息的 user 侧要有「看不了图」的诚实提示（不许装看过）
+    // 阶段 9 补：带图消息 —— 能取到图就把 image ContentBlock 给模型；
+    // 取不到就退化成「图片没取到」的诚实提示（不许装看过）。
+    const { writeFile } = await import('node:fs/promises')
+    const { join: joinPath } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const pngPath = joinPath(tmpdir(), `vision-probe-${Date.now()}.png`)
+    await writeFile(pngPath, Buffer.from('89504E470D0A1A0A0000000D49484452', 'hex'))
     let capturedCompose = ''
     const viaImage = await replyMod.compose({
-      ev: { scope: 'group:g9', text: '看这个 [图片]', media: [{ type: 'image', ref: 'https://example.com/a.jpg' }] },
+      ev: { scope: 'group:g9', text: '看这个 [图片]', media: [{ type: 'image', ref: pngPath }] },
       llm: {
         name: 'cap',
         async generate(req) {
           capturedCompose = JSON.stringify(req ?? '')
-          return { ok: true, data: { text: '图我这边看不了' } }
+          return { ok: true, data: { text: '图里是个小方块' } }
         },
       },
     })
     all = line(
-      !viaImage.error && capturedCompose.includes('看不了图'),
-      '带图消息给模型的 user 侧带「看不了图」提示',
-      capturedCompose.slice(0, 120),
+      !viaImage.error && capturedCompose.includes('"type":"image"') && capturedCompose.includes('已附在下面'),
+      '能取到的图作为 image ContentBlock 传给模型（真看图）',
+      capturedCompose.slice(0, 160),
+    ) && all
+
+    let capturedFallback = ''
+    const viaBadImage = await replyMod.compose({
+      ev: { scope: 'group:g9', text: '看这个 [图片]', media: [{ type: 'image', ref: 'C:\\no-such-file\\x.png' }] },
+      llm: {
+        name: 'cap2',
+        async generate(req) {
+          capturedFallback = JSON.stringify(req ?? '')
+          return { ok: true, data: { text: '没看见图' } }
+        },
+      },
+    })
+    all = line(
+      !viaBadImage.error && capturedFallback.includes('图没取到') && !capturedFallback.includes('"content":[{"type":"image"'),
+      '图取不到时退回「图片没取到」提示（不装看过）',
+      capturedFallback.slice(0, 120),
     ) && all
 
     // 模型报失败时不许压成空串：code 要带出来
