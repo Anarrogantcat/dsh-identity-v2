@@ -4918,7 +4918,7 @@ export async function stage35Test() {
   let all = true
   const BASE = Date.now()
 
-  /* ---- 1 单元：三档不是统一 -3，原因必写，钳在 [0,100] ---- */
+  /* ---- 1 单元：三档不是统一 -3，原因必写，刻度 -10..+10，30 天半衰 ---- */
   {
     const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
     try {
@@ -4928,27 +4928,34 @@ export async function stage35Test() {
         '三档分值按事的严重程度：-1 / -3 / -5（N10）',
         JSON.stringify(bond.LEVELS),
       ) && all
-      all = line((await bond.score('u35')).data.score === 50, '没记过的人起步 50') && all
+      all = line((await bond.score('u35')).data.score === 0, '没记过的人起步 0（stranger）') && all
+      all = line((await bond.score('owner')).data.score === 3, '初始 owner 3（默认站主人这边，v12 §5.1）', String((await bond.score('owner')).data.score)) && all
+
+      await bond.change({ who: 'u35', kind: 'praised', reason: '被夸了一句', at: BASE })
+      all = line((await bond.score('u35')).data.score === 2, '被夸 +2', String((await bond.score('u35')).data.score)) && all
 
       await bond.penalty({ who: 'u35', level: 'light', reason: '说好早点睡又熬夜了', at: BASE })
-      all = line((await bond.score('u35')).data.score === 49, '轻微 -1', String((await bond.score('u35')).data.score)) && all
+      all = line((await bond.score('u35')).data.score === 1, '轻微 -1', String((await bond.score('u35')).data.score)) && all
       await bond.penalty({ who: 'u35', level: 'medium', reason: '答应了又忘了', at: BASE })
-      all = line((await bond.score('u35')).data.score === 46, '中等 -3', String((await bond.score('u35')).data.score)) && all
+      all = line((await bond.score('u35')).data.score === -2, '中等 -3', String((await bond.score('u35')).data.score)) && all
       await bond.penalty({ who: 'u35', level: 'severe', reason: '答应的事彻底黄了', at: BASE })
-      all = line((await bond.score('u35')).data.score === 41, '严重 -5', String((await bond.score('u35')).data.score)) && all
+      all = line((await bond.score('u35')).data.score === -7, '严重 -5（食言特例允许到 -5）', String((await bond.score('u35')).data.score)) && all
 
       const bad = await bond.penalty({ who: 'u35', level: 'medium' })
       all = line(bad.ok === false && bad.code === 'incomplete', '不写原因不许扣分', `${bad.code}/${bad.error}`) && all
 
-      // 扣到底钳在 0：9 次 severe = -45 → 0
-      for (let i = 0; i < 9; i++) await bond.penalty({ who: 'u35', level: 'severe', reason: '还是一次记一笔', at: BASE })
-      all = line((await bond.score('u35')).data.score === 0, '好感最低钳到 0', String((await bond.score('u35')).data.score)) && all
+      // 扣到底钳在 -10：再来一次 severe
+      await bond.penalty({ who: 'u35', level: 'severe', reason: '还是一次记一笔', at: BASE })
+      all = line((await bond.score('u35')).data.score === -10, '好感最低钳到 -10', String((await bond.score('u35')).data.score)) && all
 
-      await bond.reward({ who: 'u35', score: 1, reason: '准时做到：把伞带来', at: BASE })
-      all = line((await bond.score('u35')).data.score === 1, '对称：做对也给正分 +1', String((await bond.score('u35')).data.score)) && all
+      // 半衰：30 天后 -10 减半到 -5（round，钳位不越界）
+      all = line((await bond.score('u35', { now: BASE + 30 * 86400_000 })).data.score === -5, '30 天半衰（-10 → -5）', String((await bond.score('u35', { now: BASE + 30 * 86400_000 })).data.score)) && all
+
+      await bond.change({ who: 'u35', kind: 'fulfilled', reason: '准时做到：把伞带来', at: BASE })
+      all = line((await bond.score('u35')).data.score === -8, '对称：兑现 +2（-10 → -8）', String((await bond.score('u35')).data.score)) && all
       const hist = (await bond.history('u35', { limit: 1 })).data.items[0]
       all = line(/准时做到：把伞带来/.test(hist?.reason ?? ''), '正分也写明原因', hist?.reason) && all
-      all = line(hist?.kind === 'reward', '流水分得清惩罚/正分', hist?.kind) && all
+      all = line(hist?.kind === 'fulfilled', '流水分得清事件类型', hist?.kind) && all
     } finally {
       await h.cleanup()
     }
@@ -4972,7 +4979,7 @@ export async function stage35Test() {
       all = line(sw.data?.overdue === 1, '过了期限扫描 → overdue', String(sw.data?.overdue)) && all
 
       const sc = await bond.score('boss')
-      all = line(sc.data?.score === 47, '当天内超期 → 中等档 -3（50 → 47）', String(sc.data?.score)) && all
+      all = line(sc.data?.score === -3, '当天内超期 → 中等档 -3（0 → -3）', String(sc.data?.score)) && all
       const b1 = (await bond.history('boss', { limit: 1 })).data.items[0]
       all = line(/答应的事没做到：明天陪我看牙/.test(b1?.reason ?? ''), '代价写明是谁的什么事', b1?.reason) && all
 
@@ -4982,24 +4989,24 @@ export async function stage35Test() {
 
       const auditLines = await readAudit({ tail: 400 })
       all = line(
-        auditLines.some((x) => x.event === 'bond.update' && x.kind === 'penalty'),
+        auditLines.some((x) => x.event === 'bond.update' && x.kind === 'breakPromise'),
         '好感变化进了审计（bond.update）',
       ) && all
 
       // 负控：已经 overdue 的不会再扫一次、不再扣第二遍
       const sw2 = await promise.sweep({ now: BASE + 3 * 3600_000 })
-      all = line(sw2.data?.overdue === 0 && (await bond.score('boss')).data.score === 47, '同一件事只疼一次（重复 sweep 不重复扣）', String(sw2.data?.overdue)) && all
+      all = line(sw2.data?.overdue === 0 && (await bond.score('boss')).data.score === -3, '同一件事只疼一次（重复 sweep 不重复扣）', String(sw2.data?.overdue)) && all
 
       // 拖了两天才认账：严重档 -5
       const WHEN2 = BASE + 4 * 3600_000 + 60_000
       await promise.make({ scope, who: 'boss', what: '周五交房租', when: WHEN2, at: BASE + 4 * 3600_000 })
       await promise.sweep({ now: WHEN2 + 2 * 86400_000 })
-      all = line((await bond.score('boss')).data.score === 42, '拖过一天 → 严重档 -5（47 → 42）', String((await bond.score('boss')).data.score)) && all
+      all = line((await bond.score('boss')).data.score === -8, '拖过一天 → 严重档 -5（-3 → -8）', String((await bond.score('boss')).data.score)) && all
 
-      // 对称：准时做到 +1
+      // 对称：准时兑现 +2
       const okMake = await promise.make({ scope, who: 'boss', what: '六点前回消息', when: BASE + 3600_000, at: BASE })
       await promise.done(scope, okMake.data.item.id, { at: BASE + 600_000 })
-      all = line((await bond.score('boss')).data.score === 43, '准时做到 → +1（对称正分，42 → 43）', String((await bond.score('boss')).data.score)) && all
+      all = line((await bond.score('boss')).data.score === -6, '准时兑现 → +2（对称正分，-8 → -6）', String((await bond.score('boss')).data.score)) && all
 
       // 超期之后才补上：先 -3 再 -1（丢面子但不是没做到）
       const WHEN3 = BASE + 5 * 3600_000 + 60_000
@@ -5007,7 +5014,7 @@ export async function stage35Test() {
       await promise.sweep({ now: BASE + 7 * 3600_000 })
       const lateMake = (await promise.all()).data.items.find((x) => x.what === '把照片发我')
       await promise.done(scope, lateMake.id, { at: BASE + 8 * 3600_000 })
-      all = line((await bond.score('boss')).data.score === 39, '超期才补上：先 -3 再 -1（43 → 39）', String((await bond.score('boss')).data.score)) && all
+      all = line((await bond.score('boss')).data.score === -10, '超期才补上：先 -3 再 -1（-6 → -10）', String((await bond.score('boss')).data.score)) && all
     } finally {
       await h.cleanup()
     }
@@ -5025,7 +5032,7 @@ export async function stage35Test() {
       const persona = await import('../core/persona.js')
 
       // 直接把人设段喂给 buildPersona 验结构（不依赖分数从哪来）
-      const pLow = persona.buildPersona({ scope: 'dm:c35', bondLine: '我对这个人有点心虚（好感 39/100）：答应的事没做到' })
+      const pLow = persona.buildPersona({ scope: 'dm:c35', bondLine: '我对这个人有点心虚（好感 -3/10）：答应的事没做到' })
       all = line(pLow.ok !== false && pLow.data.text.includes('心虚') && pLow.data.kept.includes('bond'), '好感段进得了人设（kept 含 bond）', pLow.data.kept.join(',')) && all
 
       // 端到端：她做砸过 → 下一次回话的人设里带「心虚」
@@ -5034,13 +5041,157 @@ export async function stage35Test() {
       for (let i = 0; i < 3; i++) await bond.penalty({ who: 'boss', level: 'severe', reason: '答应的事没做到：陪我看牙', at: BASE })
       await h.feed('大肥鱼 在吗', where)
       const sys = seen[seen.length - 1]?.system ?? ''
-      all = line(sys.includes('心虚') && sys.includes('35/100'), '低好感 → 回话人设里出现「心虚」', sys.split('\n').filter((l) => l.includes('心虚')).join()) && all
+      all = line(sys.includes('心虚') && sys.includes('-10/10'), '低好感 → 回话人设里出现「心虚」', sys.split('\n').filter((l) => l.includes('心虚')).join()) && all
 
-      // 负控：分数拉回 45 以上，就不该再心虚
-      for (let i = 0; i < 2; i++) await bond.reward({ who: 'boss', score: 5, reason: '这几天都准时做到了', at: BASE })
+      // 负控：分数拉回 0 以上，就不该再心虚（-10 → 0 需要 5 次兑现 +2）
+      for (let i = 0; i < 5; i++) await bond.change({ who: 'boss', kind: 'fulfilled', reason: '这几天都准时做到了', at: BASE })
       await h.feed('大肥鱼 今天吃什么', where)
       const sys2 = seen[seen.length - 1]?.system ?? ''
-      all = line(!sys2.includes('心虚'), '分回到 45+ 后不再出现「心虚」', sys2.split('\n').filter((l) => l.includes('心虚')).join() || '（没有，对）') && all
+      all = line(!sys2.includes('心虚'), '分回到 0 及以上后不再出现「心虚」', sys2.split('\n').filter((l) => l.includes('心虚')).join() || '（没有，对）') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  return all
+}
+
+/* ---------------- 阶段 36：bond 账本（事件表 / 上限 / 文件布局 / 惰性半衰） ---------------- */
+
+export async function stage36Test() {
+  console.log('\n[阶段 36 验收]')
+  let all = true
+  const BASE = Date.now()
+  const h = await createHarness({})
+  try {
+    const bond = await import('../core/bond.js')
+    const { dataPath } = await import('../core/infra/store.js')
+    const { promises: fsp } = await import('node:fs')
+
+    // 1) 事件表全 kinds（v12 §5.1 + requirements §5.3）
+    const who = 'u36'
+    const seq = [
+      ['praised', 2], ['apologize', 1], ['approached', 1], ['fulfilled', 2],
+      ['helped', 1], ['angered', -2], ['ignored', -1], ['perfunctory', -1],
+    ]
+    let expect = 0
+    for (const [kind, d] of seq) {
+      const r = await bond.change({ who, kind, reason: `事件 ${kind}`, at: BASE })
+      expect += d
+      all = line(r.ok && (await bond.score(who)).data.score === expect, `事件 ${kind} → ${d >= 0 ? '+' : ''}${d}`, String((await bond.score(who)).data.score)) && all
+    }
+
+    // 2) 普通事件单次 ±3 上限（未知 kind + delta=10 → 夹到 3）
+    const cap = await bond.change({ who: 'u36c', kind: 'custom', delta: 10, reason: '上限测试', at: BASE })
+    all = line(cap.ok && cap.data.delta === 3, '普通事件单次上限 +3', String(cap.data?.delta)) && all
+
+    // 3) 食言特例允许 -5
+    const sp = await bond.change({ who: 'u36c', kind: 'breakPromise', level: 'severe', reason: '食言了', at: BASE })
+    all = line(sp.ok && sp.data.delta === -5, '食言 severe 允许 -5', String(sp.data?.delta)) && all
+
+    // 4) 一人一文件：owner 与普通人不同文件（v12 §5.7.4）
+    await bond.change({ who: 'owner', kind: 'praised', reason: '被主人夸', at: BASE })
+    const ownerFile = dataPath('bond', 'owner.json')
+    const userFile = dataPath('bond', 'u36.json')
+    const ownerRaw = await fsp.readFile(ownerFile, 'utf8').catch(() => '')
+    const userRaw = await fsp.readFile(userFile, 'utf8').catch(() => '')
+    all = line(/"score"/.test(ownerRaw), 'owner 单独文件 data/bond/owner.json', ownerFile) && all
+    all = line(/"who": "u36"/.test(userRaw), '普通人一人一文件 data/bond/<id>.json', userFile) && all
+
+    // 5) 半衰惰性：读不写盘（写只发生在下次事件）
+    const before = await fsp.readFile(userFile, 'utf8')
+    await bond.score('u36', { now: BASE + 60 * 86400_000 })
+    const after = await fsp.readFile(userFile, 'utf8')
+    all = line(before === after, '半衰惰性结算：读不改盘（写只发生在下次事件）') && all
+
+    // 6) 不认识的事件且没 delta → 拒绝
+    const badKind = await bond.change({ who: 'u36', kind: 'nope', reason: '乱写的' })
+    all = line(!badKind.ok, '不认识的事件不记', badKind.code) && all
+  } finally {
+    await h.cleanup()
+  }
+  return all
+}
+
+/**
+ * 阶段 2 / S2-b：立场（stance）—— 对「什么事」有态度，三个来源。
+ * v12 §5.2：① 从经历长（同类负面 ≥3 次）② 从纠正来（「不要这样」）③ 从推翻来（后来正面情绪）。
+ */
+export async function stage37Test() {
+  console.log('\n[阶段 37 验收]')
+  let all = true
+  const BASE = Date.now()
+  const stance = await import('../core/stance.js')
+
+  // A. 纯函数
+  {
+    const st = stance.selfTest()
+    for (const c of st.cases) all = line(c.pass, `[单测] ${c.name}`, c.detail) && all
+    all = line(stance.FORM_AT === 3, '[单测] 立场形成阈值 3 次（v12 §5.2）') && all
+  }
+
+  // B. 从经历长：三次负面 → 形成；后来正面 → 被推翻；纠正 → 立住
+  {
+    const h = await createHarness({})
+    try {
+      const topic = '被凶'
+      await stance.learn({ topic, delta: -0.4, at: BASE })
+      await stance.learn({ topic, delta: -0.4, at: BASE + 1000 })
+      const mid = (await stance.all()).data.items.find((x) => x.topic === topic)
+      all = line(mid && mid.negCount === 2 && mid.position === '', '两次负面：只记着，还没立住', JSON.stringify(mid)) && all
+      await stance.learn({ topic, delta: -0.3, at: BASE + 2000 })
+      const it = (await stance.all()).data.items.find((x) => x.topic === topic)
+      all = line(it && it.negCount === 3 && it.position.includes('不喜欢'), '三次负面 → 形成立场', JSON.stringify(it)) && all
+      all = line(it && it.strength >= 0.5, '形成后强度 ≥0.5', String(it?.strength)) && all
+
+      const line1 = await stance.line()
+      all = line(line1.includes('我不喜欢') && line1.includes(topic), '人设注入行是「我」的第一人称', line1) && all
+
+      // ③ 推翻：后来同类事带来正面情绪
+      await stance.learn({ topic, delta: 0.3, at: BASE + 3000 })
+      const ch = (await stance.all()).data.items.find((x) => x.topic === topic)
+      all = line(ch && ch.challenges.length === 1 && ch.challenges[0].why.includes('没那么讨厌'), '正面情绪 → 记一笔「被推翻」', JSON.stringify(ch?.challenges)) && all
+      all = line(ch && ch.strength === 0.45, '被推翻一次强度降 0.2（0.65→0.45）', String(ch?.strength)) && all
+
+      // ② 纠正
+      await stance.correct({ topic: '被凶', at: BASE + 4000, phrase: '不要这样' })
+      const co = (await stance.all()).data.items.find((x) => x.topic === '被凶')
+      all = line(co.position.includes('被主人纠正过') && co.strength === 1, '「不要这样」→ 立场立住且满强度', JSON.stringify(co)) && all
+      all = line((await stance.all()).data.count === 1, '同一话题不分裂成多条', String((await stance.all()).data.count)) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  // C. 生产接线：真消息（私聊）里反复负面情绪 → 落盘
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: { name: 'gen', async generate(req) { seen.push(req); return { text: '嗯' } } },
+    })
+    try {
+      h.cfg.roles.owners = ['boss']
+      // 私聊 scope 由通道算：dm:<userId>（feed 不认 where.scope，只认 userId/groupId）
+      const where = { userId: 'boss', who: 'boss' }
+      for (const t of ['今天好烦，压力大', '今天好烦，压力大', '今天好烦，压力大']) await h.feed(t, where)
+      const items = (await stance.all()).data.items
+      const bad = items.find((x) => x.topic === '情绪')
+      all = line(Boolean(bad) && bad.negCount >= 1, '真消息的负面情绪进了立场账本（生产接线）', JSON.stringify(items)) && all
+
+      // 立场在第 3 句之后才形成，所以要看第 4 句的人设
+      await h.feed('今天好烦，压力大', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(sys.includes('我有自己的立场') && sys.includes('情绪'), '立场缝进下一句的人设', sys.split('\n').filter((l) => l.includes('立场')).join()) && all
+
+      // ② 纠正：私聊里「不要这样」→ 立住
+      await h.feed('不要这样，天天让我学代码很烦', where)
+      const code = (await stance.all()).data.items.find((x) => x.topic === '代码')
+      all = line(Boolean(code) && code.position.includes('被主人纠正过'), '私聊里「不要这样」→ 立场立住', JSON.stringify(code)) && all
+
+      // ② 的场景口径：群里说「不要这样」不算主人纠正（要叫到她才会有回复/观测）
+      await h.feed('大肥鱼 别这样，天天放歌听音乐', { groupId: 'g37', who: 'boss', mentionsMe: true })
+      const music = (await stance.all()).data.items.find((x) => x.topic === '音乐')
+      all = line(!music, '群里说「不要这样」不立立场（只认私聊）', JSON.stringify(music)) && all
     } finally {
       await h.cleanup()
     }
@@ -5128,6 +5279,10 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage34'
                                       : process.argv.includes('--stage35')
                                         ? 'stage35'
+                                      : process.argv.includes('--stage36')
+                                        ? 'stage36'
+                                      : process.argv.includes('--stage37')
+                                        ? 'stage37'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5165,6 +5320,8 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage33') ok = (await stage33Test()) && ok
   if (mode === 'stage34') ok = (await stage34Test()) && ok
   if (mode === 'stage35') ok = (await stage35Test()) && ok
+  if (mode === 'stage36') ok = (await stage36Test()) && ok
+  if (mode === 'stage37') ok = (await stage37Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

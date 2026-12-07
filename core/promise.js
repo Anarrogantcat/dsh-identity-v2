@@ -224,7 +224,7 @@ const DAY = 86400000
  * 这一步是「自己疼」，不是「被告知后果」：
  *   · 没做到/超期 → bond 按拖多久分三档：当天 -3（medium）、跨天 -5（severe）；
  *   · 做过期之后才补上 → -1（light，丢面子但不是没做到）；
- *   · 准时做到 → +1（对称：做对也有正分）；
+ *   · 准时做到 → +2（v12 §5.1 兑现 +2；对称：做对也有正分）；
  *   · 记账失败绝不许挡承诺流转 —— 外面 try/catch 吞掉。
  */
 async function settleCost(item, to, at) {
@@ -234,7 +234,8 @@ async function settleCost(item, to, at) {
 
     if (to === 'done') {
       if (at <= when) {
-        await bond.reward({ who: item.who, reason: `准时做到：${item.what}`, at })
+        // 阶段 2 口径（v12 §5.1）：兑现 +2，不是 +1
+        await bond.change({ who: item.who, kind: 'fulfilled', reason: `准时做到：${item.what}`, at })
       } else {
         await bond.penalty({ who: item.who, level: 'light', reason: `拖到超时才算做到：${item.what}`, at })
       }
@@ -243,7 +244,7 @@ async function settleCost(item, to, at) {
 
     if (to !== 'failed' && to !== 'overdue') return
 
-    // 三档按拖了多久，不按心情（TQ-3）
+    // 三档按拖了多久，不按心情（TQ-3）；食言特例允许到 -5（v12 §5.1 按 N10 分档）
     const level = lateMs >= DAY ? 'severe' : 'medium'
     await bond.penalty({ who: item.who, level, reason: `答应的事没做到：${item.what}`, at })
     // 自我印象：她自己记一笔「我又没做到」，下次回放时看得见（§六 ②）

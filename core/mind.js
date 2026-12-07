@@ -20,6 +20,7 @@ import * as memory from './memory.js'
 import * as traits from './traits.js'
 import * as promise from './promise.js'
 import * as bond from './bond.js'
+import * as stance from './stance.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
@@ -110,6 +111,7 @@ const impl = {
   // 从来没进过上下文。S1-f 顺手补上（见 open-items）。
   experience,
   bond,
+  stance,
   llm: null,
   capabilities: null,
 }
@@ -554,14 +556,15 @@ async function handleInner(raw, opts = {}) {
     recentLine = ''
   }
 
-  // 好感段（S1-f）：掉到 40 分以下才出现——不是每句都念叨「我对你几分」，
+  // 好感段（S1-f → 阶段 2 口径）：负分才出现——不是每句都念叨「我对你几分」，
   // 而是「刚做砸过，有点不敢接话」。这正是代价系统要求的「行为改变」入口。
+  // 刻度 -10..+10（v12 §5.1），低于 0 才心虚。
   let bondLine = ''
   try {
     if (ev.who && typeof impl.bond?.score === 'function') {
       const bs = await Promise.resolve(impl.bond.score(ev.who))
       const sc = bs?.ok ? bs.data?.score : null
-      if (typeof sc === 'number' && sc < 40) {
+      if (typeof sc === 'number' && sc < 0) {
         let why = ''
         try {
           const h = await Promise.resolve(impl.bond.history?.(ev.who, { limit: 1 }))
@@ -570,11 +573,21 @@ async function handleInner(raw, opts = {}) {
         } catch {
           /* ignore */
         }
-        bondLine = `我对这个人有点心虚（好感 ${sc}/100）${why}`
+        bondLine = `我对这个人有点心虚（好感 ${sc}/10）${why}`
       }
     }
   } catch {
     bondLine = ''
+  }
+
+  // 立场段（阶段 2 / S2-b）：对「什么事」有态度。没有就空串，不硬凑。
+  let stanceLine = ''
+  try {
+    if (typeof impl.stance?.line === 'function') {
+      stanceLine = String(await Promise.resolve(impl.stance.line({ limit: 2 })) ?? '').trim()
+    }
+  } catch {
+    stanceLine = ''
   }
 
   const persona = buildPersona({
@@ -583,6 +596,7 @@ async function handleInner(raw, opts = {}) {
     traits,
     moodLine,
     bondLine,
+    stanceLine,
     promiseLine,
     recentLine,
     budget: cfg?.persona?.maxChars ?? 1400,
@@ -716,6 +730,15 @@ async function handleInner(raw, opts = {}) {
           seven,
           at,
         })
+        // 阶段 2 / S2-b：同一条观测也喂立场。
+        //   ① 同类事反复负面情绪 → 形成立场；③ 后来正面情绪 → 记一笔「被推翻」。
+        //   ② 「不要这样」的纠正只在私聊里立（群里说一句不算），场景不靠词表。
+        const emo = mood.appraise(ev.text, { role: ev.relation })
+        const valence = stance.deltaValence(emo.delta)
+        if (valence !== 0) await impl.stance.learn?.({ topic: cand.topic, delta: valence, at })
+        if (sceneOf(ev.scope) === 'c2c' && /不要这样|别这样|别总这样/.test(ev.text)) {
+          await impl.stance.correct?.({ topic: cand.topic, at, phrase: ev.text.slice(0, 40) })
+        }
       }
     }
   } catch {
@@ -749,6 +772,8 @@ export async function health() {
       // 口径和其他键一致：true = 还是 stub。以前这里算成「有没有 record」，
       // 恰好 impl 里没有 experience 时也返回 false，看着像接好了，其实没接。
       experience: !impl.experience?.record,
+      bond: !impl.bond?.score,
+      stance: !impl.stance?.learn,
     },
   }
 }

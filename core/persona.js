@@ -96,6 +96,7 @@ export function kernelText(kernel = KERNEL) {
  *   ownerLine?:string,
  *   moodLine?:string,
  *   bondLine?:string,       // 好感段：刚做砸过事时的一句「不敢接话」
+ *   stanceLine?:string,     // 立场段：对「什么事」有态度（阶段 2）
  *   promiseLine?:string,    // 还答应着的事
  *   recentLine?:string,     // 刚才的对话（带说话人）
  *   budget?:number,         // 总字数预算
@@ -132,6 +133,8 @@ export function buildPersona(opts = {}) {
   const moodLine = String(opts.moodLine ?? '').trim()
   // 好感段（S1-f）：只有 caller 判定了「刚才做砸过」才传，空串等于没有
   const bondLine = String(opts.bondLine ?? '').trim()
+  // 立场段（阶段 2 / S2-b）：只有真有立场才传
+  const stanceLine = String(opts.stanceLine ?? '').trim()
   const ownerLine = String(opts.ownerLine ?? '').trim()
   // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
   const promiseLine = String(opts.promiseLine ?? '').trim()
@@ -183,11 +186,21 @@ export function buildPersona(opts = {}) {
     else dropped.push('bond')
   }
 
+  // 5.6) 立场段（阶段 2 / S2-b）：对「什么事」有态度——比对人的好感更少出现，空串等于没有
+  let stanceOut = ''
+  if (stanceLine) {
+    const left =
+      budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + reserve + 5)
+    if (left > 20) stanceOut = fit(stanceLine, left).text
+    else dropped.push('stance')
+  }
+
   // 6) 主人称谓（很短，优先级高于情绪）
   let ownerOut = ''
   if (ownerLine) {
     const left =
-      budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + reserve + 6)
+      budget -
+      (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + stanceOut.length + reserve + 6)
     if (left > 10) ownerOut = fit(ownerLine, left).text
     else dropped.push('owner')
   }
@@ -198,7 +211,15 @@ export function buildPersona(opts = {}) {
   if (promiseLine) {
     const left =
       budget -
-      (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + ownerOut.length + reserve + 7)
+      (coreText.length +
+        sceneOut.length +
+        growthOut.length +
+        moodOut.length +
+        bondOut.length +
+        stanceOut.length +
+        ownerOut.length +
+        reserve +
+        7)
     if (left > 20) promiseOut = fit(promiseLine, left).text
     else dropped.push('promise')
   }
@@ -212,6 +233,7 @@ export function buildPersona(opts = {}) {
         growthOut.length +
         moodOut.length +
         bondOut.length +
+        stanceOut.length +
         ownerOut.length +
         promiseOut.length +
         reserve +
@@ -220,7 +242,7 @@ export function buildPersona(opts = {}) {
     else dropped.push('recent')
   }
 
-  // 按固定顺序拼：内核 → 主人 → 场景 → 生长 → 情绪 → 承诺 → 刚才 → 价值 → 底线
+  // 按固定顺序拼：内核 → 主人 → 场景 → 生长 → 情绪 → 好感 → 立场 → 承诺 → 刚才 → 价值 → 底线
   // 底线永远最后且完整 —— 这一条不许被任何预算动到。
   const parts = []
   if (coreText) parts.push(coreText)
@@ -229,6 +251,7 @@ export function buildPersona(opts = {}) {
   if (growthOut) { parts.push(growthOut); kept.push('growth') }
   if (moodOut) { parts.push(moodOut); kept.push('mood') }
   if (bondOut) { parts.push(bondOut); kept.push('bond') }
+  if (stanceOut) { parts.push(stanceOut); kept.push('stance') }
   if (promiseOut) { parts.push(promiseOut); kept.push('promise') }
   if (recentOut) { parts.push(recentOut); kept.push('recent') }
   parts.push(values)
