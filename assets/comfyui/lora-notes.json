@@ -106,6 +106,13 @@
   },
   {
     "group": "风格",
+    "label": "质感母版 v5.1",
+    "desc": "Aesthetic Quality Modifiers - Masterpiece v5.1（Krea 2 版，4 epoch，作者推荐强度 1.5）；提质感/细节/光影，动漫与厚涂都吃得下，2026-12-08 主人指定作动漫风格条",
+    "name": "krea2-masterpieces-v51.safetensors",
+    "arch": "krea2"
+  },
+  {
+    "group": "风格",
     "label": "像素风 MOSS",
     "desc": "像素画风；Z-Image 系，实测挂 z_image_turbo 成功（aziib-pixel-style-moss）",
     "name": "aziib-pixel-style-moss.safetensors",

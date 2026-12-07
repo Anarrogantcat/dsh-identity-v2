@@ -435,10 +435,11 @@ async function drawOnce(input = {}) {
   }
   // 2026-12-08 主人定：RedMix 也画动漫（质量够好就用同一个底模）。
   // 实测 RedMix-fp8 走旧动漫模板（krea2_turbo_anime，8+8 步）要 100s；同底模走 fast 模板
-  // （4 步）+ Flat_anime 风格条 0.6 只要 37-41s，动漫味和细节都不差。所以动漫/轻小说
-  // 意图统一改成 fast 模板，靠 draw.animeStyleLora 追加风格条；用户自己配了
-  // workflowBranches.anime 的就尊重配置，不覆盖。
-  if (branch === 'anime' && !baseDraw.workflowBranches?.anime) branch = 'fast'
+  // （4 步）+ 动漫风格条只要 37-41s，动漫味和细节都不差。所以动漫/轻小说意图默认改成
+  // fast 模板，靠 draw.animeStyleLora 追加风格条；draw.animeModel='dedicated' 时保留旧
+  // 动漫底模模板；用户自己配了 workflowBranches.anime 的也尊重配置，不覆盖。
+  const animeMode = String(baseDraw.animeModel ?? 'redmix')
+  if (branch === 'anime' && !baseDraw.workflowBranches?.anime && animeMode !== 'dedicated') branch = 'fast'
   const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
 
@@ -510,9 +511,9 @@ async function drawOnce(input = {}) {
       eventClass: 'decision',
     })
   }
-  // 动漫风格条：默认组里追加 Flat_anime（从旧动漫模板搬过来），没有它 RedMix 只会画半写实。
-  // 名字/强度可在设置里改（draw.animeStyleLora），同名不重复挂。
-  if (animeIntent) {
+  // 动漫风格条：默认组里追加 animeStyleLora（masterpieces / Flat_anime），没有它 RedMix 只会画半写实。
+  // 名字/强度可在设置里改（draw.animeStyleLora），同名不重复挂；dedicated 模式的模板自带风格条，不重复插。
+  if (animeIntent && animeMode !== 'dedicated') {
     const st = d.animeStyleLora ?? { name: 'Flat_anime_Krea_@.safetensors', strength: 0.6 }
     if (st?.name) {
       panelDefaults = [
@@ -1405,6 +1406,36 @@ export function selfTest() {
       name: '显式配了 workflowBranches.anime 时尊重配置（不被改写）',
       pass: branchFromText('画一张动漫') === 'anime',
       got: String(branchFromText('画一张动漫')),
+    })
+    // animeModel='dedicated'：允许切回旧动漫底模模板（主人 12-08 要求「效果不好能切」）
+    submitted = null
+    const dedicatedDraw = await draw({
+      text: '画一张日系动漫风少女',
+      cfg: { draw: { enabled: true, animeModel: 'dedicated' } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 9,
+    })
+    cases.push({
+      name: 'animeModel=dedicated 时走旧动漫模板（branch 仍是 anime）',
+      pass: dedicatedDraw.ok === true && dedicatedDraw.data?.branch === 'anime',
+      got: `${dedicatedDraw.ok} branch=${dedicatedDraw.data?.branch} ${dedicatedDraw.error ?? ''}`,
+    })
+    // animeStyleLora 可换（主人 12-08 指定 krea2-masterpieces-v51 @1.5）
+    submitted = null
+    const styleDraw = await draw({
+      text: '画一张动漫风少女',
+      cfg: { draw: { enabled: true, animeStyleLora: { name: 'krea2-masterpieces-v51.safetensors', strength: 1.5 } } },
+      client: capClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 10,
+    })
+    cases.push({
+      name: 'animeStyleLora 换成 masterpieces 时真的挂上',
+      pass: styleDraw.ok === true && JSON.stringify(submitted ?? {}).includes('krea2-masterpieces-v51'),
+      got: styleDraw.data?.inject?.loraStrategy,
     })
 
     /* ---- 7 私聊 ---- */
