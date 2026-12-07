@@ -859,7 +859,7 @@ window.__ModuleLoader__.load({
           min: it.min, max: it.max, step: it.step,
           onChange: (e) => onChange(e.target.value === '' ? '' : Number(e.target.value)),
         })
-      } else if (type === 'text') {
+      } else if (type === 'text' || type === 'list' || type === 'rules' || type === 'map') {
         ctl = h('textarea', {
           className: 'idn7-input idn7-textarea', value: value ?? '',
           onChange: (e) => onChange(e.target.value),

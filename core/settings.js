@@ -25,7 +25,7 @@ import { EFFORTS } from '../llm/effort.js'
  *   string  单行文本，可带 maxLen
  *   text    多行文本，可带 maxLen
  */
-export const TYPES = Object.freeze(['number', 'bool', 'enum', 'string', 'text'])
+export const TYPES = Object.freeze(['number', 'bool', 'enum', 'string', 'text', 'list', 'rules', 'map'])
 
 /** 分组顺序即界面顺序 */
 export const GROUPS = Object.freeze([
@@ -147,6 +147,72 @@ export const SCHEMA = Object.freeze([
     min: 0.5,
     max: 8,
     step: 0.1,
+  },
+  {
+    id: 'draw.branch',
+    group: 'draw',
+    type: 'enum',
+    label: '默认分支',
+    hint: '聊天里说「细画 / 动漫 / 双人 / 场景」会自动切；这里只管默认',
+    options: ['fast', 'fine', 'anime', 'duo', 'scene'],
+  },
+  {
+    id: 'draw.animeBaseModel',
+    group: 'draw',
+    type: 'string',
+    label: '动漫分支底模',
+    hint: 'anime 出口用的底模，名字要和 ComfyUI 里一致',
+    maxLen: 200,
+  },
+  {
+    id: 'draw.queue.perUserPerDay',
+    group: 'draw',
+    type: 'number',
+    label: '每人每日额度（群）',
+    hint: '同一个群友一天最多画几张',
+    min: 1,
+    max: 300,
+    int: true,
+  },
+  {
+    id: 'draw.queue.perUserPerDayDm',
+    group: 'draw',
+    type: 'number',
+    label: '每人每日额度（私聊）',
+    hint: '私聊单独一份额度',
+    min: 1,
+    max: 500,
+    int: true,
+  },
+  {
+    id: 'draw.styleWords',
+    group: 'draw',
+    type: 'list',
+    label: '默认风格词',
+    hint: '每次画都带上的风格词；逗号或换行分隔，空=不带',
+    maxItems: 20,
+  },
+  {
+    id: 'draw.negative',
+    group: 'draw',
+    type: 'list',
+    label: '默认负向提示词',
+    hint: '默认 22 条；逗号或换行分隔。Krea2 快跑 CFG1 时负向本来不起作用，换底模/分支时自动带上',
+    maxItems: 60,
+  },
+  {
+    id: 'draw.loraRules',
+    group: 'draw',
+    type: 'rules',
+    label: '自动 LoRA 规则',
+    hint: '一行一条：说法=>loRA文件名@强度。例：胸部=>ass_v2_krea2_loraholic.safetensors@0.4',
+  },
+  {
+    id: 'draw.workflowBranches',
+    group: 'draw',
+    type: 'map',
+    label: '额外工作流分支',
+    hint: '一行一条：分支名=>相对路径。例：reference=>assets/comfyui/krea2_master_reference.json',
   },
 
   /* ---------------- 对话 ---------------- */
@@ -522,6 +588,63 @@ export function coerce(field, raw) {
     return { ok: true, value: norm }
   }
 
+  // 列表：字符串按逗号/换行/顿号拆，也接受真数组。
+  if (type === 'list') {
+    const arr = Array.isArray(raw)
+      ? raw.map((x) => String(x ?? '').trim())
+      : String(raw ?? '').split(/[,\n，、]/).map((x) => x.trim())
+    const list = arr.filter(Boolean)
+    const maxItems = field.maxItems ?? 60
+    if (list.length > maxItems) return { ok: false, error: `${field.label} 最多 ${maxItems} 条` }
+    const itemMax = field.itemMaxLen ?? 200
+    if (list.some((x) => x.length > itemMax)) return { ok: false, error: `${field.label} 单条最多 ${itemMax} 字` }
+    return { ok: true, value: list }
+  }
+
+  // 自动 LoRA 规则：一行一条 `说法=>文件名@强度`（也接受已解析的数组）。
+  if (type === 'rules') {
+    if (Array.isArray(raw)) {
+      const out = []
+      for (const r of raw) {
+        const lora = r?.lora ?? r?.name
+        if (!r || typeof r.when !== 'string' || typeof lora !== 'string') {
+          return { ok: false, error: `${field.label} 规则项缺 when/lora` }
+        }
+        const s = Number(r.strength ?? 0.5)
+        if (!Number.isFinite(s) || s < 0 || s > 2) return { ok: false, error: `${field.label} 强度要 0~2` }
+        out.push({ when: r.when, lora, strength: s })
+      }
+      return { ok: true, value: out }
+    }
+    const lines = String(raw ?? '').split('\n').map((x) => x.trim()).filter(Boolean)
+    if (lines.length > 30) return { ok: false, error: `${field.label} 最多 30 条` }
+    const rules = []
+    for (const line of lines) {
+      const m = /^(.+?)=>(.+?)(?:@([\d.]+))?$/.exec(line)
+      if (!m) return { ok: false, error: `${field.label} 这行格式不对（要 说法=>文件名@强度）：${line}` }
+      const strength = m[3] == null ? 0.5 : Number(m[3])
+      if (!Number.isFinite(strength) || strength < 0 || strength > 2) {
+        return { ok: false, error: `${field.label} 强度要 0~2：${line}` }
+      }
+      rules.push({ when: m[1].trim(), lora: m[2].trim(), strength })
+    }
+    return { ok: true, value: rules }
+  }
+
+  // 分支→工作流映射：一行一条 `分支=>相对路径`（也接受已解析的对象）。
+  if (type === 'map') {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ok: true, value: raw }
+    const lines = String(raw ?? '').split('\n').map((x) => x.trim()).filter(Boolean)
+    if (lines.length > 20) return { ok: false, error: `${field.label} 最多 20 条` }
+    const map = {}
+    for (const line of lines) {
+      const i = line.indexOf('=>')
+      if (i < 1) return { ok: false, error: `${field.label} 这行格式不对（要 分支=>路径）：${line}` }
+      map[line.slice(0, i).trim()] = line.slice(i + 2).trim()
+    }
+    return { ok: true, value: map }
+  }
+
   // string / text
   const s = String(raw ?? '')
   if (field.maxLen != null && s.length > field.maxLen) {
@@ -588,6 +711,19 @@ export function describe(cfg = {}) {
     const def = getPath(DEFAULTS, f.id)
     let value = f.secret ? maskSecret(raw) : raw === undefined ? def : raw
     let defaultValue = f.secret ? '' : def
+    // 复合值（列表/规则/映射）在界面上是文本，统一序列化成可编辑的行。
+    const show = (x) => {
+      if (f.type === 'list' && Array.isArray(x)) return x.join('\n')
+      if (f.type === 'rules' && Array.isArray(x)) {
+        return x.map((r) => `${r.when}=>${r.name}@${r.strength}`).join('\n')
+      }
+      if (f.type === 'map' && x && typeof x === 'object') {
+        return Object.entries(x).map(([k, v]) => `${k}=>${v}`).join('\n')
+      }
+      return x
+    }
+    value = show(value)
+    defaultValue = show(defaultValue)
     // 空串在界面上没法选，显示成 auto；存盘时再转回去（见 toPatch）
     if (f.id === 'llm.reasoningEffort') {
       if (value === '' || value == null) value = 'auto'

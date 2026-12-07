@@ -257,7 +257,8 @@ export const DEFAULTS = Object.freeze({
     },
     // 提示词/自然语言自动启用（2026-12-08 主人要求：身材类可共存、按描述自动补）。
     // when 是正则；lora 可写文件名或 catalog 里的 label；arch 不符（非 krea2）自动忽略。
-    loraRules: [
+    workflowBranches: {},
+loraRules: [
       { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },
       { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
       { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
