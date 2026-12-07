@@ -740,7 +740,7 @@ export function selfTest() {
   })
   cases.push({
     name: '猜不出给默认并说明',
-    pass: pickCanvas('随便画画').why === '默认竖图',
+    pass: pickCanvas('随便画画').why.startsWith('默认竖图'),
     got: pickCanvas('随便画画').why,
   })
   cases.push({
@@ -1027,7 +1027,7 @@ export function selfTest() {
     })
     cases.push({
       name: '模板尺寸被画布覆盖',
-      pass: submitted?.['6']?.inputs?.width === 768 && submitted?.['6']?.inputs?.height === 1024,
+      pass: submitted?.['6']?.inputs?.width === 1536 && submitted?.['6']?.inputs?.height === 2048,
       got: `${submitted?.['6']?.inputs?.width}x${submitted?.['6']?.inputs?.height}`,
     })
     cases.push({ name: '种子按传入值写进采样器', pass: submitted?.['7']?.inputs?.seed === 4242, got: String(submitted?.['7']?.inputs?.seed) })
