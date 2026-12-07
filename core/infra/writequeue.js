@@ -150,6 +150,7 @@ export async function drain() {
 }
 
 /** 清空队列状态（测试间隔离） */
+// gate:test-only
 export function resetQueue() {
   chains.clear()
   failures.clear()

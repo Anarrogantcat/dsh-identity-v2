@@ -213,6 +213,7 @@ export async function knows(scope, who) {
  * 跨域例外：pinned 且 owner 的记忆可以跨域取。
  * 这是写死的唯一例外，不许运行时放宽。
  */
+// gate:deferred: 跨域检索等记忆规模上来再开（阶段 2+）
 export async function queryCrossScope(q = {}) {
   const dirs = await listDir(memDir())
   const out = []
@@ -316,6 +317,7 @@ export async function sweep(opts = {}) {
 /* ---------------- 其它 ---------------- */
 
 /** 钉住（赞助、重要承诺） */
+// gate:deferred: 钉住记忆要接记忆治理入口（阶段 1）
 export async function pin(scope, id, pinned = true) {
   const bucket = await loadBucket(scope)
   const m = bucket.items.find((x) => x.id === id)

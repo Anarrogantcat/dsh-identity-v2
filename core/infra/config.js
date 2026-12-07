@@ -283,6 +283,7 @@ export async function loadConfig(opts = {}) {
 }
 
 /** 同步取上次加载的配置（未加载过则返回默认）。给不方便 await 的地方用。 */
+// gate:deferred: 同步读配置的场景还没出现（等 sync 调用点再接）
 export function peekConfig() {
   return cached ?? structuredClone(DEFAULTS)
 }
@@ -305,6 +306,7 @@ export async function saveConfig(patch) {
 }
 
 /** 配置是否需要落盘（首次冷启动用） */
+// gate:test-only
 export async function ensureConfigFile() {
   const file = configPath()
   const mt = await mtimeOf(file)
@@ -321,6 +323,7 @@ export function configStats() {
 }
 
 /** 测试隔离 */
+// gate:test-only
 export function resetConfigCache() {
   cached = null
   cachedMtime = -1

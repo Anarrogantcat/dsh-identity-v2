@@ -83,6 +83,7 @@ export function splitBubbles(input, maxParts = 3, minChars = 12) {
 }
 
 /** 按字数算「打字」时长：每分钟约 200 字的感觉，带抖动，封顶 maxMs */
+// gate:deferred: 逐段发送还没接：QQ 出口把 parts 合成一条多段消息
 export function typingDelayMs(text, { msPerChar = 25, maxMs = 2500, jitter = 0.2 } = {}) {
   const chars = String(text ?? '').length
   const base = Math.min(Number(maxMs) || 0, 250 + chars * (Number(msPerChar) || 0))

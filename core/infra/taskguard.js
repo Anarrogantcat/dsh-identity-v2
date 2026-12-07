@@ -55,12 +55,14 @@ function enqueue(fn) {
 }
 
 /** 查某任务的状态 */
+// gate:test-only
 export async function taskState(key) {
   const s = await loadState()
   return s.tasks[key] ? structuredClone(s.tasks[key]) : null
 }
 
 /** 清某任务状态（面板「重置」用） */
+// gate:test-only
 export async function resetTask(key) {
   const s = await loadState()
   delete s.tasks[key]
@@ -211,11 +213,13 @@ async function execute({ key, kind, runKey, at, cfg, opts, fn, started }) {
 }
 
 /** 等闸门队列落定（测试收尾） */
+// gate:test-only
 export async function drainGuard() {
   await chain.catch(() => {})
 }
 
 /** 清闸门状态（测试隔离） */
+// gate:test-only
 export async function resetGuard() {
   // 顺序很关键：必须先等队列落定，再写空状态。
   // 反过来的话，先前某个 fire-and-forget 的 saveState 会在清空之后才落盘，

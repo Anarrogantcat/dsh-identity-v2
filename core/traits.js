@@ -220,6 +220,7 @@ export async function review(opts = {}) {
 }
 
 /** 手动钉住 / 撤销（面板用） */
+// gate:test-only
 export async function setStatus(source, topic, status) {
   if (!['candidate', 'primary', 'dropped'].includes(status)) {
     return { ok: false, code: 'not_allowed', error: '状态只能是 candidate/primary/dropped' }

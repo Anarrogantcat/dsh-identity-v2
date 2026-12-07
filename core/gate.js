@@ -279,6 +279,7 @@ export async function redeemCode(req = {}) {
 }
 
 /** 测试用：清空所有码 */
+// gate:test-only
 export function _clearCodes() {
   codes.clear()
 }

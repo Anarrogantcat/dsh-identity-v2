@@ -202,6 +202,7 @@ export function countSinceMine(turns = []) {
 /**
  * 带体验窗口的便捷判断（异步版）。
  */
+// gate:deferred: 意图分流要接多场景调度（阶段 1）
 export async function decideWithScope(ev, opts = {}) {
   const win = await experience.window(ev.scope, { now: opts.now })
   return decide(ev, { ...opts, window: win.data })

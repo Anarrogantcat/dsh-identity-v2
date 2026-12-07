@@ -242,6 +242,7 @@ export function fail(scope, id, reason, opts = {}) {
 }
 
 /** 双方都同意作罢 */
+// gate:deferred: 「双方同意作罢」要接对话入口（阶段 1）
 export function cancel(scope, id, opts = {}) {
   return transition(scope, id, 'cancelled', { doneAt: Number(opts.at) || Date.now() })
 }
@@ -277,6 +278,7 @@ export async function sweep(opts = {}) {
  * 该认账的承诺，转成一句话让她说。
  * 不许装作没这回事 —— 做不到就认。
  */
+// gate:deferred: 到期提醒要接定时任务（阶段 1）
 export async function dueLine(scope, opts = {}) {
   const now = Number(opts.now) || Date.now()
   const state = await load()

@@ -157,6 +157,7 @@ export const RUNNERS = Object.freeze({
 })
 
 /** 清单与执行表必须完全对上，少一个就是「点了没反应」 */
+// gate:deferred: 危险动作清单要接面板执行器（阶段 1）
 export function missingRunners() {
   const declared = Object.keys(ACTIONS)
   const implemented = Object.keys(RUNNERS)

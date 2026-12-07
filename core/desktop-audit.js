@@ -63,6 +63,7 @@ export function summarizeAction(name, args) {
 }
 
 /** 记录一次桌面动作 */
+// gate:deferred: 桌面操控能力尚未建（阶段 1）
 export function logDesktopAction(peer, name, args, result) {
   try {
     const s = summarizeAction(name, args)

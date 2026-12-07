@@ -88,6 +88,8 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 插件启动与生图链路（阶段 21~24 新增的调用点）
   'plugin.boot': 'decision',
   'boot': 'decision',
+  // 停机对账：写队列还剩多少、配置缓存状态、注册表摘除（bootstrap.stop 写）
+  'shutdown': 'state-change',
   'transport.status': 'noise',
   'transport.offline': 'noise',
   // 撤回 / 戳一戳 / 表情回应 这类 notice。不进业务流，但要能查。
@@ -112,6 +114,7 @@ let enabled = true
 let writeChain = Promise.resolve()
 
 /** 关掉审计（测试里有时要） */
+// gate:test-only
 export function setAuditEnabled(v) {
   enabled = Boolean(v)
 }
@@ -384,6 +387,7 @@ export async function readAudit(opts = {}) {
 }
 
 /** 原始文本（诊断用） */
+// gate:test-only
 export async function rawAudit() {
   return readText(auditPath(), '')
 }

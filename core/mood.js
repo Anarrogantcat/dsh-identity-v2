@@ -312,6 +312,7 @@ export async function fromText(text, opts = {}) {
 /**
  * 道歉：anger / sorrow 降 30%
  */
+// gate:deferred: 道歉反馈回路阶段 1 落地
 export async function apologize(opts = {}) {
   const state = await load()
   const discount = Number((await loadConfig())?.mood?.apologyDiscount) || APOLOGY_DISCOUNT
@@ -329,6 +330,7 @@ export async function apologize(opts = {}) {
 }
 
 /** 需求变化（精力/社交/好奇） */
+// gate:deferred: 需求反馈回路阶段 1 落地
 export async function adjustNeeds(patch = {}, opts = {}) {
   const state = await load()
   const next = { ...state.needs }
@@ -366,6 +368,7 @@ export function intensityOf(seven = {}) {
 }
 
 /** 综合分 0~100（旧库 localScore 的等价物，接话倍率在用） */
+// gate:deferred: 情绪打分供阶段 1 反馈回路用，当前无人消费
 export function scoreOf(seven = {}) {
   const j = clamp01(seven.joy)
   const l = clamp01(seven.love)

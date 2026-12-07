@@ -108,6 +108,7 @@ export function engineError() {
 }
 
 /** 测试用：清掉缓存 */
+// gate:test-only
 export function resetEngine() {
   ttsCache = null
   ttsError = null

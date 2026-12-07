@@ -114,6 +114,7 @@ export function install(partial = {}) {
   return { ok: true, data: Object.keys(impl) }
 }
 
+// gate:test-only
 export function currentImpl() {
   return { ...impl }
 }

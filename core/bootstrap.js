@@ -291,6 +291,24 @@ export async function bootstrap(opts = {}) {
       } catch {
         /* 同上 */
       }
+      // 停机对账：进程退出前把「还有没有没写完的」和「缓存状态」记一笔，
+      // 顺带把通道/数据源从注册表摘掉 —— 否则重启后注册表里半截状态还在。
+      // 写队列里剩没写完的会写进审计，夜间任务出问题时有据可查。
+      try {
+        const { queueStats } = await import('./infra/writequeue.js')
+        const { configStats } = await import('./infra/config.js')
+        const reg = await import('./registry.js')
+        reg.unregisterChannel?.('qq')
+        // 只摘真正登记过的源：getSource 顺带当「在不在」的判据，摘不存在的反而是噪声
+        if (reg.getSource?.('busyguard')) reg.unregisterSource?.('busyguard')
+        void audit('shutdown', {
+          queue: queueStats(),
+          config: configStats(),
+          eventClass: 'state-change',
+        })
+      } catch {
+        /* 对账失败不许挡住退出 */
+      }
       return { ok: true }
     },
   }

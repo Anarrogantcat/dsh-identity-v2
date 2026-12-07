@@ -279,7 +279,7 @@ async function channelCard({ cfg, auditMod }) {
     }
   }
   const chans = reg?.listChannels?.() ?? []
-  const qqChan = chans.find((c) => c?.id === 'qq') ?? null
+  const qqChan = reg?.getChannel?.('qq') ?? chans.find((c) => c?.id === 'qq') ?? null
   return {
     // 没配 url = 明确 off；配了但没状态可读 = unknown（不是假装正常）
     state: String(st?.state ?? (url ? 'unknown' : 'off')),

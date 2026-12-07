@@ -158,6 +158,7 @@ export async function removeFile(file) {
 }
 
 /** 改名（迁移用 .legacy）。 */
+// gate:deferred: 数据迁移（阶段 2 改名流程）才用得上
 export async function renameFile(from, to) {
   await ensureParent(to)
   await fsp.rename(from, to)

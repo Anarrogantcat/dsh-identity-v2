@@ -34,12 +34,14 @@ export function now() {
 }
 
 /** 拨表：测试用。正数往前跳。 */
+// gate:test-only
 export function advance(ms) {
   clockOffset += Number(ms) || 0
   return now()
 }
 
 /** 复位时钟 */
+// gate:test-only
 export function resetClock() {
   clockOffset = 0
   bootAt = Date.now()
@@ -69,6 +71,7 @@ export function registerTick(spec) {
 }
 
 /** 注销 */
+// gate:test-only
 export function unregisterTick(id) {
   const had = ticks.delete(id)
   const t = timers.get(id)
@@ -171,11 +174,13 @@ export function stopScheduler() {
 }
 
 /** 是否在跑 */
+// gate:test-only
 export function isStarted() {
   return started
 }
 
 /** 残留 timer 数（验收用：stop 后必须是 0） */
+// gate:test-only
 export function activeTimers() {
   return timers.size
 }

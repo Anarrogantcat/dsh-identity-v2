@@ -164,6 +164,7 @@ export async function stats() {
  * R2：回复率过低就报警。只报一次（同窗口内不重复刷）。
  * @returns {Promise<{ok:boolean, warn:boolean, reason?:string, rate?:number|null}>}
  */
+// gate:deferred: 精力燃烧率判定接阶段 1 作息
 export async function evaluate(req = {}) {
   const cfg = req.cfg?.vitality ?? {}
   const minRate = Number(cfg.minRate) || DEFAULTS.minRate
@@ -202,6 +203,7 @@ export function registerTicks(scheduler, opts = {}) {
 }
 
 /** 测试用：清空 */
+// gate:test-only
 export async function _reset() {
   await writeJsonNow(statePath(), emptyState(Date.now()))
 }

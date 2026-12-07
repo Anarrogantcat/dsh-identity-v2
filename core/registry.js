@@ -97,6 +97,7 @@ export function registerCapability(entry) {
   return { ok: true, data: { id } }
 }
 
+// gate:deferred: 能力注册表阶段 1 使用
 export function getCapability(id) {
   return capabilities.get(String(id)) ?? null
 }
@@ -110,6 +111,7 @@ export function listCapabilities() {
   }))
 }
 
+// gate:deferred: 能力注册表阶段 1 使用
 export function unregisterCapability(id) {
   return { ok: true, data: { removed: capabilities.delete(String(id)) } }
 }
@@ -151,6 +153,7 @@ export async function runCapability(id, args = {}, ctx = {}) {
 }
 
 /** 调数据源：核心说「我想知道 X」 */
+// gate:deferred: 统一取数入口阶段 1 使用
 export async function querySource(id, query, ctx = {}) {
   const src = sources.get(String(id))
   if (!src) return { ok: false, code: 'not_found', error: `没有注册数据源：${id}` }
@@ -173,6 +176,7 @@ export function snapshot() {
 }
 
 /** 清空（测试隔离） */
+// gate:test-only
 export function resetAll() {
   channels.clear()
   sources.clear()
