@@ -9,7 +9,7 @@
   "2": {
     "class_type": "CLIPLoader",
     "inputs": {
-      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "clip_name": "qwen3VLInstruct4bHeretic_v10.safetensors",
       "type": "krea2",
       "device": "default"
     }
@@ -38,7 +38,7 @@
       },
       "➕ Add Lora": "",
       "model": [
-        "20",
+        "3",
         0
       ],
       "lora_1": {
@@ -76,11 +76,31 @@
       "batch_size": 1
     }
   },
+  "7": {
+    "class_type": "Krea2EncodeRebalance",
+    "inputs": {
+      "text": "A realistic photograph, 35mm lens, natural skin texture, soft window light, fine detail",
+      "clip": [
+        "2",
+        0
+      ]
+    }
+  },
+  "8": {
+    "class_type": "Krea2EncodeRebalance",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "2",
+        0
+      ]
+    }
+  },
   "9": {
     "class_type": "KSampler",
     "inputs": {
-      "seed": 1024,
-      "steps": 8,
+      "seed": 2048,
+      "steps": 6,
       "cfg": 1,
       "sampler_name": "euler_ancestral",
       "scheduler": "beta",
@@ -130,12 +150,12 @@
     "class_type": "Krea2TwoCharacterComposer",
     "inputs": {
       "model": [
-        "5",
+        "30",
         0
       ],
       "clip": [
-        "20",
-        1
+        "2",
+        0
       ],
       "latent": [
         "6",
@@ -160,19 +180,17 @@
       "preview_ratio": "Auto"
     }
   },
-  "20": {
-    "class_type": "ApplyKrea2NegPiP",
+  "30": {
+    "class_type": "Krea2T-Enhancer-Advanced",
     "inputs": {
+      "enabled": true,
+      "strength": 1,
+      "text_scale": 1.05,
+      "debug": false,
       "model": [
-        "3",
+        "5",
         0
-      ],
-      "clip": [
-        "2",
-        0
-      ],
-      "value_strength": 1,
-      "patch_txtfusion_refiners": false
+      ]
     }
   }
 }

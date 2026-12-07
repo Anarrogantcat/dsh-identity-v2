@@ -31,7 +31,7 @@ export const NODE_ROLES = Object.freeze({
   /** VAE */
   vae: ['VAELoader', 'CheckpointLoaderSimple', 'CheckpointLoader'],
   /** 文本编码节点 */
-  encode: ['CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode'],
+  encode: ['CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode', 'Krea2EncodeRebalance', 'PCTextEncode'],
   /** 初始空 latent */
   latent: ['EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL'],
   /** 采样器 */
@@ -77,6 +77,10 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'ApplyKrea2NegPiP',
   'Krea2TwoCharacterComposer',
   'Krea2ElementFramingV1Canvas', 'Krea2ElementFramingV1Prompt', 'Krea2ElementJSONExportV1',
+  // Krea2 v2.1：Rebalance 看图、块级 LoRA（depth-control）、图像预处理
+  'Krea2EncodeRebalance', 'Krea2EditRebalance', 'Krea2EditRebalanceSteering', 'ConditioningKrea2Rebalance',
+  'Krea2LoraLoaderBlock', 'PCTextEncode',
+  'LoadImage', 'LoadImages', 'DepthAnythingV2Preprocessor', 'VAEEncode',
   // 精修 / 调色类（历史模板里出现过，装了就可能被模板引用）
   'Krea2T-Enhancer-Advanced', 'ModelSamplingAuraFlow', 'ColorMatch', 'UltimateSDUpscale',
 ])

@@ -1,0 +1,239 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3VLInstruct4bHeretic_v10.safetensors",
+      "type": "krea2",
+      "device": "default"
+    }
+  },
+  "3": {
+    "class_type": "ModelAttentionBackend",
+    "inputs": {
+      "attention": "comfy kitchen attention",
+      "model": [
+        "1",
+        0
+      ]
+    }
+  },
+  "4": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "5": {
+    "class_type": "Power Lora Loader (rgthree)",
+    "inputs": {
+      "PowerLoraLoaderHeaderWidget": {
+        "type": "PowerLoraLoaderHeaderWidget"
+      },
+      "➕ Add Lora": "",
+      "model": [
+        "3",
+        0
+      ],
+      "lora_1": {
+        "on": true,
+        "lora": "Detailer-KREA2.safetensors",
+        "strength": 1.75
+      },
+      "lora_2": {
+        "on": true,
+        "lora": "krea2-Cc-天魔-身材.safetensors",
+        "strength": 0.7
+      },
+      "lora_3": {
+        "on": true,
+        "lora": "krea2-Cc风情万种-风格.safetensors",
+        "strength": 1
+      },
+      "lora_4": {
+        "on": true,
+        "lora": "Krea2_TextFusion_Refusal_Reduction.safetensors",
+        "strength": 1
+      },
+      "lora_5": {
+        "on": true,
+        "lora": "photoreal_epoch_10e9.safetensors",
+        "strength": 0.4
+      }
+    }
+  },
+  "6": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+      "width": 832,
+      "height": 1216,
+      "batch_size": 1
+    }
+  },
+  "7": {
+    "class_type": "Krea2EditRebalance",
+    "inputs": {
+      "text": "Match the reference depth layout: one person sitting, consistent pose and composition, natural photo",
+      "clip": [
+        "2",
+        0
+      ],
+      "steering": 0.6,
+      "layer_multiplier": 1,
+      "enable_step": true,
+      "image1": [
+        "41",
+        0
+      ],
+      "image1_tokens": "high"
+    }
+  },
+  "8": {
+    "class_type": "Krea2EncodeRebalance",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "2",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 2048,
+      "steps": 6,
+      "cfg": 1,
+      "sampler_name": "euler_ancestral",
+      "scheduler": "beta",
+      "denoise": 1,
+      "model": [
+        "31",
+        0
+      ],
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "latent_image": [
+        "6",
+        0
+      ]
+    }
+  },
+  "10": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "9",
+        0
+      ],
+      "vae": [
+        "4",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "krea2/master-depth",
+      "images": [
+        "10",
+        0
+      ]
+    }
+  },
+  "30": {
+    "class_type": "Krea2T-Enhancer-Advanced",
+    "inputs": {
+      "enabled": true,
+      "strength": 1,
+      "text_scale": 1.05,
+      "debug": false,
+      "model": [
+        "5",
+        0
+      ]
+    }
+  },
+  "31": {
+    "class_type": "Krea2LoraLoaderBlock",
+    "inputs": {
+      "model": [
+        "5",
+        0
+      ],
+      "lora_name": "depth-control-lora.safetensors",
+      "strength": 0.8,
+      "first": 1,
+      "tmlp": 1,
+      "txtmlp": 1,
+      "tproj": 1,
+      "txtfusion_layerwise_blocks_0": 1,
+      "txtfusion_layerwise_blocks_1": 1,
+      "txtfusion_projector": 1,
+      "txtfusion_refiner_blocks_0": 1,
+      "txtfusion_refiner_blocks_1": 1,
+      "last": 1,
+      "scan_json": "{}",
+      "blocks_0": 1,
+      "blocks_1": 1,
+      "blocks_2": 1,
+      "blocks_3": 1,
+      "blocks_4": 1,
+      "blocks_5": 1,
+      "blocks_6": 1,
+      "blocks_7": 1,
+      "blocks_8": 1,
+      "blocks_9": 1,
+      "blocks_10": 1,
+      "blocks_11": 1,
+      "blocks_12": 1,
+      "blocks_13": 1,
+      "blocks_14": 1,
+      "blocks_15": 1,
+      "blocks_16": 1,
+      "blocks_17": 1,
+      "blocks_18": 1,
+      "blocks_19": 1,
+      "blocks_20": 1,
+      "blocks_21": 1,
+      "blocks_22": 1,
+      "blocks_23": 1,
+      "blocks_24": 1,
+      "blocks_25": 1,
+      "blocks_26": 1,
+      "blocks_27": 1
+    }
+  },
+  "40": {
+    "class_type": "LoadImages",
+    "inputs": {
+      "directory_path": "D:\\tmp\\ui-preview\\draw-test2\\群-0",
+      "start_index": 0,
+      "cap": 1
+    }
+  },
+  "41": {
+    "class_type": "DepthAnythingV2Preprocessor",
+    "inputs": {
+      "image": [
+        "40",
+        0
+      ],
+      "ckpt_name": "depth_anything_v2_vits.pth",
+      "resolution": 1024
+    }
+  }
+}
