@@ -715,7 +715,7 @@ export function describe(cfg = {}) {
     const show = (x) => {
       if (f.type === 'list' && Array.isArray(x)) return x.join('\n')
       if (f.type === 'rules' && Array.isArray(x)) {
-        return x.map((r) => `${r.when}=>${r.name}@${r.strength}`).join('\n')
+        return x.map((r) => `${r.when}=>${r.lora ?? r.name}@${r.strength}`).join('\n')
       }
       if (f.type === 'map' && x && typeof x === 'object') {
         return Object.entries(x).map(([k, v]) => `${k}=>${v}`).join('\n')
