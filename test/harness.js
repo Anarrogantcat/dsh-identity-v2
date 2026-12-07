@@ -27,7 +27,8 @@ const { loadConfig, ensureConfigFile, resetConfigCache } = await import('../core
 const { audit, readAudit, purgeAudit, selfTest: auditSelfTest, setAuditEnabled, REGISTERED_EVENTS } =
   await import('../core/infra/audit.js')
 const { selfTest: redactSelfTest } = await import('../core/infra/redact.js')
-const { selfTest: personaSelfTest, buildPersona } = await import('../core/persona.js')
+const { selfTest: personaSelfTest, buildPersona, kernelText } = await import('../core/persona.js')
+const { PORTRAIT } = await import('../capability/character.js')
 const sched = await import('../core/infra/scheduler.js')
 const { runTask, resetGuard, taskState } = await import('../core/infra/taskguard.js')
 const { enqueue, drain, resetQueue, atomicWrite, putJson } = await import('../core/infra/writequeue.js')
@@ -316,6 +317,11 @@ export async function smokeTest() {
     // 8 persona 预算 400 底线完整
     const p400 = buildPersona({ scope: 'group:g1', budget: 400 })
     all = line(p400.data.boundariesIntact && p400.data.valuesIntact, 'persona 预算 400 时底线仍完整', `used=${p400.data.used}`) && all
+
+    // 8.5 外形不进 system（阶段 0 任务 9）：完整外形是生图资产，在 capability/character.PORTRAIT，不在 system
+    const sysText = kernelText().text
+    all = line(!sysText.includes('深蓝') && !sysText.includes('蝴蝶结'), '外形不进 system（深蓝/蝴蝶结都不在）', `sys=${sysText.length} 字`) && all
+    all = line(PORTRAIT.join('；').includes('深蓝'), '完整外形留在 capability/character.PORTRAIT（生图资产没丢）', `PORTRAIT=${PORTRAIT.length} 条`) && all
 
     // 9 scheduler 能拨表触发 tick
     let fired = 0

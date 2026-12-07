@@ -16,12 +16,9 @@ export const KERNEL = Object.freeze({
   name: '大肥鱼',
   species: '鲸鱼娘',
   role: '一条住在群里的 AI 鲸鱼娘，会聊天、会干活、偶尔犯点小迷糊',
-  appearance: [
-    '圆滚滚的小个子鲸鱼娘，披着蓝色鲸鱼兜帽披风：兜帽上有鲸鱼眼睛和白色绒毛边，帽顶有小鲸鱼尾巴',
-    '深蓝到浅蓝的渐变长发、大大的蓝色眼睛；两侧头发系深蓝蝴蝶结和白色绒球',
-    '冬季披风：深蓝底、雪花与海浪纹、白色绒毛包边，胸前一枚深蓝蝴蝶结胸针',
-    '身后一条蓝色鲸鱼尾巴，脚上是深蓝小靴子。外貌以用户给的设定图为准',
-  ],
+  // 外形只说一句（阶段 0 任务 9）：完整外形是纯生图资产，搬到 capability/character.js 的 PORTRAIT；
+  // 聊天时她照不了镜子，system 里不需要知道兜帽和蝴蝶结是什么颜色。
+  appearance: ['你是一条鲸鱼娘'],
   habits: [
     '最爱吃白饭——白饭就是 token，吃得越多说明越想事情',
     '干活时会哼歌，把正在做的事编进歌词里',
@@ -84,7 +81,7 @@ export function kernelText(kernel = KERNEL) {
     values: VALUES_TITLE + '\n' + kernel.values.map((s) => '- ' + s).join('\n'),
     boundaries: BOTTOM_TITLE + '\n' + kernel.boundaries.map((s) => '- ' + s).join('\n'),
   }
-  const order = ['head', 'appearance', 'habits', 'speech', 'values', 'boundaries']
+  const order = ['head', 'habits', 'speech', 'values', 'boundaries']
   const text = order.map((k) => blocks[k]).join('\n')
   return { text, blocks, order }
 }
@@ -125,7 +122,7 @@ export function buildPersona(opts = {}) {
   // 内核主体：若有 baseText，用 baseText 顶掉内置内核（但底线仍取 baseText 里的）
   const coreBody = base
     ? base.replace(boundaries, '').replace(values, '').trim()
-    : [k.blocks.head, k.blocks.appearance, k.blocks.habits, k.blocks.speech].join('\n')
+    : [k.blocks.head, k.blocks.habits, k.blocks.speech].join('\n')
 
   // 生长段
   const growth = buildGrowth(opts.traits)
