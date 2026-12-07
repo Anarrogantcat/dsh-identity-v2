@@ -7,7 +7,7 @@
  *   · 密码/凭据类输入整个动作拒绝记录细节
  *   · 记录保留 7 天，自动滚掉
  */
-import { audit } from './store.js'
+import { audit } from './infra/audit.js'
 
 const SECRET_TARGET = /(password|passwd|密码|pwd|token|secret|key|验证码|otp)/i
 const SECRET_APP = /(1password|keepass|bitwarden|lastpass|vault|钱包|bank|支付)/i

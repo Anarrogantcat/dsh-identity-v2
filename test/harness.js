@@ -945,6 +945,14 @@ export async function stage5Test() {
 
     // 清理不动语气
     all = line(rep.tidy('  在的！！  ') === '在的！！', 'tidy 不改标点', rep.tidy('  在的！！  ')) && all
+
+    // humanize（阶段 0 任务 6）：去 markdown 后进 finish，按句拆气泡
+    const hum = await import('../core/humanize.js')
+    all = line(hum.selfTest().ok, 'humanize 15 条单元自检') && all
+    const finM = rep.finish('## 结论\n- **第一**点\n要不要喝冰的？')
+    all = line(finM.data.text === '结论\n第一点\n要不要喝冰的？', 'finish 先去 markdown（查重在干净文本上比）', JSON.stringify(finM.data.text)) && all
+    const finB = rep.finish('今天好热啊。要不要喝冰的？')
+    all = line(JSON.stringify(finB.data.parts) === JSON.stringify(['今天好热啊。', '要不要喝冰的？']), 'finish 用 splitBubbles 拆两条', JSON.stringify(finB.data.parts)) && all
   } finally {
     await h.cleanup()
   }

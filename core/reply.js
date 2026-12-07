@@ -14,6 +14,7 @@
  * 让上游决定是换个说法还是干脆不回。糊一句更短的话反而更像敷衍。
  */
 import { REPLY, similarity } from './weights.js'
+import { plainChatText, splitBubbles } from './humanize.js'
 
 /** 开头比较的字数 */
 export const HEAD_CHARS = 8
@@ -67,6 +68,9 @@ export function tidy(text) {
  * 分段：长回复切成几条发（群聊里一坨长文很像机器人）。
  * 按句末标点切，凑够长度就断。
  *
+ * @deprecated 出口已改用 humanize.splitBubbles（finish 里），保留只为老调用点与
+ * 前面 selfTest 的「内容不丢」断言；不要再往新代码里接。
+ *
  * @param {string} text
  * @param {{maxLen?:number}} opts
  * @returns {string[]}
@@ -101,17 +105,22 @@ export function split(text, opts = {}) {
 }
 
 /**
- * 出口总处理：清理 → 查重 → 分段。
+ * 出口总处理：去 markdown → 查重 → 拆气泡。
+ *
+ * 顺序有讲究（阶段 0 任务 6 定的）：
+ *   1) 先 plainChatText：查重在干净文本上比，「**在的**」和「在的」不该算两句不同的话；
+ *   2) 拆气泡用 humanize.splitBubbles：按句末标点装箱、最多 3 条、尾巴并回，
+ *      不再用旧的 split（按字数硬切，会长短不一）—— 旧的 split 保留导出给老调用点。
  *
  * @param {string} text
- * @param {{history?:string[], maxLen?:number}} opts
+ * @param {{history?:string[], maxParts?:number}} opts
  */
 export function finish(text, opts = {}) {
-  const cleaned = tidy(text)
+  const cleaned = plainChatText(text)
   if (!cleaned) return { ok: false, code: 'empty', error: '回复为空' }
 
   const dup = checkDuplicate(cleaned, opts.history ?? [])
-  const parts = split(cleaned, { maxLen: opts.maxLen })
+  const parts = splitBubbles(cleaned, opts.maxParts ?? 3)
 
   return {
     ok: true,
@@ -232,6 +241,16 @@ export function selfTest() {
 
   // 短回复不分段
   cases.push({ name: '短回复不分段', pass: split('在的', { maxLen: 120 }).length === 1 })
+
+  // humanize 接进 finish：先去 markdown，再拆气泡
+  const f1 = finish('## 结论\n- **第一**点\n要不要喝冰的？', { history: [] })
+  cases.push({ name: 'finish 先去 markdown', pass: f1.data.text === '结论\n第一点\n要不要喝冰的？', got: f1.data.text })
+  const f2 = finish('今天好热啊。要不要喝冰的？')
+  cases.push({
+    name: 'finish 拆成两条气泡',
+    pass: JSON.stringify(f2.data.parts) === JSON.stringify(['今天好热啊。', '要不要喝冰的？']),
+    got: f2.data.parts,
+  })
 
   return { ok: cases.every((c) => c.pass), cases }
 }
