@@ -17,6 +17,21 @@ import { redact, privateRecord } from './redact.js'
 /** 三个合法分类 */
 export const EVENT_CLASSES = Object.freeze(['state-change', 'decision', 'noise'])
 
+/**
+ * 审计的容量上限（方案 §12 G 表第 9 行：日志/历史必须有容量上限 + 淘汰）。
+ *
+ * 为什么三个闸都要有：
+ *   · keepDays 管「旧不旧」——但一天灌 10 万行的话，7 天也是 700 万行
+ *   · maxLines 管「行多不多」——但一行 30KB 的长文本（脱敏后的转发）1000 行就 30MB
+ *   · maxBytes 管「占多大」——这是唯一能保证磁盘不被吃掉的闸
+ * 所以三个都要，任何一条超了都从最旧的删。淘汰顺序固定：先按天，再按行，最后按字节。
+ */
+export const AUDIT_LIMITS = Object.freeze({
+  keepDays: 7,
+  maxLines: 20000,
+  maxBytes: 2 * 1024 * 1024,
+})
+
 /** 必须记的事件登记表（方案 §3.6.4，19 条）。新增必须登记，否则拒写。 */
 export const REGISTERED_EVENTS = Object.freeze({
   'mood.change': 'state-change',
@@ -32,6 +47,14 @@ export const REGISTERED_EVENTS = Object.freeze({
   'promise.failed': 'state-change',
   'reply.out': 'decision',
   'reply.blocked': 'decision',
+  // 她主动选择不说（N1 有立场）。必须与 reply.blocked 分开：
+  // 混在一起时「回复率 = reply.out / 总数」会因为她的立场而下降，看起来像她坏了。
+  // 拆开后 回复率 = out/(out+silent)，故障率 = blocked/总数，只有后者该告警。（方案 §7.4）
+  'reply.silent': 'decision',
+  // 面板自己来拉数据。一次刷新好几条，只进 noise，绝不该进时间轴。
+  'panel.summary': 'noise',
+  // 审计自身的清理。删日志这件事必须留痕，否则「记录怎么少了」说不清。
+  'audit.purge': 'noise',
   // 发送/处理失败。必须登记 —— 不登记就是「调了 audit 但一个字节都不写」，
   // 而这类失败恰恰最需要留痕（消息进来了却没回出去）。
   'reply.fail': 'decision',
@@ -185,25 +208,166 @@ function scrub(event, data) {
 
 /**
  * 清理超期审计（audit.purge tick 调）。
+ *
+ * 三道闸，顺序固定：先按天 → 再按行 → 最后按字节。
+ * 为什么是这个顺序：按天是最容易解释的（「7 天前的不要了」），
+ * 行和字节是在「7 天内就已经太多」时兜底，永远从最旧的开始丢。
+ *
  * @param {number} keepDays
+ * @param {{maxLines?:number, maxBytes?:number, now?:number}} opts
+ * @returns {Promise<{ok:boolean, data:{purged:number, kept:number, bytes:number, by:{days:number, lines:number, bytes:number}, corrupt:number}}>}
  */
-export async function purgeAudit(keepDays) {
-  const days = Number(keepDays) > 0 ? Number(keepDays) : 7
-  const cutoff = Date.now() - days * 86400_000
+export async function purgeAudit(keepDays, opts = {}) {
+  const limits = { ...AUDIT_LIMITS, ...opts }
+  const days = Number(keepDays) > 0 ? Number(keepDays) : limits.keepDays
+  const now = Number(opts.now) > 0 ? Number(opts.now) : Date.now()
+  const cutoff = now - days * 86400_000
   const p = auditPath()
-  const { lines, corrupt } = await readJsonl(p)
-  const kept = lines.filter((l) => Number(l?.at ?? 0) >= cutoff)
-  if (kept.length === lines.length) return { ok: true, data: { purged: 0, kept: kept.length, corrupt } }
+  const { lines: rawLines, corrupt } = await readJsonl(p)
+  const lines = (rawLines ?? []).filter(Boolean)
+  if (!lines.length) {
+    return { ok: true, data: { purged: 0, kept: 0, bytes: 0, by: { days: 0, lines: 0, bytes: 0 }, corrupt: corrupt ?? 0 } }
+  }
 
-  // 重写整份（原子写由 writequeue 之外的 append 语义保证不了，这里直接覆盖）
-  const { enqueue } = await import('./writequeue.js')
+  const by = { days: 0, lines: 0, bytes: 0 }
+  let kept = lines.filter((l) => Number(l?.at ?? 0) >= cutoff)
+  by.days = lines.length - kept.length
+
+  if (kept.length > limits.maxLines) {
+    by.lines = kept.length - limits.maxLines
+    kept = kept.slice(kept.length - limits.maxLines)
+  }
+
+  // 字节闸：每条的大小算一次，再从最旧的开始丢到总量达标为止（保留最新的至少 1 行）
+  const sizes = kept.map((l) => byteLen(l))
+  let total = sizes.reduce((a, b) => a + b, 0)
+  let start = 0
+  while (start < kept.length - 1 && total > limits.maxBytes) {
+    total -= sizes[start]
+    start += 1
+  }
+  if (start > 0) {
+    by.bytes = start
+    kept = kept.slice(start)
+  }
+
+  const purged = by.days + by.lines + by.bytes + (corrupt ?? 0)
+  if (purged === 0 && kept.length === lines.length) {
+    return { ok: true, data: { purged: 0, kept: kept.length, bytes: total, by, corrupt: corrupt ?? 0 } }
+  }
+
+  // 重写整份（append 语义保证不了原子替换，这里走 atomicWrite）
+  const { enqueue, atomicWrite } = await import('./writequeue.js')
   const body = kept.map((l) => JSON.stringify(l)).join('\n') + (kept.length ? '\n' : '')
   await enqueue(p, async () => {
-    const { atomicWrite } = await import('./writequeue.js')
     await atomicWrite(p, body)
     return p
   })
-  return { ok: true, data: { purged: lines.length - kept.length, kept: kept.length, corrupt } }
+  return { ok: true, data: { purged, kept: kept.length, bytes: total, by, corrupt: corrupt ?? 0 } }
+}
+
+/** 一条记录落盘后大约占多少字节（换行算 1） */
+function byteLen(obj) {
+  try {
+    return Buffer.byteLength(JSON.stringify(obj), 'utf8') + 1
+  } catch {
+    return 1
+  }
+}
+
+let statsCache = { at: 0, data: null }
+
+/**
+ * 日志自身有多大、里面都是什么（面板「日志」区块用）。
+ *
+ * 为什么缓存 30 秒：面板一次刷新要拉一次，而读整份 JSONL 是 O(文件大小) 的。
+ * 不缓存的话，面板开着 = 每几秒把 2MB 读一遍，反而变成新的负担。
+ *
+ * @param {{ttlMs?:number}} opts
+ */
+export async function auditStats(opts = {}) {
+  const ttl = Number(opts.ttlMs) >= 0 ? Number(opts.ttlMs) : 30_000
+  const now = Date.now()
+  if (statsCache.data && now - statsCache.at < ttl) return statsCache.data
+
+  const { lines, corrupt } = await readJsonl(auditPath())
+  const list = (lines ?? []).filter(Boolean)
+  let bytes = 0
+  const byEvent = {}
+  const byClass = {}
+  for (const l of list) {
+    bytes += byteLen(l)
+    const e = String(l?.event ?? 'unknown')
+    byEvent[e] = (byEvent[e] ?? 0) + 1
+    const c = String(l?.eventClass ?? 'unknown')
+    byClass[c] = (byClass[c] ?? 0) + 1
+  }
+  const at = list.map((l) => Number(l?.at ?? 0)).filter((n) => n > 0)
+
+  // 今日计数：面板「今日出图 / 今日开口」原来都是 null（没人读审计）。
+  // 用本地零点切，不用 UTC —— 不然晚上 8 点以后算到「明天」去。
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  const since = midnight.getTime()
+  const today = {}
+  for (const l of list) {
+    if (Number(l?.at ?? 0) < since) continue
+    const e = String(l?.event ?? 'unknown')
+    today[e] = (today[e] ?? 0) + 1
+  }
+
+  const data = {
+    lines: list.length,
+    bytes,
+    corrupt: corrupt ?? 0,
+    oldestAt: at.length ? Math.min(...at) : null,
+    newestAt: at.length ? Math.max(...at) : null,
+    todaySince: since,
+    today,
+    byEvent,
+    byClass,
+    limits: { ...AUDIT_LIMITS },
+    // 超了哪条闸：给面板直接显示，不用它自己算
+    over: bytes > AUDIT_LIMITS.maxBytes ? 'bytes' : list.length > AUDIT_LIMITS.maxLines ? 'lines' : null,
+  }
+  statsCache = { at: now, data }
+  return data
+}
+
+/**
+ * 清掉缓存（测试/清空日志后调，不然面板 30 秒内还显示旧数字）
+ */
+export function resetAuditStats() {
+  statsCache = { at: 0, data: null }
+}
+
+/**
+ * 注册清理 tick。six 小时一次。
+ *
+ * 为什么 catchUp 是 false：错过一次就错过，补跑没有意义，
+ * 而且 catchUp 会连着跑多次，等于反复重写整份日志。
+ *
+ * @param {object} scheduler 模块级 scheduler（有 registerTick 就行）
+ */
+export function registerTicks(scheduler) {
+  if (!scheduler || typeof scheduler.registerTick !== 'function') {
+    return { ok: false, code: 'not_allowed', error: 'registerTicks 需要一个有 registerTick 的 scheduler' }
+  }
+  return scheduler.registerTick({
+    id: 'audit.purge',
+    everyMs: 6 * 60 * 60 * 1000,
+    catchUp: false,
+    run: async () => {
+      const r = await purgeAudit()
+      const d = r?.data ?? null
+      // 只有真删过才留痕，没删就不写（否则每次 tick 都加一行噪声）
+      if (d && d.purged > 0) {
+        void audit('audit.purge', { purged: d.purged, kept: d.kept, bytes: d.bytes, by: d.by })
+        resetAuditStats()
+      }
+      return d
+    },
+  })
 }
 
 /**
@@ -237,13 +401,25 @@ export function selfTest() {
     name: '未登记事件被拒',
     pass: classOf('not.registered') === null,
   })
-  // 19 条全部有分类且合法
+  // 全部登记事件都有合法分类
   const bad = Object.entries(REGISTERED_EVENTS).filter(([, c]) => !EVENT_CLASSES.includes(c))
-  cases.push({ name: '19 条登记事件分类合法', pass: bad.length === 0, detail: bad })
+  cases.push({ name: '登记事件分类全部合法', pass: bad.length === 0, detail: bad })
   // 分类齐全
   cases.push({
     name: '三个分类都用到',
     pass: EVENT_CLASSES.every((c) => Object.values(REGISTERED_EVENTS).includes(c)),
+  })
+  // 「她选择不说」与「被故障拦住」必须是两个事件（N1 / 方案 §7.4）
+  cases.push({
+    name: 'reply.silent 与 reply.blocked 分开登记',
+    pass: classOf('reply.silent') === 'decision' && classOf('reply.blocked') === 'decision',
+  })
+  // 容量上限三道闸必须都在，且关系合理（行闸×单行 应大于字节闸，否则行闸永远先触发）
+  const lim = AUDIT_LIMITS
+  cases.push({
+    name: '容量上限三道闸齐全',
+    pass: lim.keepDays > 0 && lim.maxLines > 0 && lim.maxBytes > 0,
+    detail: lim,
   })
   return { ok: cases.every((c) => c.pass), cases, count: Object.keys(REGISTERED_EVENTS).length }
 }

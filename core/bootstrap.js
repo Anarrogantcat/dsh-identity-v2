@@ -17,14 +17,21 @@
 import { loadConfig } from './infra/config.js'
 import * as schedulerMod from './infra/scheduler.js'
 import { audit } from './infra/audit.js'
+import * as auditMod from './infra/audit.js'
 import * as mood from './mood.js'
 import * as memory from './memory.js'
 import * as traits from './traits.js'
 import * as promise from './promise.js'
 import { registerSource } from './registry.js'
 
-/** 有 tick 的模块。顺序即注册顺序，方便日志对照。 */
+/**
+ * 有 tick 的模块。顺序即注册顺序，方便日志对照。
+ *
+ * audit 排最前：它是日志自己的清理，越早起越好——
+ * 不然插件跑了一整天才开始淘汰，白天的写入已经堆满。
+ */
 export const TICK_MODULES = Object.freeze([
+  ['audit', auditMod],
   ['mood', mood],
   ['memory', memory],
   ['traits', traits],
@@ -267,7 +274,7 @@ export function selfTest() {
     pass: bare.ok === false && /scheduler/.test(bare.error),
   })
 
-  // 用假 scheduler 验四个 tick 都接上
+  // 用假 scheduler 验五个 tick 都接上
   const seen = []
   const fake = {
     registerTick(t) {
@@ -276,15 +283,22 @@ export function selfTest() {
     },
   }
   const b = bindTicks(fake)
-  cases.push({ name: '四个模块的 tick 全接上', pass: b.ok && seen.length === 4, got: seen.join(',') })
+  cases.push({ name: '五个模块的 tick 全接上', pass: b.ok && seen.length === 5, got: seen.join(',') })
   cases.push({
     name: 'tick id 与模块对应',
     pass:
+      seen.includes('audit.purge') &&
       seen.includes('mood.decay') &&
       seen.includes('memory.sweep') &&
       seen.includes('traits.review') &&
       seen.includes('promise.sweep'),
     got: seen.join(','),
+  })
+  // 日志清理必须排第一：它最该早起，晚起等于白天写的一整天没人管
+  cases.push({
+    name: 'audit.purge 排在最前',
+    pass: seen[0] === 'audit.purge',
+    got: seen[0] ?? 'none',
   })
 
   // 某个模块抛错时，其余仍要接上（不许一个坏全死）
@@ -299,7 +313,7 @@ export function selfTest() {
   const b2 = bindTicks(fake2)
   cases.push({
     name: '一个 tick 炸了其余照常接',
-    pass: b2.ok === false && seen2.length === 3 && b2.data.failed.length === 1,
+    pass: b2.ok === false && seen2.length === 4 && b2.data.failed.length === 1,
     got: `接了 ${seen2.length}`,
   })
 
@@ -308,7 +322,7 @@ export function selfTest() {
   const b3 = bindTicks(fake3)
   cases.push({
     name: '注册被拒要报出来',
-    pass: b3.ok === false && b3.data.failed.length === 4,
+    pass: b3.ok === false && b3.data.failed.length === 5,
     got: b3.data.failed[0]?.error,
   })
 

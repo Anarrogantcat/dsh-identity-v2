@@ -416,11 +416,10 @@ async function handleInner(raw, opts = {}) {
     intentReason = `intent-error:${String(err?.message ?? err)}`
   }
   if (!wantReply) {
-    void audit('reply.blocked', {
-      reason: intentReason,
-      scope: ev.scope,
-      eventClass: 'decision',
-    })
+    // 她**选择**不说，不是坏了（N1 有立场）。记 reply.silent，不记 reply.blocked。
+    // 分开的理由：混在一起时「回复率 = reply.out / 总数」会因为她的立场下降，
+    // 看起来像她坏了；拆开后只有 reply.blocked 才算故障率。（方案 §7.4 / G23）
+    void audit('reply.silent', { reason: intentReason, scope: ev.scope }, { eventClass: 'decision' })
     // 不回的也要进体验窗口，否则她永远不知道刚才发生过什么
     try {
       await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })

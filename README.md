@@ -10,19 +10,21 @@
 
 | | 状态 | 说明 |
 |---|---|---|
-| 聊天 | ✅ | 走宿主模型，思考强度四档可调 |
-| 情绪 | ✅ | 七情，会起来也会回落，衰减真在跑 |
-| 记忆 | ✅ | 按 `group:/dm:/web:` 分域隔离，会淡忘 |
-| 人格 | ✅ | 从行为里长出来，三级状态机 `candidate → primary → dropped` |
-| 承诺 | ✅ | 答应了记着，超期会催 |
-| 生图 | ✅ | ComfyUI，Krea2 五条工作流，中文提示词直通 |
+| 聊天 | ❌ | **模型契约不匹配：`llm/index.js:159` 返回 `{ok,data:{text}}`，`core/reply.js:147` 读 `draft?.text` → 她一个字都不说。** 实测 `compose 输出 {"text":""}` |
+| 情绪 | ✅ | 七情，会起来也会回落，`decay()` 真在跑（面板可见六维在变） |
+| 记忆 | ⚠️ | 按 `group:/dm:/web:` 分域隔离、写得进；但 `query()` **零调用** —— 只写不读，她记不住谁是谁 |
+| 人格 | ⚠️ | 三级状态机 `candidate → primary → dropped` 在；但 `observe()` **零调用** —— 人格长不出来 |
+| 承诺 | ❌ | `promise.make()` / `fail()` **零调用** —— 一条承诺都产生不了 |
+| 生图 | ⚠️ | 代码侧有客户端 / LoRA / 队列 / 诊断（`capability/` 8 个文件、4,117 行，实测）；**工作流本身今天才有设计**（[`docs/comfyui-workflow.md`](docs/comfyui-workflow.md)），未实机验证。不依赖模型余额这条是真的 |
 | 看图的诊断 | ✅ | 出图失败会说清是哪一环 |
 | 语音合成 | ✅ | 本地 sherpa-onnx，不再依赖外部服务 |
-| 左侧面板 | ✅ | 侧栏图标 + 控制台 + 设置页 |
+| 左侧面板 | ⚠️ | 侧栏图标 + 控制台 + 设置页都在；但有 5 块空间没有数据源（见 `docs/ui-demo-v7.html`） |
+| 通道注册表 | ❌ | **三张表全是空的。** `channels/qq.js` 导出了 adapter，但从没调 `registerChannel()` |
 | 白名单 | ❌ | **还没做。任何群任何人都能触发她** |
 | QQ 指令层 | ❌ | 旧版那套 `#绑定` 等命令没搬 |
 
-完整的差距清单见 [`docs/handoff.md`](docs/handoff.md)。
+上面每一条 ❌/⚠️ 的判据、根因、预计工期和日期，逐条列在 [`docs/open-items.md`](docs/open-items.md)。
+**这个仓库的诚实口径：能跑通的才标 ✅。** 旧版就是栽在「测试绿 = 需求满足」上。
 
 ---
 
@@ -174,14 +176,22 @@ noise         心跳、tick 成功、缓存命中                   → 只进�
 ## 测
 
 ```bash
-node test/harness.js --smoke     阶段 0 验收
-node test/harness.js --stage1    各个阶段，--stage1 ~ --stage26（没有 --stage16）
-node docs/check-plan.cjs         方案自检
-node docs/check-draw-plan.cjs    生图方案自检
-node docs/check-ui-plan.cjs      UI 方案自检
+node test/harness.js --smoke      快速冒烟（只跑单元自检 4 条）
+node test/harness.js --stage1     单个阶段。编号 1~15、17~31 共 30 个（没有 --stage16）
+node docs/check-draw-plan.cjs     生图方案自检
+node docs/check-ui-plan.cjs      UI 方案自检（含 [J] 规格稿脱离宿主可读）
+node docs/check-plan.cjs         已弃用：它查的 refactor-plan-v9.md 已删，只打印提示、退出码 2
 ```
 
-26 套全绿。但**测试绿 ≠ 需求满足**，这条写在这里是因为旧版就是栽在这上面的。
+**`test/harness.js` 不带参数只跑单元自检，不会跑任何阶段，也没有 `--all`。** 真要把 30 个阶段全跑一遍（PowerShell）：
+
+```powershell
+1..31 | Where-Object { $_ -ne 16 } | ForEach-Object { node test/harness.js "--stage$_" }
+```
+
+2026-12-07 实测：30 个阶段、**763 条断言全绿**（`--stage9` 曾因硬编码 tick 数一直红，已改按 `TICK_MODULES.length - 1` 推导）。
+
+但**测试绿 ≠ 需求满足** —— 旧版就是栽在「测试全绿就当完工」这条上，需求达成度见 [`docs/open-items.md`](docs/open-items.md)。
 
 ---
 
@@ -218,5 +228,16 @@ node docs/check-ui-plan.cjs      UI 方案自检
 
 ## 交接
 
-当前状态、下一步、硬约束见 [`docs/handoff.md`](docs/handoff.md)。
-重构方案见 [`docs/refactor-plan-v9.md`](docs/refactor-plan-v9.md)。
+**三份主文档，其余都不许当依据：**
+
+| 文件 | 管什么 |
+|---|---|
+| [`docs/requirements.md`](docs/requirements.md) | 要什么（目标 / 要求 / 裁决 / 判据）。锁定期外只能读，改要先问 |
+| [`docs/refactor-plan-v12.md`](docs/refactor-plan-v12.md) | 怎么做（唯一现行方案，13 个阶段含阶段 7.5 / 261h / G1~G54） |
+| [`docs/kickoff-stage0.md`](docs/kickoff-stage0.md) | 阶段 0 具体怎么做（9 件事 / 15h） |
+
+**界面规格**看 [`docs/ui-demo-v7.html`](docs/ui-demo-v7.html)（v6 已弃用，不要照它做）。
+**生图工作流**看 [`docs/comfyui-workflow.md`](docs/comfyui-workflow.md) + 五份可导入工作流 [`assets/comfyui/`](assets/comfyui/)（fast / fine / anime / duo / scene，2026-12-07 全部真跑过：18.5s / 56.7s / 60.6s / 49.1s / 34.4s；生成器 `build-master.mjs`，跑图 `run.mjs`）。`docs/comfyui/krea2-master-api.json` 是早期骨架，**已被这五份取代**。
+**正式开工前先读** [`docs/handoff-20261207-kickoff.md`](docs/handoff-20261207-kickoff.md)（一次性入口：现状 / 第一件事 / 铁律 / 环境事实 / 还剩什么）。`docs/handoff-20261207-*.md` 其余几份是当天不同时段的快照，越晚越准。
+**还欠什么、什么时候还**看 [`docs/open-items.md`](docs/open-items.md)。
+**历史材料**（审计报告、旧方案、对话碎片）都在 [`docs/archive/`](docs/archive/)，只作考古，不作依据。

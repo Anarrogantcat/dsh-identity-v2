@@ -167,7 +167,7 @@ export const DEFAULTS = Object.freeze({
     // 架构：决定用哪个角色 LoRA 字段
     arch: 'krea2', // sd15 | krea2 | zimage
     // 底模
-    baseModel: 'Krea2RedMix3.0-ComfyUI-nvfp4.safetensors',
+    baseModel: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors',   // 12-07 主人定：写实默认 fp8-scaled（细节更好）；nvfp4 降为速度备选
     animeBaseModel: 'krea2_turbo_anime_fp8_e4m3.safetensors',
     // 角色 LoRA（aigirls 是合集，靠触发词选人，三个变体随机）
     characterLora: '', // sd15 用

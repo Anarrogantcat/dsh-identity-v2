@@ -49,13 +49,18 @@ export async function dashboardSummary(opts = {}) {
   const memory = await import('./memory.js').catch(() => null)
   const promise = await import('./promise.js').catch(() => null)
   const mind = await import('./mind.js').catch(() => null)
+  const auditMod = await import('./infra/audit.js').catch(() => null)
 
-  const [m, tr, mem, pr, health] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     safe('memory', () => (scope ? memory?.stats?.(scope) : Promise.resolve(null)), null),
     safe('promise', () => promise?.all?.(), null),
     safe('health', () => mind?.health?.(), null),
+    // 日志卡：以前这里是 null，面板只能显示「未接审计」
+    safe('audit', () => auditMod?.auditStats?.(), null),
+    // 最近 40 条，面板只挑 state-change 显示（noise 会淹没真正有意义的变化）
+    safe('audit.recent', () => auditMod?.readAudit?.({ tail: 40 }), null),
   ])
 
   /* ---- 状态卡 ---- */
@@ -69,10 +74,13 @@ export async function dashboardSummary(opts = {}) {
   }
 
   /* ---- 今日卡 ---- */
+  // 数来自审计，不再硬编 null。取不到的项仍然保持 null（不编 0）。
+  const t = logs?.today ?? null
   const today = {
-    // 出图数要读审计计数，这里先不硬编，交给上层按需补
-    draws: null,
-    replies: null,
+    draws: t ? (t['draw.ok'] ?? 0) : null,
+    replies: t ? (t['reply.out'] ?? 0) : null,
+    // 她选择不说的次数：和「回了多少」并排显示，才不会被误读成「她坏了」
+    silents: t ? (t['reply.silent'] ?? 0) : null,
     openPromises: Array.isArray(pr) ? pr.filter((p) => p?.status === 'open').length : null,
   }
 
@@ -108,8 +116,30 @@ export async function dashboardSummary(opts = {}) {
     today,
     risks,
     memory: memCard,
+    // 日志卡：多大、几条、有没有超上限、按分类的事件分布。
+    // 面板「日志」区块直接显示，不用它自己算。
+    logs: logs && !logs.__error
+      ? {
+          lines: logs.lines,
+          bytes: logs.bytes,
+          oldestAt: logs.oldestAt,
+          newestAt: logs.newestAt,
+          byClass: logs.byClass,
+          byEvent: logs.byEvent,
+          limits: logs.limits,
+          over: logs.over,
+          // 最近的状态变更：面板「最近」区块要显示的就是这个。
+          // 只取 state-change，不取 noise —— 否则时间轴全是面板自己的刷新记录。
+          recent: Array.isArray(recent)
+            ? recent
+                .filter((l) => l?.eventClass === 'state-change')
+                .slice(-5)
+                .map((l) => ({ at: l.at, event: l.event, data: pick(l) }))
+            : null,
+        }
+      : null,
     // 哪些项取不到：面板据此显示「取不到」，而不是把 null 当 0
-    degraded: [m, tr, mem, pr, health]
+    degraded: [m, tr, mem, pr, health, logs, recent]
       .filter((x) => x && typeof x === 'object' && x.__error)
       .map((x) => x.__error),
     // 数据来源标注，让面板知道自己拿到的是真数据还是降级结果
@@ -119,17 +149,35 @@ export async function dashboardSummary(opts = {}) {
       memory: mem != null && !mem.__error,
       promise: pr != null && !pr.__error,
       health: health != null && !health.__error,
+      audit: logs != null && !logs.__error,
     },
   }
 
-  void audit('panel.summary', {
-    scope: scope || null,
-    degraded: data.degraded.length,
-    // 面板读是 noise 级：它会频繁拉，不该进时间轴
-    eventClass: 'noise',
-  })
+  // eventClass 是**第三个参数**（opts），不是 data 的字段。
+  // 以前写在 data 里 = 没生效还把分类塞进记录；而 panel.summary 当时又没登记，
+  // 结果是「调了 audit 但一个字节都没写」。现在两处都修了。
+  void audit('panel.summary', { scope: scope || null, degraded: data.degraded.length }, { eventClass: 'noise' })
 
   return { ok: true, data }
+}
+
+/**
+ * 从一条审计记录里挑出面板要显示的业务字段。
+ *
+ * 为什么要挑：记录里混着 at / event / eventClass 这些元信息，
+ * 面板已经知道事件名和时间了，再塞一遍是噪声。
+ * 只留最多 4 个字段，也顺手挡住「某天有人往 data 里塞了一大坨」把面板挤爆。
+ */
+function pick(record) {
+  const out = {}
+  let n = 0
+  for (const [k, v] of Object.entries(record ?? {})) {
+    if (k === 'at' || k === 'event' || k === 'eventClass') continue
+    if (n >= 4) break
+    out[k] = typeof v === 'string' && v.length > 80 ? `${v.slice(0, 80)}…` : v
+    n += 1
+  }
+  return out
 }
 
 /** 从七维里挑最突出的那个（绝对值最大） */

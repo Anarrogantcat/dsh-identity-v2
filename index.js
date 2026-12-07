@@ -107,6 +107,10 @@ export const inject = ['webServer', 'llm']
 export const DATA_PATH = '/identity-data'
 export const DANGER_PATH = '/identity-danger'
 export const SETTINGS_PATH = '/identity-settings'
+// 日志的时间轴：面板「最近」「日志」两块都从这里读。
+// 以前 readAudit() 已经实现、审计也一直在写，但**没有任何东西读它** ——
+// 面板上的时间轴永远是空的，人会以为「她什么都没想」。
+export const AUDIT_PATH = '/identity-audit'
 
 /**
  * 读请求体。上限兜一下，别让人拿超长 body 把内存打满。
@@ -304,6 +308,32 @@ export function mountRoutes(ctx, opts = {}) {
       } catch (err) {
         // 面板挂了不能 500 到底：返回一句能看的，前端走错误态
         sendJson(res, 200, { ok: false, error: `面板取数失败：${err?.message ?? err}` })
+      }
+    })
+
+    // 日志：读多少条、按什么分类、现在占多大，一次给全。
+    // 面板「最近」只显示 state-change，「日志」卡要看分类分布与容量，
+    // 所以这里把 records 与 stats 一起返回，少一次请求。
+    mount(AUDIT_PATH, async (req, res) => {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { ok: false, error: '只支持 GET' })
+        return
+      }
+      try {
+        const u = new URL(String(req.url ?? '/'), 'http://localhost')
+        // tail 有上限：有人写 ?tail=999999 不能把内存打满
+        const tail = Math.max(1, Math.min(500, Number(u.searchParams.get('tail')) || 50))
+        // 只认这三个分类，写别的当没写 —— 免得拼出奇怪的值去扫全表
+        const cls = String(u.searchParams.get('class') ?? '')
+        const eventClass = ['state-change', 'decision', 'noise'].includes(cls) ? cls : ''
+        const auditMod = await import('./core/infra/audit.js')
+        const [data, stats] = await Promise.all([
+          auditMod.readAudit({ tail, ...(eventClass ? { eventClass } : {}) }),
+          auditMod.auditStats(),
+        ])
+        sendJson(res, 200, { ok: true, data: data ?? [], stats: stats ?? null })
+      } catch (err) {
+        sendJson(res, 200, { ok: false, error: `读日志失败：${err?.message ?? err}` })
       }
     })
 
