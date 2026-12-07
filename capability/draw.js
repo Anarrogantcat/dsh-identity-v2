@@ -292,16 +292,33 @@ async function drawOnce(input = {}) {
   // 这一步之前漏了 —— 只传了 char.data.loras，配置里的 defaults
   //（皮肤细节 RealisticSnapshotKrea2V2）根本没生效，实际只挂了角色那一条。
   // 表现就是「说了默认挂皮肤细节，图出来没那个感觉」，而且查不出来。
+  // 画她时角色 LoRA 自带画风：把「被角色替代」的默认组条目先摘掉，
+  // 否则 4.85 + 1.0 超 maxTotal，会按优先级静默砍掉两条默认组（不是主人要的）。
+  const charLoras = char.data.loras ?? []
+  const replaceNames = new Set((d.loras?.characterReplaces ?? []).map(String))
+  let panelDefaults = d.loras?.defaults ?? []
+  if (charLoras.length && replaceNames.size) {
+    const replaced = panelDefaults.filter((x) => replaceNames.has(String(x?.name ?? '')))
+    panelDefaults = panelDefaults.filter((x) => !replaceNames.has(String(x?.name ?? '')))
+    if (replaced.length) {
+      void audit('draw.loraDrop', {
+        drop: replaced.map((x) => ({ name: x.name, why: '画她时角色 LoRA 自带画风，风格底子让位' })),
+        total: replaced.length,
+        eventClass: 'decision',
+      })
+    }
+  }
+
   const merged = mergeLoras(
     {
       // 角色最高优先级：画她时必须锁形
-      character: char.data.loras ?? [],
+      character: charLoras,
       // 用户显式点名（暂时没有入口，留位置）
       explicit: input.opts?.loras ?? [],
       // 画风自带
       style: input.opts?.styleLoras ?? [],
       // 面板默认（含皮肤细节那条）
-      panel: d.loras?.defaults ?? [],
+      panel: panelDefaults,
       // 身体词自动补（暂未实现，留位置）
       body: [],
     },

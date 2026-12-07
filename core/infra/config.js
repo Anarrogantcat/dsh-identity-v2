@@ -224,8 +224,17 @@ export const DEFAULTS = Object.freeze({
       families: {
         RealisticSnapshot: ['RealisticSnapshotKrea2V2.safetensors'],
       },
-      // 默认挂的
-      defaults: [{ name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.4 }],
+      // 默认挂的（docs/comfyui-workflow.md §6.1 的五条写实/通用默认组，
+      // 合计 4.85，刚好卡在 maxTotal=5 以内；动漫档第 5 条换 Flat_anime）
+      defaults: [
+        { name: 'Detailer-KREA2.safetensors', strength: 1.75 },
+        { name: 'krea2-Cc-天魔-身材.safetensors', strength: 0.7 },
+        { name: 'krea2-Cc风情万种-风格.safetensors', strength: 1.0 },
+        { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
+        { name: 'photoreal_epoch_10e9.safetensors', strength: 0.4 },
+      ],
+      // 画她时角色 LoRA 自带画风，风格底子让位，免得 4.85+1 超上限后被静默砍两条
+      characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
       // 只在 NSFW 开关打开时追加
       nsfw: [],
     },
@@ -283,6 +292,22 @@ function repairLegacy(cfg) {
   if (cfg?.vitality && cfg.vitality.fallback === LEGACY_FALLBACK) {
     cfg.vitality.fallback = DEFAULTS.vitality.fallback
     repaired = true
+  }
+  // 3. draw.loras 旧默认：单条 RealisticSnapshotKrea2V2(0.4) + maxTotal=3
+  //    旧实现把主人指定的五条默认组丢了，只剩这一条且预算 3 还会砍条。
+  //    只认「恰好等于旧默认」的形态，主人自己改过的 defaults 不动。
+  const legacyLoras = cfg?.draw?.loras
+  if (legacyLoras && Array.isArray(legacyLoras.defaults) && legacyLoras.defaults.length === 1) {
+    const only = legacyLoras.defaults[0] ?? {}
+    const isLegacy =
+      only.name === 'RealisticSnapshotKrea2V2.safetensors' &&
+      Math.abs(Number(only.strength ?? 0.4) - 0.4) < 1e-9
+    if (isLegacy) {
+      legacyLoras.defaults = structuredClone(DEFAULTS.draw.loras.defaults)
+      legacyLoras.maxTotal = DEFAULTS.draw.loras.maxTotal
+      legacyLoras.characterReplaces = [...DEFAULTS.draw.loras.characterReplaces]
+      repaired = true
+    }
   }
   return repaired
 }
