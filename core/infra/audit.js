@@ -49,6 +49,10 @@ export const REGISTERED_EVENTS = Object.freeze({
   'promise.done': 'state-change',
   'promise.failed': 'state-change',
   'bond.update': 'state-change',
+  // 思考链留痕（阶段 3.5）。noise：一次回话一条，不该淹没时间轴；
+  // 但必须可查——「她想了什么」的落盘动作本身要有账。
+  'thinking.saved': 'noise',
+  'thinking.purged': 'noise',
   'reply.out': 'decision',
   'reply.blocked': 'decision',
   // 她主动选择不说（N1 有立场）。必须与 reply.blocked 分开：

@@ -13,7 +13,7 @@
  * 假模型（单次调用）。返回结构与真 generate 逐字段对齐。
  *
  * @param {{system?:string, user?:string, ev?:object}} req
- * @returns {Promise<{ok:true, data:{text:string, model:string, effort:string, ms:number}}>}
+ * @returns {Promise<{ok:true, data:{text:string, reasoning:string, model:string, effort:string, ms:number}}>}
  */
 export async function fakeGenerate(req = {}) {
   const user = String(req?.user ?? '')
@@ -21,6 +21,8 @@ export async function fakeGenerate(req = {}) {
     ok: true,
     data: {
       text: user ? `（假模型）收到：${user}` : '（假模型）嗯。',
+      // 阶段 3.5：真模型现在会带回思考链，假模型必须同形状（G4 会逐字段对）
+      reasoning: user ? `假模型想过：${user}` : '',
       model: 'fake',
       effort: 'low',
       ms: 1,
@@ -43,7 +45,7 @@ export async function fakeGenerateFail(code = 'timeout') {
 export function fakeLlm() {
   return { name: 'fake-llm', async generate(req) {
     const r = await fakeGenerate(req)
-    return { text: r.data.text, effort: r.data.effort, ms: r.data.ms }
+    return { text: r.data.text, reasoning: r.data.reasoning, effort: r.data.effort, ms: r.data.ms }
   } }
 }
 
@@ -54,4 +56,4 @@ export function fakeRawLlm() {
 
 /** G4 用的字段清单（两边都从各自实现里读，这里只声明该有的集合） */
 export const GENERATE_RESULT_FIELDS = ['ok']
-export const GENERATE_DATA_FIELDS = ['text', 'model', 'effort', 'ms']
+export const GENERATE_DATA_FIELDS = ['text', 'reasoning', 'model', 'effort', 'ms']

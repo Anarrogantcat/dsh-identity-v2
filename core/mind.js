@@ -22,6 +22,7 @@ import * as promise from './promise.js'
 import * as bond from './bond.js'
 import * as stance from './stance.js'
 import * as people from './people.js'
+import * as thinking from './thinking.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
 import * as reply from './reply.js'
@@ -114,6 +115,9 @@ const impl = {
   bond,
   stance,
   people,
+  // 思考链（阶段 3.5）：回话的 reasoning 落盘。和 experience 一样，
+  // 以前 impl 里没有它，接线时忘掉就静默断掉 —— 单元自检拦不住，stage42 拦。
+  thinking,
   llm: null,
   capabilities: null,
 }
@@ -727,6 +731,26 @@ async function handleInner(raw, opts = {}) {
     }
   }
 
+  // 6.8) 思考链留痕（阶段 3.5 / S3.5-c）：模型想了什么，落盘。
+  //      放在发出去之前：失败的链更要能查（reply.blocked 只记 code，不记「她想了什么」）。
+  //      为什么吞错：留痕是旁路，不许把一次回话带崩 —— 和记忆/观测同一条铁律。
+  try {
+    const reasoningText = String(draft?.reasoning ?? '').trim()
+    if (reasoningText && typeof impl.thinking?.save === 'function') {
+      await impl.thinking.save({
+        scope: ev.scope,
+        source: 'chat',
+        text: out.text,
+        reasoning: reasoningText,
+        effort: draft?.effort ?? null,
+        ms: draft?.ms ?? 0,
+        at,
+      })
+    }
+  } catch {
+    /* 留痕坏了不影响回话 */
+  }
+
   // 7) 记忆写入（阶段 2 落地）。必须 await：
   //    不 await 的话写入还在队列里，调用方立刻读会读到空 —— 踩过这个坑。
   //    但失败绝不许挡住回话，所以包在 try 里吞掉。
@@ -877,6 +901,7 @@ export async function health() {
       bond: !impl.bond?.score,
       stance: !impl.stance?.learn,
       people: !impl.people?.oneLine,
+      thinking: !impl.thinking?.save,
     },
   }
 }

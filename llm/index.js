@@ -147,18 +147,22 @@ export async function generate(req = {}) {
     return { ok: false, code: 'empty', error: '模型返回空内容' }
   }
 
+  // 阶段 3.5（S3.5-a）：思考链不再丢 —— transport 已经收到 reasoning，
+  // 这里扔了它就等于「她想了什么一个字没存」（v12 §7.6.1）。
+  const reasoning = String(out.result?.reasoning ?? '').trim()
   void audit('llm.call', {
     ok: true,
     effort: e.effort,
     effortSource: e.source,
     ms,
     len: text.length,
+    reasoningLen: reasoning.length,
     eventClass: 'decision',
   })
 
   return {
     ok: true,
-    data: { text, model: req.model ?? cfg?.llm?.model ?? 'unknown', effort: e.effort, ms },
+    data: { text, reasoning, model: req.model ?? cfg?.llm?.model ?? 'unknown', effort: e.effort, ms },
   }
 }
 
@@ -203,7 +207,8 @@ export function createLlm(opts = {}) {
       // 失败时把 code 一起带出去：quota / timeout / empty 是三种不同的事，
       // 丢掉 code 就只剩一句「没说出话」，上游再也分不清。
       if (!r.ok) return { text: '', code: r.code, error: r.error }
-      return { text: r.data.text, effort: r.data.effort, ms: r.data.ms }
+      // 阶段 3.5：reasoning 也要带出去，否则接线层的 compose 永远拿不到。
+      return { text: r.data.text, reasoning: r.data.reasoning, effort: r.data.effort, ms: r.data.ms }
     },
   }
 }
@@ -265,6 +270,17 @@ export function selfTest() {
     const empty = { async chat() { return { text: '   ' } } }
     const em = await generate({ user: 'x', cfg: { llm: {} }, transport: empty })
     cases.push({ name: '空内容返回错误', pass: em.ok === false && em.code === 'empty' })
+
+    // 阶段 3.5（S3.5-a）：思考链不许在 generate 被扔
+    const thinking = { async chat() { return { text: '在的', reasoning: '他问在吗，我回在。' } } }
+    const th = await generate({ user: '在吗', cfg: { llm: {} }, transport: thinking })
+    cases.push({ name: '思考链在 generate 里保留', pass: th.ok && th.data.reasoning === '他问在吗，我回在。', got: th.data?.reasoning })
+    const wrapped = createLlm({
+      transport: { async chat() { return { text: '接线通', reasoning: '想一下', effort: 'high' } } },
+      cfg: { llm: {} },
+    })
+    const wd = await wrapped.generate({ user: '在吗' })
+    cases.push({ name: 'createLlm 透传 reasoning', pass: wd.text === '接线通' && wd.reasoning === '想一下' })
 
     // pickText 各形状
     cases.push({ name: 'pickText 认字符串', pass: pickText('hi') === 'hi' })

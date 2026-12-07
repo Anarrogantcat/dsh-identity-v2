@@ -5711,6 +5711,165 @@ export async function stage41Test() {
 }
 
 
+/**
+ * 阶段 3.5 验收：思考链留痕（v12 §7.6）
+ *
+ * A 判据：>200 字才算「真想过」，短思考/客套话不建摘要，gist 只取第一句且 ≤40。
+ * B 管道：generate / createLlm / reply.compose 三段都别把 reasoning 扔了。
+ * C 两层存储：全文按天落 jsonl、摘要进 index、7 天清理只删全文不删摘要。
+ * D 接线：mind 真回话的这次思考真的落盘，且审计能追到。
+ */
+export async function stage42Test() {
+  let all = true
+
+  /* ---------- A 判据 ---------- */
+  console.log('[A] 判据：真想过才建摘要，别让 index 被「嗯」「好的」灌满')
+  {
+    const th = await import('../core/thinking.js')
+    all = line(th.needsGist('想一下', '在吗') === false, '短思考（<200 字）不建摘要') && all
+    all = line(th.needsGist('x'.repeat(250), '好的，马上') === false, '客套收尾（好的/收到/在的）不建摘要') && all
+    all = line(th.needsGist('x'.repeat(250), '今天吃什么') === true, '真思考（≥200 字）建摘要') && all
+    all = line(th.needsGist('x'.repeat(200), '问个事') === true, '200 字边界算真思考') && all
+    all = line(th.needsGist('   ', '问个事') === false, '空白思考不建摘要') && all
+    const first = th.gistOf('第一句话在这里。后面还有很多。')
+    all = line(first === '第一句话在这里。', 'gist 只取第一句', first) && all
+    all = line(th.gistOf('a'.repeat(100)).length <= 40, 'gist 最长 40 字') && all
+    const st = th.selfTest()
+    all =
+      line(st.ok, `thinking.selfTest ${st.cases.length} 条全过`, JSON.stringify(st.cases.filter((c) => !c.pass))) && all
+  }
+
+  /* ---------- B 管道 ---------- */
+  console.log('[B] 管道：模型吐的 reasoning 一路带到 compose（模型说它想了什么，我才能存什么）')
+  {
+    const llmMod = await import('../llm/index.js')
+    const cfg = { llm: {} }
+    const one = await llmMod.generate({
+      user: '在吗',
+      cfg,
+      transport: {
+        async chat() {
+          return { text: '在的', reasoning: '他问我在不在，我说在' }
+        },
+      },
+    })
+    all = line(one.ok && one.data.reasoning === '他问我在不在，我说在', 'generate 的 data 带 reasoning') && all
+
+    const wrapped = llmMod.createLlm({
+      transport: {
+        async chat() {
+          return { text: '接线', reasoning: '想一下' }
+        },
+      },
+      cfg,
+    })
+    const wd = await wrapped.generate({ user: 'x' })
+    all = line(wd.text === '接线' && wd.reasoning === '想一下', 'createLlm 透传 reasoning', JSON.stringify(wd)) && all
+
+    const replyMod = await import('../core/reply.js')
+    const draft = await replyMod.compose({
+      ev: { text: '在吗', scope: 'dm:p' },
+      llm: {
+        name: 'fake',
+        async generate() {
+          return { ok: true, text: '在的', reasoning: '想一下' }
+        },
+      },
+    })
+    all = line(draft.text === '在的' && draft.reasoning === '想一下', 'reply.compose 带出 reasoning', JSON.stringify({ t: draft.text, r: draft.reasoning })) && all
+    const plain = await replyMod.compose({
+      ev: { text: '在吗', scope: 'dm:p' },
+      llm: {
+        name: 'fake',
+        async generate() {
+          return { ok: true, text: '没有思考链' }
+        },
+      },
+    })
+    all = line(plain.text === '没有思考链' && plain.reasoning === '', '没有 reasoning 时不编造', JSON.stringify(plain.reasoning)) && all
+  }
+
+  /* ---------- C 两层存储 ---------- */
+  console.log('[C] 两层存储：全文按天落 jsonl，摘要进 index，7 天清理只删全文')
+  {
+    const th = await import('../core/thinking.js')
+    const h = await createHarness()
+    try {
+      const now = Date.now()
+      const long = '想到他之前说过想吃火锅，' + 'x'.repeat(250)
+      const s1 = await th.save({ scope: 'group:999', source: 'test', text: '今天吃了火锅', reasoning: long, at: now })
+      all = line(s1.ok === true, 'save 能真写', s1.error) && all
+      const r1 = await th.readDay(now)
+      const rec = r1.data.items.find((x) => x.id === s1.data.id)
+      all = line(Boolean(rec) && String(rec.reasoning).startsWith('想到他'), '当日 jsonl 有全文 reasoning') && all
+      all = line(Boolean(rec) && rec.tokens === 0, 'token 不拿字符数冒充（阶段 8 再接）') && all
+
+      const idx = await th.recent({ scope: 'group:999', now })
+      const entry = idx.data.items.find((x) => x.id === s1.data.id)
+      all = line(Boolean(entry), 'index 有这条摘要') && all
+      all = line(Boolean(entry) && entry.gist.length <= 40 && entry.topic === '吃饭', 'index 存 gist≤40 与话题', JSON.stringify(entry)) && all
+
+      const s2 = await th.save({ scope: 'group:999', text: '嗯', reasoning: '想一下', at: now })
+      const r2 = await th.recent({ scope: 'group:999', now })
+      all = line(s2.ok && s2.data.hasGist === false && !r2.data.items.some((x) => x.id === s2.data.id), '短思考不进 index') && all
+
+      const oldAt = now - 8 * 86400000
+      const s3 = await th.save({ scope: 'group:999', text: '老事', reasoning: '很久以前的一件小事，' + 'y'.repeat(200), at: oldAt })
+      all = line(s3.ok === true, '8 天前的思考也能写（清理由 tick 管）') && all
+      const pr = await th.purge(now)
+      all = line(pr.ok && pr.data.removed >= 1, '7 天前的 jsonl 被清理', JSON.stringify(pr.data)) && all
+      const oldDay = await th.readDay(oldAt)
+      all = line(oldDay.data.items.length === 0, '8 天前的全文确实没了') && all
+      const today = await th.readDay(now)
+      all = line(today.data.items.some((x) => x.id === s1.data.id), '今天的全文还在') && all
+      const stillIdx = await th.recent({ scope: 'group:999', now })
+      all = line(stillIdx.data.items.some((x) => x.id === s1.data.id), 'index 里的摘要还在（只删全文）') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---------- D mind 真回话接线 ---------- */
+  console.log('[D] 接线：mind 真回话的这次思考真的落盘，审计可追')
+  {
+    const th = await import('../core/thinking.js')
+    const auditMod = await import('../core/infra/audit.js')
+    const llm = {
+      name: 'gen',
+      async generate() {
+        return {
+          ok: true,
+          text: '今天吃火锅吧',
+          reasoning: '今天好热，他问吃什么，想起上次火锅……' + 'x'.repeat(220),
+          effort: 'high',
+          ms: 12,
+        }
+      },
+    }
+    const h = await createHarness({ llm })
+    try {
+      const now = Date.now()
+      const r = await h.feed('大肥鱼：今天吃什么', { groupId: 'g42', who: 'u1', mentionsMe: true })
+      all = line(r.reply?.text === '今天吃火锅吧', '真回话成功', JSON.stringify(r.result)) && all
+      const day = await th.readDay(now)
+      const mine = day.data.items.find((x) => x.scope === 'group:g42' && x.source === 'chat')
+      all = line(Boolean(mine), '回话的思考落进了当天 jsonl') && all
+      all =
+        line(Boolean(mine) && String(mine.reasoning).includes('火锅') && mine.effort === 'high', '存的是真思考 + effort', mine && JSON.stringify({ e: mine.effort, len: String(mine.reasoning).length })) && all
+      await auditMod.drainAudit()
+      const aud = await auditMod.readAudit({ tail: 100 })
+      all = line(aud.some((e) => e.event === 'thinking.saved' && e.scope === 'group:g42'), '审计登记 thinking.saved（可追）') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  if (all) console.log('[汇总] 全部通过')
+  else console.log('[汇总] 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -5802,6 +5961,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage40'
                                       : process.argv.includes('--stage41')
                                         ? 'stage41'
+                                      : process.argv.includes('--stage42')
+                                        ? 'stage42'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5845,6 +6006,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage39') ok = (await stage39Test()) && ok
   if (mode === 'stage40') ok = (await stage40Test()) && ok
   if (mode === 'stage41') ok = (await stage41Test()) && ok
+  if (mode === 'stage42') ok = (await stage42Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

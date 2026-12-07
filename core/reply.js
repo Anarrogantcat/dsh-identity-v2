@@ -154,6 +154,26 @@ export function pickDraftText(draft) {
 }
 
 /**
+ * 从模型返回里取思考链与调用元信息（阶段 3.5 / S3.5-a）。
+ *
+ * transport 已经收到 reasoning（llm/transport.js），llm/index.js 现在也带出来了；
+ * 这里再扔一次的话，下游就没有任何地方能拿到「她想了什么」。
+ * 两种形状同样都要认（裸 {text} / {ok,data}）。
+ *
+ * @param {any} draft
+ * @returns {{reasoning:string, effort:any, ms:number}}
+ */
+export function pickDraftMeta(draft) {
+  const d = draft && typeof draft === 'object' && draft.data && typeof draft.data === 'object' ? draft.data : draft
+  const reasoning = typeof d?.reasoning === 'string' ? d.reasoning : ''
+  return {
+    reasoning,
+    effort: d?.effort ?? null,
+    ms: Number(d?.ms) || 0,
+  }
+}
+
+/**
  * 拼一条 Reply。
  *
  * 这一层**不生成内容** —— 说话的是模型（阶段 7 的 llm）。
@@ -201,11 +221,16 @@ export async function compose(opts = {}) {
     const text = pickDraftText(draft)
     const out = finish(text, { history: opts.history ?? [] })
     if (!out.ok) return { text: '' }
+    // 阶段 3.5（S3.5-a）：思考链与 effort/ms 原样带出去，落盘由 mind 决定。
+    const meta = pickDraftMeta(draft)
     return {
       text: out.data.text,
       parts: out.data.parts,
       duplicate: out.data.duplicate,
       model: llm.name ?? 'llm',
+      reasoning: meta.reasoning,
+      effort: meta.effort,
+      ms: meta.ms,
     }
   }
 
@@ -249,6 +274,14 @@ export function selfTest() {
 
   // 短回复不分段
   cases.push({ name: '短回复不分段', pass: split('在的', { maxLen: 120 }).length === 1 })
+
+  // 阶段 3.5（S3.5-a）：思考链在 compose 层不许被扔（两种形状都要认）
+  const th1 = pickDraftMeta({ text: '在的', reasoning: '他问在吗。', effort: 'high', ms: 7 })
+  cases.push({ name: '思考链在 compose 层不被扔', pass: th1.reasoning === '他问在吗。' && th1.effort === 'high' && th1.ms === 7 })
+  const th2 = pickDraftMeta({ ok: true, data: { text: '嗯', reasoning: '想一下' } })
+  cases.push({ name: 'ok/data 形状也认得 reasoning', pass: th2.reasoning === '想一下' })
+  const th3 = pickDraftMeta({ text: '嗯' })
+  cases.push({ name: '没有 reasoning 不编造', pass: th3.reasoning === '' && th3.ms === 0 })
 
   // humanize 接进 finish：先去 markdown，再拆气泡
   const f1 = finish('## 结论\n- **第一**点\n要不要喝冰的？', { history: [] })
