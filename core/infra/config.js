@@ -104,6 +104,8 @@ export const DEFAULTS = Object.freeze({
     minSample: 10,
   },
   persona: {
+    // 基础人设底稿：留空 = 内置「大肥鱼」KERNEL 底座；非空则顶掉内置内核（底线段仍强制）
+    base: '',
     maxChars: 1400,
     // 底线段先扣，不参与截断
     floorReserve: 400,

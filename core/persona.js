@@ -175,7 +175,8 @@ export function buildPersona(opts = {}) {
   const base = String(opts.baseText ?? '').trim()
 
   // 底线段先扣出来：它不参与任何截断
-  const boundaries = base ? extractBoundaries(base) : k.blocks.boundaries
+  // 自定义 baseText 里没写底线段时，仍用内置底线——底线不许因为「自己写了人设」而消失
+  const boundaries = base ? extractBoundaries(base) || k.blocks.boundaries : k.blocks.boundaries
   const values = k.blocks.values
   const reserve = boundaries.length + values.length + 2
 

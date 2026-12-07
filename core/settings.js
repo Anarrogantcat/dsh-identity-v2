@@ -214,6 +214,14 @@ export const SCHEMA = Object.freeze([
 
   /* ---------------- 人设 ---------------- */
   {
+    id: 'persona.base',
+    group: 'persona',
+    type: 'text',
+    label: '基础人设',
+    hint: '留空 = 内置「大肥鱼」底座；写了就顶掉内置内核，底线段仍强制生效',
+    maxLen: 4000,
+  },
+  {
     id: 'persona.maxChars',
     group: 'persona',
     type: 'number',
