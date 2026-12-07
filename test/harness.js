@@ -1721,8 +1721,8 @@ export async function stage11Test() {
       opts: { triggerWeight: 1.2 },
     })
     all = line(
-      e2e.data.prompt === '画你唱歌, (deepseek:1.2)',
-      '用户描述在前、触发词在后（不照搬旧库）',
+      e2e.data.prompt === `画你唱歌, ${character.SELF_PROMPT_HINT}, (deepseek:1.2)`,
+      '用户描述在前、外形中间、触发词在后（不照搬旧库）',
       e2e.data.prompt,
     ) && all
     all = line(e2e.data.lock === true && e2e.data.loras.length === 1, '画她时锁形象') && all

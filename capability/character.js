@@ -43,6 +43,11 @@ export const PORTRAIT = Object.freeze([
   '身后一条蓝色鲸鱼尾巴，脚上是深蓝小靴子。外貌以用户给的设定图为准',
 ])
 
+/** 画她时注入提示词的精简外形（完整 PORTRAIT 太长，SD 提示词抓重点） */
+export const SELF_PROMPT_HINT = Object.freeze(
+  '圆滚滚的小个子鲸鱼娘，蓝色鲸鱼兜帽披风，深蓝渐变长发，蓝色大眼睛，深蓝蝴蝶结与白色绒球，身后鲸鱼尾巴，冬季披风雪纹',
+)
+
 /**
  * 指代她自己」的说法。
  *
@@ -291,9 +296,18 @@ export function resolveCharacter(input = {}) {
   })
   const d = decision.data
 
+  // 画她：先补外形，再拼触发词。没有这句，模型只知道「画你」，画出来是路人脸。
+  const text = String(input.text ?? '').trim()
+  const withHint =
+    subject.subject === 'her' && !text.includes(SELF_PROMPT_HINT)
+      ? text
+        ? `${text}, ${SELF_PROMPT_HINT}`
+        : SELF_PROMPT_HINT
+      : text
+
   // 不管锁没锁形象，只要决定了用哪个触发词，就按正确顺序拼
   const applied = applyToPrompt({
-    text: input.text,
+    text: withHint,
     trigger: d.lock ? d.trigger : '',
     weight: input.opts?.triggerWeight ?? LOCK_DEFAULTS.triggerWeight,
     skipIfPresent: input.opts?.skipIfPresent ?? LOCK_DEFAULTS.skipIfPresent,
@@ -475,7 +489,7 @@ export function selfTest() {
     pass:
       e2e.data.lock === true &&
       e2e.data.loras.length === 1 &&
-      e2e.data.prompt === '画你唱歌, deepseek',
+      e2e.data.prompt === `画你唱歌, ${SELF_PROMPT_HINT}, deepseek`,
     got: e2e.data.prompt,
   })
 
@@ -483,7 +497,7 @@ export function selfTest() {
   const e2eW = resolveCharacter({ text: '画你唱歌', cfg: mk(), arch: 'krea2', opts: { triggerWeight: 1.2 } })
   cases.push({
     name: '端到端：指定权重才带括号',
-    pass: e2eW.data.prompt === '画你唱歌, (deepseek:1.2)',
+    pass: e2eW.data.prompt === `画你唱歌, ${SELF_PROMPT_HINT}, (deepseek:1.2)`,
     got: e2eW.data.prompt,
   })
 
