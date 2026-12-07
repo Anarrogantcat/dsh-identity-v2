@@ -71,7 +71,9 @@ export async function dashboardSummary(opts = {}) {
   const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
-    safe('memory', () => (scope ? memory?.stats?.(scope) : Promise.resolve(null)), null),
+    // 不带 scope 时 stats() 返回全库聚合（scopes/total/active）——面板记忆卡要一直有数，
+    // 不能因为「当前不知道看哪个域」就整卡变成「取不到」。
+    safe('memory', () => memory?.stats?.(scope || undefined), null),
     safe('promise', () => promise?.all?.(), null),
     safe('health', () => mind?.health?.(), null),
     // 日志卡：以前这里是 null，面板只能显示「未接审计」
