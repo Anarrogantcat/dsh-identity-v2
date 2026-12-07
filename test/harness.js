@@ -7096,6 +7096,16 @@ async function stage49Test() {
   await new Promise((res) => setTimeout(res, 250))
   all = line(!!delivered && Array.isArray(delivered.media) && delivered.media[0]?.type === 'image', 'D3 后台画完把图 deliver 出去（媒体 type=image）', JSON.stringify(delivered)) && all
 
+  // D5：没排队（前面没人）时不喊「轮到你了」——她说「我去画」紧接着再插一句就是噪音。
+  const dl = []
+  mind.install({ reply: fakeReply, draw: fakeDraw })
+  await mind.handle(
+    { source: 'chat', channel: 'qq', scope: 'group:49', who: 'boss', text: '画个猫', mentionsMe: true },
+    { cfg: { roles: { owners: [] }, scope: { groups: ['49'], dmUsers: [] }, llm: {} }, deliver: (d) => dl.push(d) },
+  )
+  await new Promise((res) => setTimeout(res, 250))
+  all = line(!dl.some((d) => /轮到你了/.test(String(d?.text ?? ''))), 'D5 不用排队时不提醒「轮到你了」', JSON.stringify(dl.map((d) => d?.text))) && all
+
   // 预算余量：非画图请求 compose 拿得到
   const seenAgain = []
   mind.install({ reply: { async compose(o) { seenAgain.push(o.timeoutMs); return { text: '在的' } } } })

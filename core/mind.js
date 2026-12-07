@@ -227,11 +227,16 @@ async function replyDrawInBackground(ev, opts = {}) {
   void audit('draw.queued', { scope: ev.scope, target: opts.target ?? 'none', eventClass: 'decision' })
   const count = Math.max(1, Math.min(3, Number(opts.count) || 1))
   /**
-   * 「轮到你了」只喊一次。
+   * 「轮到你了」只在**真的排过队**时喊一次。
    *
    * 为什么要喊：现在人看到的是「好，我去画。」然后**沉默**到图出来
    * （20~60 秒）；排在别人后面时这沉默可能是几分钟 —— 那看起来就是丢了。
    * 轮到时说一句，等待就变成可解释的。
+   *
+   * 为什么不用排队时不喊（2026-12-08 主人要求）：队是空的、或者刚好没人占着时，
+   * 她说完「我去画」紧接着就插进来一句「轮到你了，这就画。」——纯噪音，
+   * 本来就在画了，读者只会觉得她话多。所以只有 `aheadBefore > 0`（前面还有人）
+   * 才值得说；`aheadBefore === 0` 就是直接开跑，不开口。
    *
    * 为什么不按张喊：一次「画 2 张」是第一张到队头就接着画第二张，
    * 中间再喊一次只是噪音。
@@ -241,7 +246,9 @@ async function replyDrawInBackground(ev, opts = {}) {
     if (greeted) return
     greeted = true
     const ahead = Number(info?.aheadBefore) || 0
-    const text = ahead > 0 ? `轮到你了，前面 ${ahead} 张画完了，这就画。` : '轮到你了，这就画。'
+    // 没排队：直接开跑，不提醒（提醒只用来解释「为什么还没出图」）
+    if (ahead <= 0) return
+    const text = `轮到你了，前面 ${ahead} 张画完了，这就画。`
     if (typeof opts.deliver !== 'function') {
       // 没有出口时如实记一笔，不假装发出去了
       void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
