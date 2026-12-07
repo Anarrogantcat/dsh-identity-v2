@@ -337,6 +337,30 @@ export function mountRoutes(ctx, opts = {}) {
           }
           return
         }
+        if (action === 'models') {
+          // 宿主真实注册了哪些 provider、各自有哪些模型：只读，给设置/排查用。
+          // 别猜模型 id（v4.1 还是 v4.1-flash 猜错过一次）。
+          const svc = opts.llm ?? ctx?.llm
+          if (!svc || typeof svc.listProviders !== 'function') {
+            sendJson(res, 200, { ok: false, code: 'not_registered', error: '宿主没有 llm 服务' })
+            return
+          }
+          try {
+            const providers = svc.listProviders()
+            const models = {}
+            for (const p of providers.slice(0, 8)) {
+              try {
+                models[p.id] = await svc.listModels(p.id)
+              } catch (err) {
+                models[p.id] = { error: String(err?.message ?? err) }
+              }
+            }
+            sendJson(res, 200, { ok: true, data: { providers, models } })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: `模型列表读取失败：${err?.message ?? err}` })
+          }
+          return
+        }
         if (action === 'danger') {
           if (typeof getDanger !== 'function') {
             // 没有执行器时**明确拒绝**，不许假装成功。
