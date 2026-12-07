@@ -705,9 +705,24 @@ async function drawOnce(input = {}) {
 }
 
 /**
+ * 落盘根目录：`draw.outDir` 展开（支持 `~`），没配就按 spec 落到 ~/Pictures/大肥鱼。
+ *
+ * 单独抽出来是为了自检能只测路径不落盘 —— 以前默认落在包内，主人找不到图。
+ * @param {{outDir?: string}} d
+ */
+export function resolveOutDir(d = {}) {
+  const raw = String(d?.outDir ?? '').trim()
+  if (!raw) return path.resolve(path.join(os.homedir(), 'Pictures', '大肥鱼'))
+  if (raw === '~') return path.resolve(os.homedir())
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.resolve(path.join(os.homedir(), raw.slice(2)))
+  return path.resolve(raw)
+}
+
+/**
  * 把图存到 outDir，返回可发给通道的本地路径。
  *
- * 目录：`<outDir>/群-<群号后6位>/` 或 `<outDir>/私聊-<发送者后6位>/`（scene=web 也归私聊）
+ * 目录：`<outDir>/群-<群号后6位>/`、`<outDir>/私聊-<发送者后6位>/`、`<outDir>/web/`
+ *       （分类按 docs/s7-5-spec.md:64；web 面板不混进私聊）
  * 文件名：`draw-<毫秒时间戳>-<序号>.png`
  * 白名单：outDir 不在 privacy.fileRoots 里且 autoRegister 关着 → 拒绝；
  *        默认自动登记（留一条审计 draw.registerRoot，白名单谁来动的能查）。
@@ -720,28 +735,18 @@ export async function saveDrawing({ bytes, scene = 'group', sender = '', groupId
     return { ok: false, code: 'save', error: '没有图片字节' }
   }
   const d = cfg?.draw ?? cfg ?? {}
-  const raw = String(d.outDir ?? '').trim()
-  let base
-  if (!raw) {
-    // 默认放在包里：跨机器都能跑（Windows 的 Pictures 路径在 Linux 上不存在）
-    base = path.join(PKG_ROOT, 'storages', 'stickers', 'generated')
-  } else if (raw === '~') {
-    base = os.homedir()
-  } else if (raw.startsWith('~/') || raw.startsWith('~\\')) {
-    base = path.join(os.homedir(), raw.slice(2))
-  } else {
-    base = raw
-  }
-  base = path.resolve(base)
+  const base = resolveOutDir(d)
 
   const check = checkRoot(base, cfg)
   if (!check.ok) return { ok: false, code: check.code ?? 'privacy', error: check.error }
   const registered = !isAllowed(base, cfg) ? registerRoot(cfg, base) : false
 
   // groupKey/userKey 可能是 'group:123456'，取冒号后的数字再取后 6 位
+  // 分类目录按 spec（s7-5-spec.md:64）：群聊 群-<后6位>、私聊 私聊-<后6位>、web 面板 web。
+  // 以前 web 落到「私聊-0」，等于没有分类。
   const id = scene === 'group' ? String(groupId ?? '') : String(sender ?? '')
   const digits = id.replace(/^[^:]*:/, '').replace(/\D/g, '').slice(-6)
-  const name = scene === 'group' ? `群-${digits || '0'}` : `私聊-${digits || '0'}`
+  const name = scene === 'group' ? `群-${digits || '0'}` : scene === 'dm' ? `私聊-${digits || '0'}` : 'web'
   const dir = path.join(base, name)
   try {
     await mkdir(dir, { recursive: true })
@@ -934,6 +939,22 @@ export function selfTest() {
       name: '私聊图存进 私聊-<后6位> 目录',
       pass: svDm.ok === true && svDm.path.includes(`私聊-654321`),
       got: svDm.path ?? svDm.error,
+    })
+    const svWeb = await saveDrawing({ bytes: Buffer.from('png-w'), scene: 'web', cfg })
+    cases.push({
+      name: 'web 面板图单独归 web 目录（不混进私聊）',
+      pass: svWeb.ok === true && /[\\/]web[\\/]draw-/.test(svWeb.path),
+      got: svWeb.path ?? svWeb.error,
+    })
+    cases.push({
+      name: '默认落盘根是 ~/Pictures/大肥鱼（s7-5-spec.md:64）',
+      pass: resolveOutDir({}) === path.resolve(path.join(os.homedir(), 'Pictures', '大肥鱼')),
+      got: resolveOutDir({}),
+    })
+    cases.push({
+      name: 'outDir 显式配置优先，~ 能展开',
+      pass: resolveOutDir({ outDir: '~/x' }) === path.resolve(path.join(os.homedir(), 'x')),
+      got: resolveOutDir({ outDir: '~/x' }),
     })
     const svLocked = await saveDrawing({
       bytes: Buffer.from('x'),

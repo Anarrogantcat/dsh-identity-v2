@@ -231,7 +231,7 @@ export const DEFAULTS = Object.freeze({
       // 条数上限。旧库 16 条等于没限制，8 是实测能互相不打架的量级
       max: 8,
       // 强度总和上限（不是 GB）。超 5 时 LoRA 互相压制，画面开始糊；
-      // 5 是主人拍板值：默认组 4.85 全挂上，不再静默丢条（2026-12-07 阶段 7.5）。
+      // 5 是主人拍板值（2026-12-07 阶段 7.5）。
       maxTotal: 5,
       // 滑块类：不占配额。必须显式声明，不靠 |strength| 猜
       sliders: ['zoom_krea2_loraholic.safetensors', 'krea2_detail_slider.safetensors'],
@@ -239,19 +239,22 @@ export const DEFAULTS = Object.freeze({
       families: {
         RealisticSnapshot: ['RealisticSnapshotKrea2V2.safetensors'],
       },
-      // 默认挂的（docs/comfyui-workflow.md §6.1 的五条写实/通用默认组，
-      // 合计 4.85，刚好卡在 maxTotal=5 以内；动漫档第 5 条换 Flat_anime）
+      // 默认挂的写实/通用默认组（合计 3.5，稳在 maxTotal=5 以内）。
+      // 2026-12-08 主人定：**细节只用一个写实 LoRA** —— RealisticSnapshotKrea2V2；
+      // Detailer-KREA2@1.75 不再出厂（fast 模板槽位里烘焙过一条，叠起来是 3.5，画面糊）。
       defaults: [
-        { name: 'Detailer-KREA2.safetensors', strength: 1.75 },
+        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.5 },
         { name: 'krea2-Cc-天魔-身材.safetensors', strength: 0.7 },
         { name: 'krea2-Cc风情万种-风格.safetensors', strength: 1.0 },
         { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
         { name: 'photoreal_epoch_10e9.safetensors', strength: 0.4 },
       ],
-      // 画她时角色 LoRA 自带画风，风格底子让位，免得 4.85+1 超上限后被静默砍两条
+      // 画她时角色 LoRA 自带画风，风格底子让位，免得 5 条+1 超上限后被静默砍
       characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
-      // 提示词自动补的 LoRA 抢额度时，让最低价值的默认先走（不然会被 cap 砍掉 Detailer）
+      // 提示词自动补的 LoRA 抢额度时，让最低价值的默认先走
       autoReplaces: ['photoreal_epoch_10e9.safetensors'],
+      // 永久禁用（不随模板/旧库回流）。主人点名不要的细节 LoRA 放这里
+      banned: ['Detailer-KREA2.safetensors'],
       // 只在 NSFW 开关打开时追加
       nsfw: [],
     },

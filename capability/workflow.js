@@ -567,22 +567,54 @@ export function build(template, values = {}) {
   }
 
   /* --- LoRA --- */
+  // 这里修过一个「图糊掉」的真 bug（2026-12-08，主人报「质量不对，是不是细节 LoRA 冲突」）：
+  // krea2_master_fast.json 等模板自带一个 Power Lora Loader(rgthree)，里面烘焙着 5 条
+  //（Detailer 1.75、天魔 0.7、风情 1.0、TextFusion 1.0、photoreal 0.4）。
+  // 老逻辑只往链上插标准 LoraLoader，从不关这些槽位 —— 同一条 LoRA 被挂两次，
+  // Detailer 实际 3.5、TextFusion 2.0。表现就是细节过载/塑料感/脸糊，而且查不出来。
+  // 现在的口径：**传进来的 loras 列表就是全部要挂的**。槽位里同名的就地改强度（不重复插），
+  // 不在列表里的槽位一律关掉（on:false）；剩下的才插标准节点。
+  // 空壳 rgthree 仍然不写私有槽位（见 selfTest 第 6 条：凭空塞 lora_1 是猜内部结构）。
   const loras = Array.isArray(values.loras) ? values.loras.filter((l) => l?.name) : []
+  const templateLoras = { kept: [], off: [] }
   if (loras.length) {
-    // 模板里已有标准 LoraLoader：复用第一个，改它的参数
+    const norm = (s) => String(s ?? '').toLowerCase().replace(/\.safetensors$/i, '')
+    const pending = loras.map((l) => ({ name: String(l.name), strength: l.strength ?? 1 }))
+    for (const pid of info.roles.powerLora ?? []) {
+      for (const [k, v] of Object.entries(wf[pid].inputs ?? {})) {
+        if (!/^lora_\d+$/.test(k) || !v || typeof v !== 'object' || v.on !== true || !v.lora) continue
+        const hit = pending.findIndex((l) => norm(l.name) === norm(v.lora))
+        if (hit >= 0) {
+          // 同一条：改幅度就行，保留在原槽位（槽位连线已经在链上）
+          v.lora = pending[hit].name
+          v.strength = pending[hit].strength
+          templateLoras.kept.push(v.lora)
+          pending.splice(hit, 1)
+        } else {
+          // 不在要挂的列表里：关掉。不关 = 白挂一条，还会和列表里的同类打架
+          v.on = false
+          templateLoras.off.push(String(v.lora))
+        }
+      }
+    }
+    if (templateLoras.kept.length || templateLoras.off.length) applied.push('template-lora')
+
+    // 模板里已有标准 LoraLoader：复用第一个，改它的参数（只处理没被槽位接走的那条）
     const stdId = (info.roles.lora ?? [])[0]
-    if (stdId) {
-      const want = loras[0]
+    if (stdId && pending.length) {
+      const want = pending[0]
       wf[stdId].inputs.lora_name = want.name
-      wf[stdId].inputs.strength_model = want.strength ?? 1
-      wf[stdId].inputs.strength_clip = want.strength ?? 1
+      wf[stdId].inputs.strength_model = want.strength
+      wf[stdId].inputs.strength_clip = want.strength
+      pending.splice(0, 1)
       applied.push('lora')
-      if (loras.length > 1) skipped.push('lora-extra')
-    } else {
-      // 没有标准节点：自己插。插多个要串起来，所以每次插完重算 info
+      if (pending.length) skipped.push('lora-extra')
+    }
+    if (pending.length) {
+      // 剩下的自己插。插多个要串起来，所以每次插完重算 info
       let cur = info
       let okAll = true
-      for (const l of loras) {
+      for (const l of pending) {
         const r = insertLora(wf, { name: l.name, strengthModel: l.strength }, cur)
         if (!r.ok) {
           okAll = false
@@ -615,7 +647,9 @@ export function build(template, values = {}) {
       latentId: after.latent?.id ?? null,
       samplers: after.samplers,
       saves: after.saves,
-      loraStrategy: (info.roles.lora ?? []).length ? 'existing' : loras.length ? 'inserted' : 'none',
+      loraStrategy: (info.roles.lora ?? []).length ? 'existing' : loras.length ? (templateLoras.kept.length ? 'template-slots' : 'inserted') : 'none',
+      templateLoras,
+      loraCount: loras.length,
     },
   }
 }
@@ -776,6 +810,39 @@ export function selfTest() {
   const rgLora = (rgInfo.roles.lora ?? [])[0]
   push('改成插标准 LoraLoader 代替', Boolean(rgLora), String(rgLora))
   push('rgthree 仍留在链上（没被删）', rgBuilt.workflow['30']?.class_type === 'Power Lora Loader (rgthree)')
+
+  /* --- 6b 模板槽位里烘焙了 LoRA：同名就地改、其余关掉，绝不叠两次 --- */
+  // 2026-12-08 主人报「质量不对，是不是细节 LoRA 冲突」：fast 模板的槽位烘焙了
+  // Detailer@1.75 等 5 条，老逻辑还额外插一条 Detailer@1.75 → 实际 3.5，图就糊了。
+  const baked = tinyWf()
+  baked['30'] = {
+    class_type: 'Power Lora Loader (rgthree)',
+    inputs: {
+      PowerLoraLoaderHeaderWidget: { type: 'PowerLoraLoaderHeaderWidget' },
+      '➕ Add Lora': '',
+      model: ['1', 0],
+      lora_1: { on: true, lora: 'detail.safetensors', strength: 1.75 },
+      lora_2: { on: true, lora: 'unwanted.safetensors', strength: 1 },
+    },
+  }
+  baked['7'].inputs.model = ['30', 0]
+  const bk = build(baked, {
+    prompt: 'p',
+    loras: [
+      { name: 'detail.safetensors', strength: 0.5 },
+      { name: 'her.safetensors', strength: 0.8 },
+    ],
+  })
+  const bkSlot1 = bk.workflow['30'].inputs.lora_1
+  push(
+    '槽位同名就地改强度，不重复挂',
+    bk.ok === true && bkSlot1.on === true && bkSlot1.strength === 0.5 && bkSlot1.lora === 'detail.safetensors',
+    JSON.stringify(bkSlot1),
+  )
+  push('槽位里没要的那条被关掉', bk.workflow['30'].inputs.lora_2.on === false, JSON.stringify(bk.workflow['30'].inputs.lora_2))
+  push('没被槽位接走的那条才插标准节点', bk.report.loraStrategy === 'template-slots' && (analyze(bk.workflow).roles.lora ?? []).length === 1, `${bk.report.loraStrategy}/${(analyze(bk.workflow).roles.lora ?? []).length}`)
+  push('报告里点名关掉了哪条', bk.report.templateLoras.off.includes('unwanted.safetensors'), JSON.stringify(bk.report.templateLoras))
+
 
   /* --- 7 多个采样器（先快后精）一起改种子 --- */
   const two = tinyWf()

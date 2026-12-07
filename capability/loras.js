@@ -86,6 +86,8 @@ export function merge(sources = {}, opts = {}) {
 
   const sliders = new Set((cfg.sliders ?? []).map(String))
   const families = cfg.families ?? {}
+  // 永久禁用：不管来自面板默认、旧库还是模板回填，一律不挂
+  const banned = new Set((cfg.banned ?? []).map(String))
 
   const drop = []
   const kept = new Map() // name → {name,strength,from}
@@ -102,6 +104,12 @@ export function merge(sources = {}, opts = {}) {
     for (const raw of list) {
       const item = normalize(raw, from)
       if (!item) continue
+
+      // 永久禁用（banned）：主人点名的细节 LoRA，模板槽位里烘焙着也不许回流
+      if (banned.has(item.name)) {
+        drop.push({ name: item.name, why: '配置禁用（banned）' })
+        continue
+      }
 
       // 架构校验。查不到架构不静默放行 —— 标记后继续，但要报出来
       const a = archOf(item.name)
@@ -307,6 +315,21 @@ export function selfTest() {
   /* ---- 10 缺强度用 0.7，不用 0 ---- */
   const r10 = merge({ panel: [{ name: 'nostrength.safetensors' }] })
   push('缺强度时用 0.7 而不是 0', r10.data.keep[0].strength === 0.7, String(r10.data.keep[0].strength))
+
+  /* ---- 11 banned：主人点名的细节 LoRA 任何来源都不挂（2026-12-08） ---- */
+  const r11 = merge(
+    {
+      character: [{ name: 'aigirls_krea2.safetensors', strength: 1.0 }],
+      panel: [
+        { name: 'Detailer-KREA2.safetensors', strength: 1.75 },
+        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.5 },
+      ],
+    },
+    { cfg: { banned: ['Detailer-KREA2.safetensors'], maxTotal: 99 } },
+  )
+  push('banned 的不挂', !r11.data.keep.some((x) => x.name === 'Detailer-KREA2.safetensors'), JSON.stringify(r11.data.keep.map((x) => x.name)))
+  push('banned 的留下原因', r11.data.drop.some((d) => d.name === 'Detailer-KREA2.safetensors' && /配置禁用/.test(d.why)))
+  push('写实细节 LoRA 正常挂上', r11.data.keep.some((x) => x.name === 'RealisticSnapshotKrea2V2.safetensors'))
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
