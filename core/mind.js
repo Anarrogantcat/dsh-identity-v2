@@ -435,6 +435,22 @@ async function handleInner(raw, opts = {}) {
     /* ignore */
   }
 
+  // 2.6) 情绪标记：给这条事件贴一个情绪名，供记忆的 importance / 半衰期使用。
+  //      注意（阶段 0 红线）：词表命中 ≠ 情绪判定的最终口径。
+  //      这里只是让「情绪记忆 → 优先级 → 半衰期」这条链路先通；
+  //      真正的情绪动力学在阶段 2，用模型「理解」在阶段 6。别把词表当设计。
+  if (ev.emotion == null && ev.text) {
+    try {
+      const { delta } = mood.appraise(ev.text, { role: ev.relation })
+      const top = Object.entries(delta).sort(
+        (a, b) => Math.abs(b[1]) - Math.abs(a[1]) || String(a[0]).localeCompare(String(b[0])),
+      )[0]
+      if (top) ev.emotion = top[0]
+    } catch {
+      /* 标不上情绪就不标：宁可没有标签，也别让这句进不了记忆 */
+    }
+  }
+
   // 3) 意图：要不要回。
   // stub 返回 {reply:boolean}，真实模块返回 {ok,data:{respond,reason,hard}} —— 两种都认，
   // 免得「模块换了但调用点还按旧形状读」这种静默失效（踩过一次）。

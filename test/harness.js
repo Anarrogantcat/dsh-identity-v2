@@ -1232,6 +1232,42 @@ export async function stage7Test() {
       '同一人不在 owners 里就落成 stranger（不是写死 owner）',
       `pinned=${plainItem?.pinned} imp=${plainItem?.importance}`,
     ) && all
+
+    // ---- 情绪标记（阶段 0 §6）：只测 appraise 是真空绿 ----
+    //
+    // 可见物必须是：记忆条目上的 emotion + importance（memory.js:108/127），
+    // 以及七情状态真的被 handle 写过 —— 不是纯函数自己绿。
+    const moodMod = await import('../core/mood.js')
+    const beforeSeven = (await moodMod.snapshot({ now: Date.now() })).seven
+    await mind.handle(
+      { source: 'chat', channel: 'qq', scope: 'group:rel', who: 'boss', text: '我今天太开心了！谢谢你！', mentionsMe: true },
+      { cfg: { roles: { owners: [] }, scope: { groups: ['rel'], dmUsers: [] }, llm: {} } },
+    )
+    const emoItems = (await memMod.query({ scope: 'group:rel' })).data
+    const emoItem = emoItems.find((x) => x.text.includes('太开心'))
+    all = line(
+      emoItem?.emotion === 'joy' && emoItem?.importance === 0.6,
+      '带情绪的话进记忆：emotion=joy、importance=0.6（withEmotion 加分真拿到）',
+      `emo=${emoItem?.emotion} imp=${emoItem?.importance}`,
+    ) && all
+    const afterSeven = (await moodMod.snapshot({ now: Date.now() })).seven
+    all = line(
+      afterSeven.joy > beforeSeven.joy,
+      '七情真的被 handle 写过（mood.fromText 生效，不是恒 0.30）',
+      `before=${beforeSeven.joy} after=${afterSeven.joy}`,
+    ) && all
+    // 负控：没情绪的词不许被无差别贴标签
+    await mind.handle(
+      { source: 'chat', channel: 'qq', scope: 'group:rel', who: 'boss', text: '今天天气不错', mentionsMe: true },
+      { cfg: { roles: { owners: [] }, scope: { groups: ['rel'], dmUsers: [] }, llm: {} } },
+    )
+    const flatItems = (await memMod.query({ scope: 'group:rel' })).data
+    const flatItem = flatItems.find((x) => x.text.includes('天气不错'))
+    all = line(
+      flatItem?.emotion === null && flatItem?.importance === 0.4,
+      '没情绪的话保持 emotion=null、importance=0.4（不是无差别贴标签）',
+      `emo=${flatItem?.emotion} imp=${flatItem?.importance}`,
+    ) && all
   } finally {
     await h.cleanup()
   }
