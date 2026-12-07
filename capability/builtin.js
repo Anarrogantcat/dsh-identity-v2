@@ -71,16 +71,27 @@ export function capabilityEntries() {
       id: '画状态',
       provider: 'comfyui',
       async run() {
-        const { status } = await import('./queue.js')
-        const st = typeof status === 'function' ? await status() : null
-        return {
-          ok: true,
-          data: {
-            say: st
-              ? `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}`
-              : '画图队列还没起来。',
-          },
+        // queue.js 以前根本不导出 status，这里恒走兜底那句「队列还没起来」——
+        // 一句永远为真的兜底，比不写还误导：人问「怎么这么慢」查到这里会以为没接上。
+        const q = await import('./queue.js')
+        const status = typeof q.status === 'function' ? q.status() : null
+        const waiting = typeof q.list === 'function' ? q.list() : []
+        const st = status ?? {}
+        if (!st.started) {
+          return { ok: true, data: { say: '画图队列还没起来（还没人画过）。' } }
         }
+        const lines = [
+          `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}，队满上限 ${st.maxPending ?? '-'}`,
+        ]
+        if (waiting.length) {
+          lines.push('排着的：')
+          for (const [i, w] of waiting.entries()) {
+            const who = w.scene === 'dm' ? '私聊' : w.groupKey ? `群 ${w.groupKey}` : '未知'
+            lines.push(`  ${i + 1}. ${who} 等了 ${Math.round((w.waitedMs ?? 0) / 1000)} 秒`)
+          }
+          lines.push('要撤自己那张：#取消')
+        }
+        return { ok: true, data: { say: lines.join('\n') } }
       },
     },
     {
@@ -108,6 +119,37 @@ export function capabilityEntries() {
         if (!text) return { ok: false, code: 'bad_request', error: '用法：#语音 <要念的话>' }
         // 只回文本：真正的语音合成在连接层（qq-link），核心不碰协议细节。
         return { ok: true, data: { voice: text } }
+      },
+    },
+    {
+      id: '取消',
+      provider: 'comfyui',
+      async run({ cfg, params }) {
+        const q = await import('./queue.js')
+        const ev = params?.ev ?? {}
+        const args = String(params?.text ?? '').trim()
+        const who = String(ev.who ?? '')
+        const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
+        const isOwner = who && owners.includes(who)
+        // 「全部」只给主人：排队是公共资源，谁都能一键清空等于没有队列
+        if (/^(全部|all)$/i.test(args)) {
+          if (!isOwner) return { ok: false, code: 'not_allowed', error: '只有主人能全部取消。' }
+          const r = q.cancel({ all: true })
+          const n = r?.data?.cancelled ?? 0
+          return { ok: true, data: { say: n ? `撤了 ${n} 张排着的。` : '没有在排队的。' } }
+        }
+        // 默认只撤自己的：只认 userKey，群聊里不误伤别人
+        const r = q.cancel({ userKey: who || null })
+        const n = r?.data?.cancelled ?? 0
+        if (!n) {
+          // 说清「为什么撤不掉」：画到一半的停不下来，这是常问的一句
+          const st = typeof q.status === 'function' ? q.status() : null
+          if (st?.running > 0) {
+            return { ok: true, data: { say: '没有你排着的。正在画的那张停不下来，画完就给你。' } }
+          }
+          return { ok: true, data: { say: '没有在排队的。' } }
+        }
+        return { ok: true, data: { say: `撤了 ${n} 张排着的。` } }
       },
     },
   ]

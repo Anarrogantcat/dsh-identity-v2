@@ -6533,13 +6533,35 @@ async function stage47Test() {
       r = await boot.bootstrap({ cfg: { transport: { qq: { url: '' } }, work: {} } })
       line(r.ok === true, 'bootstrap 起来（不连 QQ）', (r.problems ?? []).join(';') || 'ok')
       const capStarted = (r.started ?? []).filter((s) => String(s).startsWith('capability:'))
-      line(capStarted.length === 4, 'started 里记了四个 capability', capStarted.join(','))
+      line(capStarted.length === 5, 'started 里记了五个 capability', capStarted.join(','))
 
       const ids = reg.listCapabilities().map((c) => c.id)
-      line(['画', '画状态', '画历史', '语音'].every((id) => ids.includes(id)), '四个能力都进了注册表', ids.join(','))
+      line(
+        ['画', '画状态', '画历史', '语音', '取消'].every((id) => ids.includes(id)),
+        '五个能力都进了注册表',
+        ids.join(','),
+      )
 
       const v = await cmd.dispatch({ ev: { text: '#语音 在吗', who: 'u47' }, cfg: { scope: { enforce: false } } })
       line(v.ok === true && v.voice === '在吗' && String(v.say ?? '') === '', '#语音 走注册表回来（say 空、voice 有）', JSON.stringify(v))
+
+      // 排队给人话（2026-12-08 那一条）：#取消 / #画状态 必须真的走通注册表，
+      // 不是只在单元测试里对。空队列时取消要如实说「没有在排队的」，不许报错。
+      const cancelEmpty = await cmd.dispatch({
+        ev: { text: '#取消', who: 'u47', scope: 'private:u47' },
+        cfg: { scope: { enforce: false } },
+      })
+      line(
+        cancelEmpty.ok === true && /没有在排队/.test(String(cancelEmpty.say ?? '')),
+        '#取消 空队列时如实说没有（不报错）',
+        JSON.stringify(cancelEmpty),
+      )
+      const st = await cmd.dispatch({ ev: { text: '#画状态', who: 'u47' }, cfg: { scope: { enforce: false } } })
+      line(
+        st.ok === true && /画图队列还没起来|队列：跑/.test(String(st.say ?? '')),
+        '#画状态 真读得到队列（不再恒报「还没起来」）',
+        JSON.stringify(st.say ?? ''),
+      )
 
       const bad = await reg.runCapability('画', { text: '' }, { cfg: {} })
       line(bad.ok === false && bad.code === 'bad_request', '#画 没说要画什么：明确 bad_request', JSON.stringify(bad))

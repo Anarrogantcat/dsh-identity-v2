@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
-import { createQueue } from './queue.js'
+import { createQueue, getQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lora-catalog.js'
@@ -563,7 +563,11 @@ async function drawOnce(input = {}) {
   }
 
   // 6 排队（含忙闲 + ComfyUI 真实队列）
-  const queue = input.queue ?? createQueue({ cfg, busyProbe: input.busyProbe, client })
+  //
+  // 默认走**进程内共享**的队列（getQueue）：以前这里每次调用 createQueue()，
+  // 队列活不过一次调用 —— 并发上限恒等于 1、pending 恒为 0、「前面还有几个」
+  // 恒报 0、`#取消` 什么都扫不到。三个配置项其实只作用在一张图上。
+  const queue = input.queue ?? getQueue({ cfg, busyProbe: input.busyProbe })
   let result
   try {
     result = await queue.submit({
@@ -571,6 +575,8 @@ async function drawOnce(input = {}) {
       groupKey: input.groupKey,
       scene,
       busyProbe: input.busyProbe,
+      // 轮到了的通知（「轮到你了」）由上层给，队列只负责在对的时候喊一声
+      onTurn: input.onTurn,
       // 把 client 交给排队层，让它先问一句 /queue 再决定收不收
       client,
       run: () => client.run({ workflow, timeoutMs: Number(d.timeoutMs) || undefined }),
@@ -582,7 +588,7 @@ async function drawOnce(input = {}) {
   // 排队层拒绝（忙/超频/队满）
   // 注意：不能靠「有没有 data.files」来判断是谁拒的 —— ComfyUI 失败时也没有 files，
   // 会被误判成排队问题，stage 全错。排队层拒绝只有它自己的 code，且一定没有 promptId。
-  const QUEUE_CODES = ['busy', 'busy-deferred', 'per-user', 'per-group', 'queue-full']
+  const QUEUE_CODES = ['busy', 'busy-deferred', 'per-user', 'per-group', 'queue-full', 'cancelled']
   if (result && result.ok === false && QUEUE_CODES.includes(result.code)) {
     return { ok: false, stage: 'queue', code: result.code, error: result.error, data: result.data }
   }

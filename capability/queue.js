@@ -13,6 +13,12 @@
  *
  * 一条底线：**不许悄悄丢任务**。
  * 拒绝了要说清是哪个原因（忙/超频/队列满），让上层能给人一句话。
+ *
+ * 还有一条更晚才补上的：**排队要说人话**（老板 2026-12-08 点名）。
+ *   · 拒了要报「前面还有几个」，不是只报「排不上」；
+ *   · 真排上了、轮到他了，要有一声「轮到你了」；
+ *   · 排着的能撤（`#取消`）。
+ * 这三件事都要求队列**活得比一次调用长** —— 见文件后半的 getQueue。
  */
 import { readFileSync } from 'node:fs'
 import { check as busyCheck } from '../sources/busyguard.js'
@@ -103,7 +109,24 @@ export const QUEUE_DEFAULTS = Object.freeze({
  * }} opts
  */
 export function createQueue(opts = {}) {
-  const c = { ...QUEUE_DEFAULTS, ...(opts.cfg?.draw?.queue ?? {}) }
+  /**
+   * 生效中的限额。
+   *
+   * 不是 const 快照：队列现在是**进程内共享**的（getQueue），
+   * 而人改完设置（并发、上限、额度）应当下一张就生效。
+   * 单例建好那一刻抄一遍配置，等于改了设置非得重启插件不可。
+   */
+  let c = { ...QUEUE_DEFAULTS, ...(opts.cfg?.draw?.queue ?? {}) }
+  /** 重新读一遍限额。submit / pump / status 入口都调一次，代价是几次对象展开 */
+  function refresh() {
+    c = { ...QUEUE_DEFAULTS, ...(opts.cfg?.draw?.queue ?? {}) }
+    return c
+  }
+  /** 换一份配置引用（上层换掉 cfg 对象时用；配置是原地改的就不用） */
+  function setCfg(next) {
+    if (next) opts.cfg = next
+    return refresh()
+  }
   const now = opts.now ?? (() => Date.now())
 
   /** 正在跑的 */
@@ -139,6 +162,17 @@ export function createQueue(opts = {}) {
 
   const dayKey = (t) => new Date(t).toISOString().slice(0, 10)
   const hourKey = (t) => new Date(t).toISOString().slice(0, 13)
+
+  /**
+   * 后面进来的人前面有几个：正在跑的 + 已经在等着的。
+   *
+   * 「前面还有 N 个」这句话里的 N 只能是这个 —— 只数 pending 会漏掉
+   * 正在画的那张，人看到「前面还有 0 个」却还在等，比不说更让人火大。
+   */
+  function aheadOf() {
+    return running + pending.length
+  }
+
 
   function countIn(map, key, prefix, windowMs) {
     const arr = map.get(key) ?? []
@@ -247,11 +281,30 @@ export function createQueue(opts = {}) {
 
   /** 尝试推进队列 */
   async function pump() {
+    refresh()
     if (running >= c.concurrency) return
     const next = pending.shift()
     if (!next) return
 
     running++
+    // 真的开跑了：先告诉排队的人一声「轮到你了」，再去画。
+    //
+    // 为什么 fire-and-forget：这里等的是**画图**，通知能不能发出去
+    // 是通道层的事。通知慢、通知坏了，都不该把出图拖住或带崩。
+    if (next.onTurn) {
+      try {
+        next.onTurn({
+          id: next.id,
+          userKey: next.userKey,
+          groupKey: next.groupKey,
+          scene: next.scene,
+          aheadBefore: next.aheadBefore,
+          waitedMs: Math.max(0, now() - next.enqueuedAt),
+        })
+      } catch {
+        /* 通知坏了不画出图 */
+      }
+    }
     try {
       const out = await next.run()
       next.resolve(out)
@@ -278,6 +331,7 @@ export function createQueue(opts = {}) {
    * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:any}>}
    */
   async function submit(job = {}) {
+    refresh()
     if (typeof job.run !== 'function') {
       return { ok: false, code: 'not_allowed', error: 'job.run 不是函数' }
     }
@@ -291,7 +345,13 @@ export function createQueue(opts = {}) {
 
     // 2 队列长度
     if (pending.length >= c.maxPending) {
-      return { ok: false, code: 'queue-full', error: `排队的人太多了（${pending.length}），稍后再试` }
+      const ahead = aheadOf()
+      return {
+        ok: false,
+        code: 'queue-full',
+        error: `排队的人太多了（前面还有 ${ahead} 个），稍后再试`,
+        data: { ahead, maxPending: c.maxPending },
+      }
     }
 
     // 3 本地忙闲（打游戏/全屏）
@@ -307,7 +367,9 @@ export function createQueue(opts = {}) {
         ok: false,
         code: 'busy-deferred',
         error: `现在在忙（${busy.detail}），等空了再画`,
-        data: { retryAfterMs: Math.min(c.maxDeferMs, 60_000) },
+        // 本地忙（打游戏/全屏）时排队层根本没排进去，所以「前面几个」是 0，
+        // 不能拿 ComfyUI 的队位冒充 —— 那时候人问的是「你什么时候有空」。
+        data: { retryAfterMs: Math.min(c.maxDeferMs, 60_000), ahead: 0 },
       }
     }
 
@@ -333,25 +395,42 @@ export function createQueue(opts = {}) {
         detail: remote.detail,
         at: now(),
       })
+      // 出图那边排了几个，就是这人前面有几个 —— 但这是**别人**的队列，
+      // 我们自己没排进去，所以不能报成「你在排第 N 位」。
+      const ahead = remote.known ? remote.running + remote.pending : 0
       return {
         ok: false,
         code: 'busy-deferred',
         error: remote.known
-          ? `出图那边还排着（${remote.detail}），等一下再画`
+          ? `出图那边还排着（${remote.detail}），前面还有 ${ahead} 个，等一下再画`
           : `看不出出图那边忙不忙（${remote.detail}），等一下再画`,
         // known=false 说明查不到，标记出来，方便上层决定要不要提示人工看一眼
-        data: { retryAfterMs, remoteKnown: remote.known, running: remote.running, pending: remote.pending },
+        data: {
+          retryAfterMs,
+          remoteKnown: remote.known,
+          running: remote.running,
+          pending: remote.pending,
+          ahead,
+        },
       }
     }
 
     // 5 排进去
     consume(job.userKey, job.groupKey, scene)
     const id = `job-${++seq}`
+    // 队位要在**进来的这一刻**算好：真开跑时 pending 已经变了，
+    // 那时候再算，报出去的就不是「他当时前面有几个」。
+    const aheadBefore = aheadOf()
     return new Promise((resolve, reject) => {
       pending.push({
         id,
+        // 记下是谁的：`#取消` 要能只撤自己的，报状态也要能说清在替谁排
+        userKey: job.userKey ?? null,
+        groupKey: job.groupKey ?? null,
         scene,
+        aheadBefore,
         enqueuedAt: now(),
+        onTurn: typeof job.onTurn === 'function' ? job.onTurn : null,
         run: async () => {
           const out = await job.run()
           return out
@@ -365,7 +444,73 @@ export function createQueue(opts = {}) {
 
   /** 当前状态（给上层报「前面还有几张」） */
   function status() {
-    return { running, pending: pending.length, concurrency: c.concurrency }
+    refresh()
+    return {
+      running,
+      pending: pending.length,
+      // 整个队列的深度，包括正在跑的那张 —— 人问「还有几个」问的是这个
+      ahead: aheadOf(),
+      concurrency: c.concurrency,
+      maxPending: c.maxPending,
+    }
+  }
+
+  /**
+   * 排队清单（`#取消` / `#画状态` 给人看用）。
+   *
+   * 只给「谁排着、等多久」，不给 run 函数（那是内部实现，传出去容易被误调）。
+   */
+  function list() {
+    return pending.map((p, i) => ({
+      id: p.id,
+      userKey: p.userKey,
+      groupKey: p.groupKey,
+      scene: p.scene,
+      ahead: i,
+      aheadBefore: p.aheadBefore,
+      waitedMs: Math.max(0, now() - p.enqueuedAt),
+    }))
+  }
+
+  /**
+   * 撤掉排队中的任务。
+   *
+   * 只动**还在等**的那些：已经开跑的画到一半撤不掉（ComfyUI 那边
+   * 停不下来，硬撤只会留下半张图和一条不明不白的错误）。
+   *
+   * @param {{id?:string, userKey?:string, groupKey?:string, all?:boolean}} opt
+   *   · 只给 id → 撤那一张
+   *   · all:true → 全撤
+   *   · 给 userKey / groupKey → 只撤这些人的
+   *   · 什么都不给 → 全撤（命令层默认按发送者过滤，不会走到这里）
+   */
+  function cancel(opt = {}) {
+    const hit = []
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const p = pending[i]
+      if (opt.id) {
+        if (p.id !== opt.id) continue
+      } else if (opt.all !== true) {
+        if (opt.userKey != null && p.userKey !== opt.userKey) continue
+        if (opt.groupKey != null && p.groupKey !== opt.groupKey) continue
+      }
+      pending.splice(i, 1)
+      hit.push(p)
+    }
+    for (const p of hit) {
+      // 用 resolve 而不是 reject：提交方 await 的就是这个 Promise。
+      // reject 会把「用户自己取消了」变成一次未处理异常 / 一条出图报错，
+      // 而这件事本来是按人要求发生的。
+      p.resolve({
+        ok: false,
+        code: 'cancelled',
+        error: '这张不画了（已取消）',
+        data: { id: p.id, cancelled: true, aheadBefore: p.aheadBefore },
+      })
+    }
+    // 撤完可能空出了并发位（正常撤不出位子，但别留死锁）
+    if (hit.length) void pump()
+    return { ok: true, data: { cancelled: hit.length, ids: hit.map((p) => p.id) } }
   }
 
   /** 清空（测试用） */
@@ -386,7 +531,85 @@ export function createQueue(opts = {}) {
     return putJson(quotaFile, quotaToObject(hits, now()))
   }
 
-  return { submit, status, reset, flushQuota, quotaFile }
+  return { submit, status, list, cancel, reset, flushQuota, quotaFile, setCfg }
+}
+
+/* ---------------- 进程内共享队列 ---------------- */
+
+/**
+ * 整个进程共用的一条队列。
+ *
+ * 为什么必须共享（这是这一层最大的一个坑）：
+ *   draw() 以前每次调用都 `createQueue()`，于是「队列」只在一次调用里存在 ——
+ *   并发上限永远是 1（反正每次只有一张）、pending 永远是 0、
+ *   「前面还有 N 个」永远报 0、`#取消` 扫不到任何东西。
+ *   挂了三个配置项（并发/队满/额度）其实只作用在一张图上。
+ *   排队这层必须**活得比一次调用长**，否则它只是几行没人用的计数器。
+ */
+let shared = null
+
+/**
+ * 拿共享队列（第一次调用时建）。
+ *
+ * 每次调用都会把 cfg 换进去（setCfg），所以面板改完限额、下一张就按新值走；
+ * 调用方也可以传 quotaFile:false 让测试互不污染。
+ *
+ * @param {{cfg?:object, busyProbe?:()=>Promise<object>|object, quotaFile?:string|false}} opts
+ */
+export function getQueue(opts = {}) {
+  if (!shared) {
+    shared = createQueue({
+      cfg: opts.cfg,
+      busyProbe: opts.busyProbe,
+      ...(opts.quotaFile === false ? { quotaFile: false } : {}),
+    })
+  } else if (opts.cfg) {
+    shared.setCfg(opts.cfg)
+  }
+  return shared
+}
+
+/** 共享队列的现状。没起过就如实说没起，不要编一组 0 糊过去 */
+export function status() {
+  if (!shared) {
+    return {
+      running: 0,
+      pending: 0,
+      ahead: 0,
+      concurrency: QUEUE_DEFAULTS.concurrency,
+      maxPending: QUEUE_DEFAULTS.maxPending,
+      started: false,
+    }
+  }
+  return { ...shared.status(), started: true }
+}
+
+/** 排队清单（没起过 = 空） */
+export function list() {
+  return shared ? shared.list() : []
+}
+
+/** 取消排队中的任务（没起过就等于没得撤） */
+export function cancel(opt = {}) {
+  if (!shared) return { ok: true, data: { cancelled: 0, ids: [], started: false } }
+  return shared.cancel(opt)
+}
+
+/**
+ * 丢掉共享队列（测试用）。
+ *
+ * 不丢的话，harness 里前一个用例占的位子/额度会串到后一个用例上 ——
+ * 那种红是最难查的一类假红。
+ */
+export function resetShared() {
+  const old = shared
+  shared = null
+  try {
+    old?.reset()
+  } catch {
+    /* 清的是一份要扔掉的内存，失败也就算了 */
+  }
+  return { ok: true }
 }
 
 /* ---------------- 自检 ---------------- */
@@ -490,6 +713,13 @@ export function selfTest() {
       name: 'defer 给出重试时间',
       pass: Number(busyRes.data?.retryAfterMs) > 0,
       got: String(busyRes.data?.retryAfterMs),
+    })
+    cases.push({
+      // 本地忙（打游戏/全屏）时这人根本没排进队列，
+      // 报「前面还有 N 个」就是撒谎 —— 那时候该问的是「你什么时候有空」
+      name: '本机忙时不冒充队位（ahead 是 0）',
+      pass: busyRes.data?.ahead === 0,
+      got: String(busyRes.data?.ahead),
     })
 
     // 6 忙时 drop
@@ -742,6 +972,135 @@ export function selfTest() {
       const q2 = createQueue({ cfg: { draw: { queue: { perUserPerDay: 1 } } }, quotaFile: false })
       const r = await q2.submit({ userKey: 'x', run: async () => ({ ok: true }) })
       cases.push({ name: 'quotaFile:false 时两个队列互不影响', pass: r.ok === true, got: JSON.stringify(r).slice(0, 60) })
+    }
+
+    /* ---- 16 排队要说人话：前面还有几个 / 轮到你了 / 能撤 ---- */
+    {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      const slowRun = (tag) => async () => {
+        await sleep(60)
+        return { ok: true, tag }
+      }
+
+      // 16.1 队满：报「前面还有 2 个」（正在画的 1 张 + 排着的 1 张）
+      const q16 = createQueue({
+        cfg: { draw: { queue: { concurrency: 1, maxPending: 1 } } },
+        quotaFile: false,
+      })
+      const p1 = q16.submit({ userKey: 'a1', run: slowRun('a1') })
+      await sleep(10)
+      const p2 = q16.submit({ userKey: 'a2', run: slowRun('a2') })
+      await sleep(10)
+      const full = await q16.submit({ userKey: 'a3', run: slowRun('a3') })
+      cases.push({
+        name: '队满时说清前面还有几个',
+        pass:
+          full.ok === false &&
+          full.code === 'queue-full' &&
+          /前面还有 2 个/.test(full.error) &&
+          full.data?.ahead === 2,
+        got: full.error,
+      })
+      await Promise.all([p1, p2])
+
+      // 16.2 轮到了要打一声招呼（onTurn），带上等多久、当时前面几个
+      const q17 = createQueue({ cfg: { draw: { queue: { concurrency: 1 } } }, quotaFile: false })
+      const turns = []
+      const t1 = q17.submit({ userKey: 'b1', run: slowRun('b1') })
+      await sleep(10)
+      const t2 = q17.submit({
+        userKey: 'b2',
+        run: slowRun('b2'),
+        onTurn: (info) => turns.push(info),
+      })
+      const t3 = q17.submit({
+        userKey: 'b3',
+        run: slowRun('b3'),
+        onTurn: () => {
+          throw new Error('通知坏了')
+        },
+      })
+      const outs = await Promise.all([t1, t2, t3])
+      cases.push({
+        name: '排队的人开画时会收到「轮到你了」',
+        pass:
+          turns.length === 1 &&
+          turns[0].userKey === 'b2' &&
+          turns[0].aheadBefore === 1 &&
+          Number.isFinite(turns[0].waitedMs),
+        got: JSON.stringify(turns),
+      })
+      cases.push({
+        name: '通知抛错不影响出图',
+        pass: outs[0]?.tag === 'b1' && outs[1]?.tag === 'b2' && outs[2]?.tag === 'b3',
+        got: JSON.stringify(outs.map((o) => o?.tag)),
+      })
+
+      // 16.3 取消：排着的撤得掉，正在画的撤不掉
+      const q18 = createQueue({ cfg: { draw: { queue: { concurrency: 1 } } }, quotaFile: false })
+      const r1 = q18.submit({ userKey: 'c1', run: slowRun('ran') })
+      await sleep(10)
+      const r2 = q18.submit({ userKey: 'c2', run: slowRun('ran2') })
+      await sleep(5)
+      const c2 = q18.cancel({ userKey: 'c2' })
+      const r2out = await r2
+      const r1out = await r1
+      cases.push({
+        name: '取消能撤掉排着的',
+        pass: c2.data?.cancelled === 1 && r2out.ok === false && r2out.code === 'cancelled',
+        got: JSON.stringify(r2out),
+      })
+      cases.push({
+        name: '正在画的不被取消（画完照常返回）',
+        pass: r1out?.tag === 'ran',
+        got: JSON.stringify(r1out),
+      })
+
+      // 16.4 只撤自己的：别人的排队照跑
+      const q19 = createQueue({ cfg: { draw: { queue: { concurrency: 1 } } }, quotaFile: false })
+      const s1 = q19.submit({ userKey: 'd0', run: slowRun('d0') })
+      await sleep(10)
+      const s2 = q19.submit({ userKey: 'd1', run: slowRun('d1') })
+      const s3 = q19.submit({ userKey: 'd2', run: slowRun('d2') })
+      await sleep(5)
+      const c19 = q19.cancel({ userKey: 'd1' })
+      const [o2, o3] = await Promise.all([s2, s3])
+      await s1
+      cases.push({
+        name: '只撤自己的（别人照画）',
+        pass: c19.data?.cancelled === 1 && o2?.code === 'cancelled' && o3?.tag === 'd2',
+        got: JSON.stringify([o2, o3]),
+      })
+
+      // 16.5 共享队列：同一个实例才有真排队，且模块级 cancel 扫得到
+      resetShared()
+      const beforeStart = status()
+      const cfg20 = { draw: { queue: { concurrency: 1 } } }
+      const g1 = getQueue({ cfg: cfg20, quotaFile: false })
+      const g2 = getQueue({ cfg: cfg20 })
+      cases.push({ name: '没起过时如实报 started:false', pass: beforeStart.started === false })
+      cases.push({
+        name: '共享队列是同一个实例（排队才真的生效）',
+        pass: g1 === g2 && status().started === true,
+        got: JSON.stringify(status()),
+      })
+      const sp1 = g1.submit({ userKey: 'e1', run: slowRun('e1') })
+      await sleep(10)
+      const sp2 = g1.submit({ userKey: 'e2', run: slowRun('e2') })
+      await sleep(5)
+      cases.push({
+        name: '共享队列里扫得到排着的（#取消 的前提）',
+        pass: list().length === 1 && list()[0].userKey === 'e2',
+        got: JSON.stringify(list()),
+      })
+      const sc = cancel({ userKey: 'e2' })
+      cases.push({
+        name: '模块级 cancel 能撤共享队列里的',
+        pass: sc.data?.cancelled === 1,
+        got: JSON.stringify(sc),
+      })
+      await Promise.all([sp1, sp2])
+      resetShared()
     }
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }

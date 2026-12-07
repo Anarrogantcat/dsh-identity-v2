@@ -226,9 +226,43 @@ export function countOf(text) {
 async function replyDrawInBackground(ev, opts = {}) {
   void audit('draw.queued', { scope: ev.scope, target: opts.target ?? 'none', eventClass: 'decision' })
   const count = Math.max(1, Math.min(3, Number(opts.count) || 1))
+  /**
+   * 「轮到你了」只喊一次。
+   *
+   * 为什么要喊：现在人看到的是「好，我去画。」然后**沉默**到图出来
+   * （20~60 秒）；排在别人后面时这沉默可能是几分钟 —— 那看起来就是丢了。
+   * 轮到时说一句，等待就变成可解释的。
+   *
+   * 为什么不按张喊：一次「画 2 张」是第一张到队头就接着画第二张，
+   * 中间再喊一次只是噪音。
+   */
+  let greeted = false
+  const onTurn = (info) => {
+    if (greeted) return
+    greeted = true
+    const ahead = Number(info?.aheadBefore) || 0
+    const text = ahead > 0 ? `轮到你了，前面 ${ahead} 张画完了，这就画。` : '轮到你了，这就画。'
+    if (typeof opts.deliver !== 'function') {
+      // 没有出口时如实记一笔，不假装发出去了
+      void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
+      return
+    }
+    try {
+      const r = opts.deliver({ text, media: [] }, ev)
+      if (r && typeof r.then === 'function') r.catch(() => {})
+    } catch {
+      /* 发送失败由 deliver 自己记账 */
+    }
+  }
   const task = (async () => {
     for (let i = 0; i < count; i += 1) {
-      const out = await runDraw(ev, { cfg: opts.cfg, at: opts.at, target: opts.target, draw: opts.draw })
+      const out = await runDraw(ev, {
+        cfg: opts.cfg,
+        at: opts.at,
+        target: opts.target,
+        draw: opts.draw,
+        onTurn,
+      })
       if (!out?.ok || !out.data) {
         // 失败也要有下文：她刚说完「我去画」，用户不能只等到沉默。
         // 把 stage 对应的人话发回去；没有出口时记 drop，不假装发出了。
@@ -330,6 +364,8 @@ async function runDraw(ev, opts = {}) {
       groupKey,
       seed,
       media: Array.isArray(ev.media) ? ev.media : undefined,
+      // 「轮到你了」的通知一路上传：mind 决定说什么，队列决定什么时候说
+      onTurn: typeof opts.onTurn === 'function' ? opts.onTurn : undefined,
       // 排队/忙闲/ComfyUI 都由 draw 内部按配置构造
     })
   } catch (err) {
@@ -354,8 +390,12 @@ async function runDraw(ev, opts = {}) {
       error: r?.error ?? '出图失败',
       data: {
         stage,
-        // 给用户看的那句：一句人话，说哪段坏了
-        say: DRAW_FAIL_LINE[stage] ?? '出图没成。',
+        // 给用户看的那句：一句人话，说哪段坏了。
+        //
+        // 排队层（stage==='queue'）的报错**本身就是人话、还带数字**
+        //（「前面还有 2 个」「今天已经画了 20 张」「这张不画了（已取消）」），
+        // 照搬比查表准；查表那句只是没有具体数字时的兜底。
+        say: (stage === 'queue' && r?.error ? String(r.error) : DRAW_FAIL_LINE[stage]) ?? '出图没成。',
         // 给要排查的人的那句：原因 + 怎么改。
         // 两句分开是有意的 —— 用户不需要知道 dependency_cycle 是什么，
         // 但主人需要知道该去动哪个文件。
