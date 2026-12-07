@@ -576,13 +576,63 @@ export function mountRoutes(ctx, opts = {}) {
  *   2 用回执（echo）确认真的发出去了，不靠"调用没报错"就当成功
  *   3 回执失败要说出来，不能静默
  */
+/**
+ * 把一条回复真正发回去（组消息段/降级/审计都在这）。
+ *
+ * handleOne 用它发「即时回复」；mind 的画图转后台也用它发「稍后那条带图的回复」——
+ * 两条路径必须是同一个出口，否则降级/审计/回执口径迟早分叉。
+ */
+async function sendOut(ev, data) {
+  const logger = ctxLogger
+  const link = activeLink
+  if (!link || typeof link.send !== 'function') {
+    logger?.error?.('[identity] 有回复但没有可用连接，发不出去')
+    return { ok: false, code: 'no-link' }
+  }
+
+  const m = /^(group|dm):(.+)$/.exec(String(ev.scope ?? ''))
+  if (!m) {
+    logger?.warn?.('[identity] scope 拆不开，不知道发到哪：', ev.scope)
+    return { ok: false, code: 'bad-scope' }
+  }
+  const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
+
+  // 出站前按通道能力降级（v12 G8）：这条通道不会念语音、发不了图，
+  // 就把那部分换成一句人话，而不是让整条回复在 send 里失败。
+  const dg = degrade(data, capsOf(ev))
+  if (dg.dropped.length) {
+    void audit('reply.degraded', {
+      scope: ev.scope,
+      channel: ev.channel ?? '',
+      dropped: dg.dropped.join(','),
+      eventClass: 'noise',
+    })
+  }
+
+  const sent = await link.send(dg.reply, where)
+  if (!sent?.ok) {
+    logger?.error?.('[identity] 发送失败：', sent?.code, sent?.error)
+    void audit('reply.fail', {
+      scope: ev.scope,
+      code: sent?.code ?? 'unknown',
+      error: String(sent?.error ?? '').slice(0, 120),
+      eventClass: 'decision',
+    })
+  }
+  return sent
+}
+
 async function handleOne(ev) {
   const logger = ctxLogger
   try {
     const { handle } = await import('./core/mind.js')
     // actor 交给命令层：撤回/禁言/名册这些得真调 OneBot。
     // core 不 import channels，只收一个"长得像连接"的对象。
-    const r = await handle(ev, { actor: activeLink })
+    // deliver 交给画图转后台（v12 §8.4）：画完以后用同一个出口发带图的那条。
+    const r = await handle(ev, {
+      actor: activeLink,
+      deliver: (data, e) => sendOut(e ?? ev, data),
+    })
 
     // data 为 null 是合法的「不说话」：被白名单拦、意图判断为不回、空回复
     if (!r?.ok) {
@@ -592,41 +642,7 @@ async function handleOne(ev) {
     if (r.data == null) return
 
     // 发回去。通道层负责组消息段（图/语音/文字）。
-    const link = activeLink
-    if (!link || typeof link.send !== 'function') {
-      logger?.error?.('[identity] 有回复但没有可用连接，发不出去')
-      return
-    }
-
-    const m = /^(group|dm):(.+)$/.exec(String(ev.scope ?? ''))
-    if (!m) {
-      logger?.warn?.('[identity] scope 拆不开，不知道发到哪：', ev.scope)
-      return
-    }
-    const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
-
-    // 出站前按通道能力降级（v12 G8）：这条通道不会念语音、发不了图，
-    // 就把那部分换成一句人话，而不是让整条回复在 send 里失败。
-    const dg = degrade(r.data, capsOf(ev))
-    if (dg.dropped.length) {
-      void audit('reply.degraded', {
-        scope: ev.scope,
-        channel: ev.channel ?? '',
-        dropped: dg.dropped.join(','),
-        eventClass: 'noise',
-      })
-    }
-
-    const sent = await link.send(dg.reply, where)
-    if (!sent?.ok) {
-      logger?.error?.('[identity] 发送失败：', sent?.code, sent?.error)
-      void audit('reply.fail', {
-        scope: ev.scope,
-        code: sent?.code ?? 'unknown',
-        error: String(sent?.error ?? '').slice(0, 120),
-        eventClass: 'decision',
-      })
-    }
+    await sendOut(ev, r.data)
   } catch (err) {
     // 处理一条消息炸了，不许把 WS 连接带崩 —— 下一条还得收
     logger?.error?.('[identity] 处理消息抛错：', String(err?.message ?? err))

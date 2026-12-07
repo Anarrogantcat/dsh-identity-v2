@@ -1086,7 +1086,7 @@ export async function stage7Test() {
 
     // ---- effort ----
     const eu = effort.selfTest()
-    all = line(eu.ok, 'effort 模块 11 条单元自检') && all
+    all = line(eu.ok, 'effort 模块 17 条单元自检') && all
 
     all = line(effort.EFFORTS.length === 4, '枚举正好四档', effort.EFFORTS.join('/')) && all
     all = line(!effort.EFFORTS.includes('medium'), '枚举里没有 medium') && all
@@ -1098,7 +1098,8 @@ export async function stage7Test() {
     all = line(badCfg.ok === false, '配置写 medium 直接报错', badCfg.error?.slice(0, 30)) && all
 
     // 场景映射
-    all = line(effort.resolveEffort({ cfg: {}, scene: 'chat' }).effort === 'low', 'chat → low') && all
+    all = line(effort.resolveEffort({ cfg: {}, scene: 'group' }).effort === 'high', 'group → high') && all
+    all = line(effort.resolveEffort({ cfg: {}, scene: 'c2c' }).effort === 'high', 'c2c → high') && all
     all = line(effort.resolveEffort({ cfg: {}, scene: 'web' }).effort === 'high', 'web → high') && all
     all = line(effort.resolveEffort({ cfg: {}, scene: 'critical' }).effort === 'max', 'critical → max') && all
 
@@ -2282,30 +2283,38 @@ export async function stage15Test() {
       all = line(intent.isDrawRequest(t).data.draw === false, `「${t}」是评价，不画`) && all
     }
 
-    /* ---- 5 mind 真的走生图：没配工作流时 stage=workflow ---- */
+    /* ---- 5 mind 真的走生图：先回话，失败时后台把原因回给用户 ---- */
     {
+      let delivered = null
       const r = await mind.handle(
         { scope: 'group:1', channel: 'fake', text: '画你', who: 'u1', mentionsMe: true },
-        { cfg: openCfg({ draw: { enabled: true } }) },
+        { cfg: openCfg({ draw: { enabled: true } }), deliver: (d) => { delivered = d } },
       )
-      // 没配工作流 → 应该在 workflow 这一环明确失败，而不是走聊天
-      all = line(r.ok === false, '「画你」走生图链路（不是聊天）', JSON.stringify(r).slice(0, 80)) && all
+      // 阶段 8（v12 §8.4）：画图转后台，先回一句「我去画」，不能同步卡在生图上
       all = line(
-        r.data?.stage === 'workflow' || r.data?.stage === 'client' || r.data?.stage === 'gate',
-        '失败时带明确 stage',
-        r.data?.stage,
+        r.ok === true && /我去画/.test(String(r.data?.text ?? '')),
+        '「画你」立即回话并走生图链路（不是同步卡在生图）',
+        JSON.stringify(r?.data ?? r).slice(0, 80),
       ) && all
-      all = line(typeof r.data?.say === 'string' && r.data.say.length > 0, '给用户的那句话也有', r.data?.say)
+      // 没配工作流 → 后台在 workflow 这一环失败，失败原因要 deliver 回来
+      for (let i = 0; i < 40 && !delivered; i++) await new Promise((res) => setTimeout(res, 50))
+      all = line(
+        !!delivered && typeof delivered.text === 'string' && delivered.text.length > 0,
+        '生图失败也把原因回给用户（不是说完就没下文）',
+        JSON.stringify(delivered).slice(0, 80),
+      ) && all
     }
 
-    /* ---- 6 生图关掉时明确拒绝 ---- */
+    /* ---- 6 生图关掉时明确拒绝（后台把拒绝原因发回来） ---- */
     {
+      let denied = null
       const r = await mind.handle(
         { scope: 'group:1', channel: 'fake', text: '画你', who: 'u1', mentionsMe: true },
-        { cfg: openCfg({ draw: { enabled: false } }) },
+        { cfg: openCfg({ draw: { enabled: false } }), deliver: (d) => { denied = d } },
       )
-      all = line(r.ok === false && r.data?.stage === 'gate', '生图关着时 stage=gate', r.data?.stage) && all
-      all = line(/不画图/.test(r.data?.say ?? ''), '拒绝时说清是关着的', r.data?.say) && all
+      all = line(r.ok === true && /我去画/.test(String(r.data?.text ?? '')), '生图关着时也先回话（回话与出图解耦）') && all
+      for (let i = 0; i < 40 && !denied; i++) await new Promise((res) => setTimeout(res, 50))
+      all = line(/不画图/.test(denied?.text ?? ''), '拒绝时说清是关着的', denied?.text)
     }
 
     /* ---- 7 普通聊天没被打坏 ---- */
@@ -3035,7 +3044,8 @@ export async function stage22Test() {
     {
       const { readFile } = await import('node:fs/promises')
       const src = await readFile(new URL('../core/mind.js', import.meta.url), 'utf8')
-      all = line(/d\.bytes\s*\n?\s*\?\s*\[/.test(src) || /d\.primary\?\.filename\s*&&\s*d\.bytes/.test(src), 'media 只在真有字节时才带图') && all
+      // 阶段 8：媒体路径优先用 saved.path（通道发图要本地路径），但字节守卫必须在
+      all = line(/d\.bytes\s*&&/.test(src) && /localPath\s*\|\|\s*d\.primary\?\.filename/.test(src), 'media 只在真有字节时才带图（saved.path 优先）') && all
     }
   } finally {
     await h.cleanup()
@@ -6764,6 +6774,164 @@ async function stage48Test() {
   return all
 }
 
+/* ---------------- 阶段 49：模型层（effort 默认 high / 工具循环 / 预算 / 画图转后台） ---------------- */
+
+async function stage49Test() {
+  let all = true
+  console.log('\n[阶段 49] 模型层：effort 默认 high、工具循环 ≤4 轮、25s 预算、画图转后台、面板回读')
+
+  const effort = await import('../llm/effort.js')
+  const settings = await import('../core/settings.js')
+  const { DEFAULTS } = await import('../core/infra/config.js')
+  const reply = await import('../core/reply.js')
+  const mind = await import('../core/mind.js')
+  const llm = await import('../llm/index.js')
+  const dash = await import('../core/dashboard.js')
+
+  // ---- A: effort 默认 high + 面板回读 ----
+  all = line(DEFAULTS.llm.reasoningEffort === 'high', 'A1 配置默认 effort=high') && all
+  all = line(effort.DEFAULT_EFFORT === 'high', 'A2 默认档 = high（不是 low）') && all
+  all = line(effort.resolveEffort({ cfg: {}, scene: 'group' }).effort === 'high', 'A3 群聊 → high') && all
+  all = line(effort.resolveEffort({ cfg: {}, scene: 'c2c' }).effort === 'high', 'A4 私聊 → high') && all
+  const efItem = settings.describe(DEFAULTS).find((x) => x.id === 'llm.reasoningEffort')
+  all = line(
+    efItem?.defaultValue === 'high' && (efItem?.options ?? []).join('/') === 'auto/off/low/high/max',
+    'A5 设置页默认 high、选项 = auto + 四档白名单',
+    JSON.stringify({ d: efItem?.defaultValue, o: efItem?.options }),
+  ) && all
+  const dashRes = await dash.dashboardSummary({ cfg: DEFAULTS, now: 1 })
+  all = line(
+    dashRes.ok && dashRes.data.llm?.effort === 'high' && dashRes.data.llm?.effortSource === 'config',
+    'A6 面板回读生效值 effort=high（不是只读配置文本）',
+    JSON.stringify(dashRes.data?.llm),
+  ) && all
+
+  // ---- B: 工具循环（3 轮工具 + 第 4 轮收口） ----
+  const calls = []
+  let round = 0
+  const fakeLlm = {
+    name: 'fake',
+    async generate(o) {
+      calls.push(JSON.parse(JSON.stringify(o)))
+      round += 1
+      if (round <= 3) {
+        return {
+          ok: true,
+          data: {
+            text: '',
+            reasoning: `想第 ${round} 步`,
+            toolCalls: [{ id: `c${round}`, name: 'lookup', arguments: JSON.stringify({ q: round }) }],
+          },
+        }
+      }
+      return { ok: true, data: { text: '答案是四十二', reasoning: '', toolCalls: [] } }
+    },
+  }
+  const ran = []
+  const r = await reply.compose({
+    ev: { scope: 'group:tool', text: '算一下', channel: 'qq', at: 1 },
+    cfg: {},
+    persona: '人设',
+    llm: fakeLlm,
+    tools: [{ name: 'lookup', description: '查', parameters: { type: 'object', properties: {} } }],
+    toolRunner: async (name, args) => {
+      ran.push([name, args])
+      return { ok: true, data: { v: args.q } }
+    },
+  })
+  all = line(r?.text === '答案是四十二', 'B1 第 4 轮拿到最终答案', JSON.stringify(r)) && all
+  all = line(calls.length === 4, `B2 工具连跑 3 轮、共 4 次模型调用（实际 ${calls.length}）`) && all
+  all = line(calls[0].tools?.length === 1, 'B3 第 1 轮带工具清单') && all
+  const m2 = calls[1].messages ?? []
+  const asst = m2.find((x) => x.role === 'assistant')
+  const toolMsg = m2.find((x) => x.role === 'tool')
+  all = line(
+    !!asst && asst.content.some((b) => b.type === 'reasoning') && asst.content.some((b) => b.type === 'tool-call'),
+    'B4 第 2 轮带上一轮的 reasoning 与 tool-call',
+  ) && all
+  all = line(
+    !!toolMsg && toolMsg.toolCallId === 'c1' && toolMsg.content?.[0]?.type === 'text',
+    'B5 第 2 轮带工具结果（按 toolCallId 对齐）',
+  ) && all
+  all = line(ran.length === 3 && ran[0][0] === 'lookup', `B6 工具真的执行了 ${ran.length} 次`) && all
+
+  // 永远要工具 → 4 轮硬停，不无限转
+  let n = 0
+  const loopLlm = {
+    name: 'loop',
+    async generate() {
+      n += 1
+      return { ok: true, data: { text: '', reasoning: '', toolCalls: [{ id: `z${n}`, name: 'lookup', arguments: '{}' }] } }
+    },
+  }
+  const r2 = await reply.compose({
+    ev: { scope: 'group:tool', text: 'x' },
+    cfg: {},
+    llm: loopLlm,
+    tools: [{ name: 'lookup' }],
+    toolRunner: async () => ({ ok: true, data: {} }),
+  })
+  all = line(n === 4 && /再理理/.test(String(r2?.text)) && r2?.loopReason === 'tool-loop', `B7 4 轮硬停不无限转（调了 ${n} 次）`, JSON.stringify(r2)) && all
+
+  // ---- C: 25 秒预算（真计时，不是写死常量） ----
+  const seen = []
+  const slowLlm = {
+    name: 'slow',
+    async generate(o) {
+      seen.push(o.timeoutMs)
+      await new Promise((res) => setTimeout(res, 3))
+      return { ok: true, data: { text: '好', effort: 'high', ms: 3 } }
+    },
+  }
+  await reply.compose({ ev: { scope: 'group:tool', text: 'x' }, cfg: {}, llm: slowLlm, timeoutMs: 1234 })
+  all = line(seen[0] === 1234, 'C1 compose 把剩余预算带给模型（timeoutMs）') && all
+
+  const tmo = await llm.generate({
+    user: 'x',
+    cfg: { llm: { timeoutMs: 5000 } },
+    transport: {
+      chat: async () => {
+        await new Promise((res) => setTimeout(res, 120))
+        return { text: '晚' }
+      },
+    },
+    timeoutMs: 20,
+  })
+  all = line(tmo.ok === false && tmo.code === 'timeout', 'C2 单次模型调用按剩余预算超时（不是等满 15s 档）', `ok=${tmo.ok} code=${tmo.code}`) && all
+
+  // ---- D: 画图转后台（立即回话，画完 deliver） ----
+  let delivered = null
+  const fakeReply = { async compose() { return { text: '在的', model: 'fake' } } }
+  const fakeDraw = async () => {
+    await new Promise((res) => setTimeout(res, 60))
+    return { ok: true, data: { primary: { filename: 'draw-x.png' }, bytes: new Uint8Array([1]), files: [], seed: 1, scene: 'group' } }
+  }
+  mind.install({ reply: fakeReply, draw: fakeDraw })
+  const t0 = Date.now()
+  const r3 = await mind.handle(
+    { source: 'chat', channel: 'qq', scope: 'group:49', who: 'boss', text: '画个猫', mentionsMe: true },
+    { cfg: { roles: { owners: [] }, scope: { groups: ['49'], dmUsers: [] }, llm: {} }, deliver: (d) => { delivered = d } },
+  )
+  const elapsed = Date.now() - t0
+  all = line(r3?.ok === true && elapsed < 1000, `D1 画图请求立即回话（${elapsed}ms，不等画完）`, JSON.stringify(r3?.data ?? r3)) && all
+  all = line(/我去画/.test(String(r3?.data?.text ?? '')), 'D2 先回一句「我去画」', String(r3?.data?.text)) && all
+  await new Promise((res) => setTimeout(res, 250))
+  all = line(!!delivered && Array.isArray(delivered.media) && delivered.media[0]?.type === 'image', 'D3 后台画完把图 deliver 出去（媒体 type=image）', JSON.stringify(delivered)) && all
+
+  // 预算余量：非画图请求 compose 拿得到
+  const seenAgain = []
+  mind.install({ reply: { async compose(o) { seenAgain.push(o.timeoutMs); return { text: '在的' } } } })
+  await mind.handle(
+    { source: 'chat', channel: 'qq', scope: 'group:49', who: 'boss', text: '在吗', mentionsMe: true },
+    { cfg: { roles: { owners: [] }, scope: { groups: ['49'], dmUsers: [] }, llm: {} } },
+  )
+  all = line(seenAgain[0] > 0 && seenAgain[0] <= 25_000, `D4 compose 拿到预算余量（${seenAgain[0]}ms）`) && all
+
+  if (all) console.log('[汇总] 阶段 49 全部通过')
+  else console.log('[汇总] 阶段 49 有不通过项')
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -6869,6 +7037,8 @@ const mode = process.argv.includes('--smoke')
                                               ? 'stage47'
                                               : process.argv.includes('--stage48')
                                                 ? 'stage48'
+                                                : process.argv.includes('--stage49')
+                                                  ? 'stage49'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6919,6 +7089,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage46') ok = (await stage46Test()) && ok
   if (mode === 'stage47') ok = (await stage47Test()) && ok
   if (mode === 'stage48') ok = (await stage48Test()) && ok
+  if (mode === 'stage49') ok = (await stage49Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

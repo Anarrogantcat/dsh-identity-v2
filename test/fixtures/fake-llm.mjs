@@ -13,7 +13,7 @@
  * 假模型（单次调用）。返回结构与真 generate 逐字段对齐。
  *
  * @param {{system?:string, user?:string, ev?:object}} req
- * @returns {Promise<{ok:true, data:{text:string, reasoning:string, model:string, effort:string, ms:number}}>}
+ * @returns {Promise<{ok:true, data:{text:string, reasoning:string, model:string, effort:string, ms:number, toolCalls:any[], finish:string}}>}
  */
 export async function fakeGenerate(req = {}) {
   const user = String(req?.user ?? '')
@@ -26,6 +26,9 @@ export async function fakeGenerate(req = {}) {
       model: 'fake',
       effort: 'low',
       ms: 1,
+      // 阶段 8：工具调用与结束原因也进了真返回，假模型同步带空数组/空串。
+      toolCalls: [],
+      finish: '',
     },
   }
 }
@@ -45,7 +48,15 @@ export async function fakeGenerateFail(code = 'timeout') {
 export function fakeLlm() {
   return { name: 'fake-llm', async generate(req) {
     const r = await fakeGenerate(req)
-    return { text: r.data.text, reasoning: r.data.reasoning, effort: r.data.effort, ms: r.data.ms }
+    // 与 createLlm 同形状：工具字段也带出去（阶段 8）
+    return {
+      text: r.data.text,
+      reasoning: r.data.reasoning,
+      effort: r.data.effort,
+      ms: r.data.ms,
+      toolCalls: r.data.toolCalls ?? [],
+      finish: r.data.finish ?? '',
+    }
   } }
 }
 
@@ -56,4 +67,4 @@ export function fakeRawLlm() {
 
 /** G4 用的字段清单（两边都从各自实现里读，这里只声明该有的集合） */
 export const GENERATE_RESULT_FIELDS = ['ok']
-export const GENERATE_DATA_FIELDS = ['text', 'reasoning', 'model', 'effort', 'ms']
+export const GENERATE_DATA_FIELDS = ['text', 'reasoning', 'model', 'effort', 'ms', 'toolCalls', 'finish']

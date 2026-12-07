@@ -103,6 +103,10 @@ export async function dashboardSummary(opts = {}) {
     safe('values.tendency', () => valuesMod?.tendencyOf?.('honesty_vs_kindness'), null),
   ])
 
+  // 模型卡（S8）：显示的必须是**生效档位**，不是配置里那串字。
+  // 「设置里选了 high，实际跑的是 low」这类事，只有把生效值摊开才看得见（M4）。
+  const llmCardRes = await safe('llm', () => llmCard({ cfg }), null)
+
   /* ---- 状态卡 ---- */
   const seven = m?.data?.seven ?? m?.seven ?? null
   const needs = m?.data?.needs ?? m?.needs ?? null
@@ -243,6 +247,7 @@ export async function dashboardSummary(opts = {}) {
     draw,
     voice,
     channel,
+    llm: llmCardRes,
     ticks,
     // 审计卡：事件登记了多少类、日志读不读得到（面板据此显示「未接审计」）
     audit: {
@@ -272,6 +277,7 @@ export async function dashboardSummary(opts = {}) {
       draw: draw != null && !draw.__error,
       voice: voice != null && !voice.__error,
       channel: channel != null && !channel.__error,
+      llm: llmCardRes != null && !llmCardRes.__error,
       ticks: Array.isArray(ticks),
     },
   }
@@ -338,6 +344,24 @@ async function voiceCard() {
     silk: d.silk === true,
     model: String(d.model ?? ''),
     sampleRate: Number(d.sampleRate) || null,
+    ok: true,
+  }
+}
+
+/** 模型卡：provider/model + 生效档位（不是配置文本）+ 传输方式 */
+async function llmCard({ cfg }) {
+  const e = await import('../llm/effort.js').catch(() => null)
+  const l = cfg?.llm ?? {}
+  const configured = String(l.reasoningEffort ?? '').trim()
+  // 群聊是主场景；配置为空时看分档表给的生效值，这正是 M4 要回读的东西
+  const eff = e?.resolveEffort ? e.resolveEffort({ cfg, scene: 'group' }) : null
+  return {
+    provider: String(l.provider ?? ''),
+    model: String(l.model ?? ''),
+    configured: configured || 'auto',
+    effort: eff?.ok ? eff.effort : null,
+    effortSource: eff?.ok ? eff.source : null,
+    transport: String(l.transport ?? 'host'),
     ok: true,
   }
 }

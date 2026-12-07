@@ -14,6 +14,8 @@
  *     真正的门在这里 —— 谁都能直接 PUT 一个越界的 JSON。
  */
 import { DEFAULTS } from './infra/config.js'
+// 档位白名单只认 llm/effort.js 那一份：设置页另抄一份，迟早一边改一边漏（G44）。
+import { EFFORTS } from '../llm/effort.js'
 
 /**
  * 字段类型
@@ -150,10 +152,10 @@ export const SCHEMA = Object.freeze([
     group: 'chat',
     type: 'enum',
     label: '思考强度',
-    hint: '宿主只认这四档。选「按场景自动」就交给分档表：闲聊 low、查资料 high',
+    hint: '宿主只认这四档，默认 high。选「按场景自动」就交给分档表：群聊/私聊/web 走 high，纯转发 off',
     // auto = 不覆盖，按 effort.js 的 SCENE_EFFORT 走。
     // 空串不能直接当选项：界面上没法选「空」，也看不出那是什么意思。
-    options: ['auto', 'off', 'low', 'high', 'max'],
+    options: ['auto', ...EFFORTS],
     // 存盘时空串是合法值（= 按场景走），校验时要认，不能判非法
     emptyMeans: 'auto',
   },

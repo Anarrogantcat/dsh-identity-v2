@@ -33,6 +33,8 @@ import * as commands from './commands.js'
 import * as vitality from './vitality.js'
 import { isDrawRequest } from './intent.js'
 import { topicOf } from './topic.js'
+import { BUDGET_MS } from './weights.js'
+import * as registry from './registry.js'
 
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
@@ -193,6 +195,81 @@ const DRAW_FAIL_LINE = {
  * @param {object} ev
  * @param {{cfg:object, at:number, target?:string}} opts
  */
+/**
+ * 画图请求：立刻回一句，图在后台画（v12 §8.4 R1/R2）。
+ *
+ * 为什么必须拆开：画一张图 20~60 秒，而「回一句话」的预算是 25 秒。
+ * 画图卡在回复链路上，结果是「她一直不回」——用户看到的是失联，不是出图。
+ * 画完以后走 opts.deliver（接线层注入的发送函数）把另一条带图的回复发出去。
+ * 没有 deliver（比如测试/无连接）时记 draw.dropped，绝不假装发出去了。
+ */
+async function replyDrawInBackground(ev, opts = {}) {
+  void audit('draw.queued', { scope: ev.scope, target: opts.target ?? 'none', eventClass: 'decision' })
+  const task = runDraw(ev, { cfg: opts.cfg, at: opts.at, target: opts.target, draw: opts.draw })
+    .then((out) => {
+      if (!out?.ok || !out.data) {
+        // 失败也要有下文：她刚说完「我去画」，用户不能只等到沉默。
+        // 把 stage 对应的人话发回去；没有出口时记 drop，不假装发出了。
+        const say = String(out?.data?.say ?? '')
+        if (say && typeof opts.deliver === 'function') {
+          try {
+            const r = opts.deliver({ text: say, media: [] }, ev)
+            if (r && typeof r.then === 'function') r.catch(() => {})
+          } catch {
+            /* 发送失败由 deliver 自己记账 */
+          }
+        } else if (say) {
+          void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
+        }
+        return
+      }
+      if (typeof opts.deliver === 'function') {
+        try {
+          const r = opts.deliver(out.data, ev)
+          if (r && typeof r.then === 'function') r.catch(() => {})
+        } catch {
+          /* 发送失败由 deliver 自己记账 */
+        }
+      } else {
+        void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
+      }
+    })
+    .catch((err) => {
+      void audit('draw.fail', { stage: 'background', error: String(err?.message ?? err), eventClass: 'decision' })
+    })
+  // 明确不 await：这就是「转后台」本身
+  void task
+
+  const quick = makeReply({ text: '好，我去画。' })
+  return { ok: true, data: quick.ok ? quick.data : null }
+}
+
+/**
+ * 工具执行器：只执行配置里明确放行的能力（v12 §8.3 M1）。
+ *
+ * 默认 allowedTools 为空 = 不给她任何工具：机制在、默认关着，
+ * 不因为「接了模型」就悄悄获得执行能力。要开哪些，写进 cfg.llm.allowedTools。
+ */
+function toolRunnerFor(cfg) {
+  const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === 'string' && x) : []
+  if (!allowed.length) return null
+  return async (name, args) => {
+    if (!allowed.includes(name)) throw new Error(`工具没放行：${name}`)
+    const r = await registry.runCapability(name, { params: args ?? {} }, { cfg })
+    return r
+  }
+}
+
+/** 给她看的工具清单（ToolSchema 形状，v12 §8.3）。默认空 = 不给工具。 */
+function toolsFor(cfg) {
+  const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === 'string' && x) : []
+  if (!allowed.length) return null
+  return registry
+    .listCapabilities()
+    .filter((c) => allowed.includes(c.id))
+    .map((c) => ({ name: c.id, description: c.provider ? `${c.id}（${c.provider}）` : String(c.id), parameters: { type: 'object', properties: {} } }))
+}
+
 async function runDraw(ev, opts = {}) {
   const cfg = opts.cfg ?? {}
   const scene = sceneOf(ev.scope)
@@ -209,7 +286,9 @@ async function runDraw(ev, opts = {}) {
 
   let draw
   try {
-    draw = (await import('../capability/draw.js')).draw
+    // 注入优先（测试/宿主自定义），默认才是 capability/draw.js。
+    // core 不静态 import capability（§8.5/G18），注入的只是个函数。
+    draw = typeof opts.draw === 'function' ? opts.draw : (await import('../capability/draw.js')).draw
   } catch (err) {
     // 生图模块本身没装/坏了，不能把聊天也带崩
     void audit('draw.blocked', { reason: 'module', eventClass: 'decision' })
@@ -292,10 +371,13 @@ async function runDraw(ev, opts = {}) {
   const tail = []
   if (d.qualityHint) tail.push(d.qualityHint)
   if (d.fileError) tail.push('图倒是出来了，但没取回来（再发一次多半就好）。')
+  // 通道发图按本地路径发：draw 存下的 saved.path 才是真路径，
+  // primary.filename 只是 ComfyUI 的输出名（裸文件名，不是本机路径）。
+  const localPath = String(d.saved?.path ?? '')
   const replyObj = makeReply({
     text: `画好了。${tail.join('')}${d.warn ? d.warn : ''}`,
-    media: d.primary?.filename && d.bytes
-      ? [{ kind: 'image', path: d.primary.filename, bytes: d.bytes, meta: { seed: d.seed } }]
+    media: d.bytes && (localPath || d.primary?.filename)
+      ? [{ kind: 'image', path: localPath || d.primary.filename, bytes: d.bytes, meta: { seed: d.seed } }]
       : [],
   })
 
@@ -373,6 +455,10 @@ async function handleInner(raw, opts = {}) {
 
   const cfg = opts.cfg ?? (await loadConfig())
   const at = Number(opts.now) || ev.at || Date.now()
+  // v12 §8.4：25 秒是「她回一句话」的总预算（门禁/情绪/意图/组装/模型/出口全算）。
+  const t0 = Date.now()
+  const remaining = () => Math.max(1000, BUDGET_MS.total - (Date.now() - t0))
+  const modelTimeout = () => Math.min(remaining(), Number(cfg?.llm?.timeoutMs) || BUDGET_MS.model)
 
   // 1.3) relation 真算。显式给的照用；没给的按 主人 > 认得的人 > 陌生人 推。
   //      以前这里恒为 'stranger'，所以 memory 的 pinned / importance 的 owner 加分
@@ -516,7 +602,9 @@ async function handleInner(raw, opts = {}) {
   if (ev.text) {
     const d = isDrawRequest(ev.text)
     if (d.data.draw) {
-      return await runDraw(ev, { cfg, at, target: d.data.target })
+      // v12 §8.4：25 秒说的是「回一句话」的预算，画一张图要几十秒。
+      // 先回一句「我去画」，图转到后台画完再发 —— 不许把整条回复卡在生图上。
+      return replyDrawInBackground(ev, { cfg, at, target: d.data.target, draw: opts.draw ?? impl.draw, deliver: opts.deliver })
     }
   }
 
@@ -697,6 +785,10 @@ async function handleInner(raw, opts = {}) {
       traits,
       memoryLines,
       impl,
+      // v12 §8.3/§8.4：工具清单 + 单次模型时限（不超总预算余量）
+      tools: opts.tools ?? toolsFor(cfg),
+      toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
+      timeoutMs: modelTimeout(),
     })
   } catch (err) {
     void audit('reply.blocked', {
@@ -719,6 +811,17 @@ async function handleInner(raw, opts = {}) {
       error: String(draft.error),
     })
     return { ok: false, code: draft.code ?? 'error', error: String(draft.error) }
+  }
+
+  // v12 §8.4：总预算超了要留证据（不是失败，但面板/审计要能看见「这次慢了」）。
+  const elapsed = Date.now() - t0
+  if (elapsed > BUDGET_MS.total) {
+    void audit('reply.slow', {
+      scope: ev.scope,
+      ms: elapsed,
+      budget: BUDGET_MS.total,
+      eventClass: 'decision',
+    })
   }
 
   const reply = makeReply(draft ?? {})
@@ -782,6 +885,10 @@ async function handleInner(raw, opts = {}) {
           memoryLines,
           impl,
           retryHint,
+          // 重生成一样受总预算约束，不额外给满额
+          tools: opts.tools ?? toolsFor(cfg),
+          toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
+          timeoutMs: modelTimeout(),
         })
         if (again?.error) {
           void audit('reply.blocked', {

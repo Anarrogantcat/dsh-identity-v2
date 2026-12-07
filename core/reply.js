@@ -193,6 +193,31 @@ export function pickDraftMeta(draft) {
 }
 
 /**
+ * 从模型返回里取这一轮要调用的工具（v12 §8.3）。
+ * 两种形状都认（裸 {toolCalls} / {ok,data:{toolCalls}}），没有就返回空数组。
+ *
+ * @param {any} draft
+ * @returns {Array<{id?:string, name:string, arguments?:any}>}
+ */
+export function pickToolCalls(draft) {
+  const d = draft && typeof draft === 'object' && draft.data && typeof draft.data === 'object' ? draft.data : draft
+  const arr = Array.isArray(d?.toolCalls) ? d.toolCalls : []
+  return arr.filter((c) => c && typeof c.name === 'string' && c.name)
+}
+
+/** 工具参数统一成对象：模型给的是 JSON 字符串，解析失败就原样包一层。 */
+function normalizeToolArgs(raw) {
+  if (raw == null) return {}
+  if (typeof raw === 'object') return raw
+  try {
+    const v = JSON.parse(String(raw))
+    return v && typeof v === 'object' ? v : { raw: String(raw) }
+  } catch {
+    return { raw: String(raw) }
+  }
+}
+
+/**
  * 拼一条 Reply。
  *
  * 这一层**不生成内容** —— 说话的是模型（阶段 7 的 llm）。
@@ -219,29 +244,88 @@ export async function compose(opts = {}) {
   const userPrompt = retryHint ? `${retryHint}\n\n${userText}` : userText
 
   if (llm && typeof llm.generate === 'function') {
+    // 阶段 8（v12 §8.3）：工具循环。她决定用工具时，最多跑 4 轮：
+    //   第 1 轮带上工具清单；模型回 tool-call → 执行 → 把 assistant(思考+tool-call)
+    //   与 tool(结果) 回填进 messages，再问一次；直到模型不再要工具，收口回话。
+    // 工具范围由调用方（mind）给：cfg.tools.enabled + 权限表，这里不自己决定。
+    const tools = Array.isArray(opts.tools) && opts.tools.length ? opts.tools : null
+    const toolRunner = typeof opts.toolRunner === 'function' ? opts.toolRunner : null
+    const maxRounds = Math.max(1, Math.min(4, Number(opts.toolRounds) || 4))
+    const messages = [{ role: 'user', content: [{ type: 'text', text: userPrompt }] }]
     let draft
-    try {
-      draft = await llm.generate({
-        system: opts.persona ?? '',
-        user: userPrompt,
-        ev,
-      })
-    } catch (err) {
-      // 模型抛错不是「她选择不说话」，必须带出去让上游记账。
-      return { text: '', code: 'error', error: String(err?.message ?? err) }
+    let rounds = 0
+    let loopExhausted = false
+
+    for (let round = 0; round < maxRounds; round++) {
+      try {
+        draft = await llm.generate({
+          system: opts.persona ?? '',
+          user: userPrompt,
+          messages,
+          ...(tools ? { tools } : {}),
+          ...(Number(opts.timeoutMs) > 0 ? { timeoutMs: Number(opts.timeoutMs) } : {}),
+          ev,
+        })
+      } catch (err) {
+        // 模型抛错不是「她选择不说话」，必须带出去让上游记账。
+        return { text: '', code: 'error', error: String(err?.message ?? err) }
+      }
+
+      // 模型自己报了失败（quota / timeout / empty…）：不许压成空串。
+      // 空串会被当成「她选择不说话」，超时会被当成「她很冷淡」，两者都是假的。
+      if (draft && draft.ok === false) {
+        return {
+          text: '',
+          code: String(draft.code ?? 'error'),
+          error: String(draft.error ?? '模型调用失败'),
+        }
+      }
+
+      const calls = pickToolCalls(draft)
+      if (!tools || !toolRunner || !calls.length) break
+
+      rounds += 1
+      const meta = pickDraftMeta(draft)
+      const content = []
+      if (meta.reasoning) content.push({ type: 'reasoning', text: meta.reasoning })
+      const prepared = []
+      for (let i = 0; i < calls.length; i++) {
+        const call = calls[i]
+        const id = String(call.id ?? `call-${round}-${i}`)
+        const args = normalizeToolArgs(call.arguments)
+        content.push({ type: 'tool-call', id, name: String(call.name), arguments: args })
+        prepared.push({ id, name: String(call.name), args })
+      }
+      messages.push({ role: 'assistant', content })
+
+      // 工具结果逐条回填：一个 call 一条 tool 消息，靠 toolCallId 对应。
+      // 结果文本截断到 2000 字：工具可能吐出整页内容，塞回模型会超长。
+      for (const p of prepared) {
+        let resultText
+        try {
+          const r = await toolRunner(p.name, p.args, { ev, round })
+          resultText = typeof r === 'string' ? r : JSON.stringify(r ?? null)
+        } catch (err) {
+          resultText = JSON.stringify({ ok: false, error: String(err?.message ?? err) })
+        }
+        messages.push({
+          role: 'tool',
+          toolCallId: p.id,
+          content: [{ type: 'text', text: String(resultText).slice(0, 2000) }],
+        })
+      }
+
+      // 第 4 轮还在要工具：不再给，收口一句「先理一下」，别把循环拖成失联。
+      if (round === maxRounds - 1) loopExhausted = true
     }
 
-    // 模型自己报了失败（quota / timeout / empty…）：不许压成空串。
-    // 空串会被当成「她选择不说话」，超时会被当成「她很冷淡」，两者都是假的。
-    if (draft && draft.ok === false) {
-      return {
-        text: '',
-        code: String(draft.code ?? 'error'),
-        error: String(draft.error ?? '模型调用失败'),
-      }
+    // 工具循环用尽时给一句自洽的收口话，不能返回空串（空串 = 她选择沉默，会丢消息）
+    if (loopExhausted) {
+      draft = { ok: true, data: { text: '……这事我得再理理，先说到这。', reasoning: '' } }
     }
 
     const text = pickDraftText(draft)
+
     // 阶段 6（S6-b）：先预热本 scope 的口头禅候选，finish 里才能按它剥；
     // 预热失败只是退化成「不剥口头禅」，不能挡住回话。
     try {
@@ -261,6 +345,9 @@ export async function compose(opts = {}) {
       reasoning: meta.reasoning,
       effort: meta.effort,
       ms: meta.ms,
+      // 工具循环跑了几轮（0 = 没要工具）；用尽时带 loopReason 供上层审计
+      toolRounds: rounds,
+      ...(loopExhausted ? { loopReason: 'tool-loop' } : {}),
     }
   }
 

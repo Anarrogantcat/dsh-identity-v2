@@ -20,16 +20,16 @@ export const DEFAULTS = Object.freeze({
     /**
      * 全局思考强度。宿主真实枚举只有四档：off / low / high / max
      * （2026-12-04 从 app.asar 的 REASONING_EFFORTS 查到）。
-     * 留空 = 按场景走 effort.js 的分档表；填了就覆盖全部场景。
-     * 界面上的「按场景自动」写的就是 auto，存盘前会转成空串。
-     *
-     * 注意：这里原先散着 chatEffort / taskEffort / visionEffort /
-     * moodEffort / translateEffort 五个键，**没有任何代码读它们**
-     * （实测全库搜过）。死配置比没配置更坏：界面上改了没反应，
-     * 还以为是自己填错了。现在收成一个 reasoningEffort，
-     * 要按场景分档就去 effort.js 的 SCENE_EFFORT。
+     * 默认 high（v12 §8.2）：她是一条有灵魂的人，日常回话也要想清楚。
+     * 留空 = 按场景走 effort.js 的分档表（默认档也是 high）；
+     * 填了就覆盖全部场景。界面上的「按场景自动」写的就是 auto，
+     * 存盘前会转成空串。面板显示的是实际生效档位（v12 §8.2.1 M4）。
      */
-    reasoningEffort: '',
+    reasoningEffort: 'high',
+    // 注意：原先散着 chatEffort / taskEffort / visionEffort / moodEffort /
+    // translateEffort 五个键，没有任何代码读它们（全库实测）。死配置比没配置
+    // 更坏：界面上改了没反应，还以为是自己填错了。现在收成一个 reasoningEffort，
+    // 要按场景分档就去 effort.js 的 SCENE_EFFORT。
     maxTokens: 1200,
     timeoutMs: 15000,
   },

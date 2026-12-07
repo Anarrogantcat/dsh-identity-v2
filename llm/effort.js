@@ -15,22 +15,27 @@
 /** 宿主真正接受的枚举（不可扩展） */
 export const EFFORTS = Object.freeze(['off', 'low', 'high', 'max'])
 
-/** 默认档位 */
-export const DEFAULT_EFFORT = 'low'
+/**
+ * 默认档位（阶段 8 / v12 §8.2）：默认就是 high。
+ * 判据是「说错了代价多大」：她是一条有灵魂的人，日常回话也要想清楚；
+ * 只有「纯转发/贴表情」这种明确不说的场景才 off。
+ */
+export const DEFAULT_EFFORT = 'high'
 
 /**
  * 场景 → 档位。
- * 判据是「说错了代价多大」：
- *   闲聊说错无所谓 → low
- *   查资料说错要返工 → high
- *   结论性、带数字的 → max
- *   纯转发/贴表情 → off
+ * 键名必须与 `core/event.js sceneOf` 的产出一致：group / c2c / web。
+ * （早期写成 chat / dm / web，结果真实场景 group/c2c 全走默认，
+ *  分档表形同虚设 —— 这就是 G19 要抓的「设了没用」。）
+ *   群聊、私聊、web 会话 → high（默认档）
+ *   需要查证、结论性内容 → high / max
+ *   纯转发、不需要想 → off
  */
 export const SCENE_EFFORT = Object.freeze({
   /** 群聊日常搭话 */
-  chat: 'low',
+  group: 'high',
   /** 私聊 */
-  dm: 'low',
+  c2c: 'high',
   /** web 会话（对面在跟她一起做事） */
   web: 'high',
   /** 需要查证/推理 */
@@ -111,16 +116,25 @@ export function selfTest() {
   const r2 = resolveEffort({ cfg: { llm: { reasoningEffort: 'medium' } }, scene: 'chat' })
   cases.push({ name: '配置非法直接报错（不静默降级）', pass: r2.ok === false && /medium/.test(r2.error) })
 
-  // 场景映射
+  // 场景映射（键名对齐 sceneOf 的产出：group / c2c / web）
   const r3 = resolveEffort({ cfg: {}, scene: 'web' })
   cases.push({ name: 'web 场景 → high', pass: r3.ok && r3.effort === 'high' })
+
+  const r3b = resolveEffort({ cfg: {}, scene: 'group' })
+  cases.push({ name: 'group 场景 → high（默认档，不是 low）', pass: r3b.ok && r3b.effort === 'high' && r3b.source === 'scene:group' })
+
+  const r3c = resolveEffort({ cfg: {}, scene: 'c2c' })
+  cases.push({ name: 'c2c 场景 → high', pass: r3c.ok && r3c.effort === 'high' })
 
   const r4 = resolveEffort({ cfg: {}, scene: 'critical' })
   cases.push({ name: 'critical 场景 → max', pass: r4.ok && r4.effort === 'max' })
 
-  // 未知场景走默认
-  const r5 = resolveEffort({ cfg: {}, scene: 'whatever' })
-  cases.push({ name: '未知场景走默认 low', pass: r5.ok && r5.effort === 'low' && r5.source === 'default' })
+  // 没给场景（或未知场景）走默认
+  const r5 = resolveEffort({ cfg: {}, scene: '' })
+  cases.push({ name: '无场景走默认 high', pass: r5.ok && r5.effort === 'high' && r5.source === 'default' })
+
+  const r5b = resolveEffort({ cfg: {}, scene: 'whatever' })
+  cases.push({ name: '未知场景走默认 high', pass: r5b.ok && r5b.effort === 'high' && r5b.source === 'default' })
 
   // 比较
   cases.push({ name: 'rank: off<low<high<max', pass: rankOf('off') < rankOf('low') && rankOf('low') < rankOf('high') && rankOf('high') < rankOf('max') })

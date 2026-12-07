@@ -73,7 +73,8 @@ export async function generate(req = {}) {
   }
 
   // 2) effort 必须合法
-  const scene = req.ev?.scene ?? 'chat'
+  //    v12 §8.2：没给场景时走默认档（high），不能拿 'chat' 冒充场景名
+  const scene = req.ev?.scene ?? ''
   const e = resolveEffort({ cfg, scene })
   if (!e.ok) {
     void audit('llm.call', { reason: 'bad-effort', error: e.error, eventClass: 'decision' })
@@ -86,7 +87,8 @@ export async function generate(req = {}) {
   //    b. 每次调用必须用**独立 key**：同一个 key 会共享租约与熔断计数，
   //       上一次的失败会挡住下一次正常调用（这里踩过一次，五个用例连锁挂掉）
   const callKey = `llm.generate:${started}:${Math.random().toString(36).slice(2, 8)}`
-  const timeoutMs = Number(cfg?.llm?.timeoutMs) || MODEL_TIMEOUT_MS
+  // v12 §8.4：调用方（mind 的 25 秒总预算）可以收窄单次模型时限。
+  const timeoutMs = Math.max(1, Number(req.timeoutMs) || Number(cfg?.llm?.timeoutMs) || MODEL_TIMEOUT_MS)
   const out = await runTask(
     {
       key: callKey,
@@ -100,13 +102,19 @@ export async function generate(req = {}) {
       const res = await transport.chat({
         system: String(req.system ?? ''),
         user: String(req.user ?? ''),
+        // v12 §8.3：工具循环要多轮带历史（含 reasoning / tool-call / tool 结果），
+        // 只传 user 会每轮从零开始，模型永远接不上上一轮的工具结果。
+        ...(Array.isArray(req.messages) && req.messages.length ? { messages: req.messages } : {}),
+        ...(Array.isArray(req.tools) && req.tools.length ? { tools: req.tools } : {}),
+        ...(req.toolHistory ? { toolHistory: req.toolHistory } : {}),
         reasoningEffort: e.effort,
         maxTokens: Number(cfg?.llm?.maxTokens) || 800,
         // 超时也给通道一份：taskguard 的超时是兜底，通道自己先收场才不会
         // 出现「taskguard 判超时，但流的后台还在跑」这种泄漏。
         timeoutMs,
         // 方案 §4.8.3 该用没用：purpose 区分 chat/task/vision，sessionId 提缓存命中
-        purpose: req.purpose ?? scene,
+        // 场景缺省时 purpose 仍是 'chat'（effort 的「没场景」不代表聊天用途变了）
+        purpose: req.purpose ?? (scene || 'chat'),
         sessionId: req.sessionId,
         model: req.model ?? cfg?.llm?.model,
         provider: cfg?.llm?.provider,
@@ -129,8 +137,12 @@ export async function generate(req = {}) {
     return { ok: false, code: reason, error: `模型任务被跳过：${reason}` }
   }
   if (out.error) {
-    void audit('llm.call', { ok: false, effort: e.effort, reason: 'error', error: out.error, ms, eventClass: 'decision' })
-    return { ok: false, code: 'error', error: out.error }
+    // 超时是「这一轮没来得及」，不是「模型坏了」：把 code 区分出来，
+    // 否则 mind 的 25 秒预算超时会被记成 error，面板上永远看不出是超时。
+    const isTimeout = /超时|timeout/i.test(String(out.error))
+    const code = isTimeout ? 'timeout' : 'error'
+    void audit('llm.call', { ok: false, effort: e.effort, reason: code, error: out.error, ms, eventClass: 'decision' })
+    return { ok: false, code, error: out.error }
   }
 
   // 通道自己分类的失败：原样带出 code，不许一律压成 empty。
@@ -142,7 +154,10 @@ export async function generate(req = {}) {
   }
 
   const text = pickText(out.result)
-  if (!text) {
+  // v12 §8.3：工具调用轮没有正文，只有 tool-call —— 这时也算拿到了结果，
+  // 不能当「模型返回空内容」报错，否则工具循环第一轮就断了。
+  const toolCalls = Array.isArray(out.result?.toolCalls) ? out.result.toolCalls : []
+  if (!text && !toolCalls.length) {
     void audit('llm.call', { ok: false, effort: e.effort, reason: 'empty', ms, eventClass: 'decision' })
     return { ok: false, code: 'empty', error: '模型返回空内容' }
   }
@@ -156,13 +171,22 @@ export async function generate(req = {}) {
     effortSource: e.source,
     ms,
     len: text.length,
+    toolCalls: toolCalls.length,
     reasoningLen: reasoning.length,
     eventClass: 'decision',
   })
 
   return {
     ok: true,
-    data: { text, reasoning, model: req.model ?? cfg?.llm?.model ?? 'unknown', effort: e.effort, ms },
+    data: {
+      text,
+      reasoning,
+      model: req.model ?? cfg?.llm?.model ?? 'unknown',
+      effort: e.effort,
+      ms,
+      toolCalls,
+      finish: String(out.result?.finish ?? ''),
+    },
   }
 }
 
@@ -208,7 +232,15 @@ export function createLlm(opts = {}) {
       // 丢掉 code 就只剩一句「没说出话」，上游再也分不清。
       if (!r.ok) return { text: '', code: r.code, error: r.error }
       // 阶段 3.5：reasoning 也要带出去，否则接线层的 compose 永远拿不到。
-      return { text: r.data.text, reasoning: r.data.reasoning, effort: r.data.effort, ms: r.data.ms }
+      // v12 §8.3：工具调用（toolCalls）与结束原因也必须透传，工具循环靠它接棒。
+      return {
+        text: r.data.text,
+        reasoning: r.data.reasoning,
+        effort: r.data.effort,
+        ms: r.data.ms,
+        toolCalls: r.data.toolCalls ?? [],
+        finish: r.data.finish ?? '',
+      }
     },
   }
 }

@@ -94,7 +94,9 @@ export function makeEvent(input = {}) {
 
 function normalizeMedia(m) {
   if (!m || typeof m !== 'object') return { type: 'unknown', ref: String(m ?? '') }
-  const out = { type: String(m.type ?? 'unknown'), ref: String(m.ref ?? '') }
+  // draw 的 media 用 {kind:'image'}（自检/工具习惯），Event 的 media 用 type。
+  // 只认 type 会把「图」记成 unknown，outbound 的图片分支就再也走不到。
+  const out = { type: String(m.type ?? m.kind ?? 'unknown'), ref: String(m.ref ?? '') }
   // 生图/文件类媒体是「先落盘、再发路径」：协议细节留在通道层，
   // 核心只把路径带过去，通道自己决定 base64 还是 upload_file。
   if (m.path != null) out.path = String(m.path)
