@@ -4444,7 +4444,7 @@ export async function stage31Test() {
   const qq = await import('../channels/qq.js')
   const commands = await import('../core/commands.js')
 
-  const SELF = '690618714'
+  const SELF = '100000001'
 
   /* ---- 1 群全量消息 + 群名片 ---- */
   {
