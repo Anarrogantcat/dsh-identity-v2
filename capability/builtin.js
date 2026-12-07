@@ -52,6 +52,8 @@ export function capabilityEntries() {
           cfg,
           ev: params?.ev,
           scene: params?.scene ?? params?.ev?.scene,
+          // 分支由命令层选（#画 快速 … / #生图场景 …），能力层不猜
+          branch: params?.branch,
         })
         if (!r?.ok) {
           return {
@@ -60,10 +62,9 @@ export function capabilityEntries() {
             error: `画不出来：${r?.error ?? r?.diag?.say ?? '未知原因'}`,
           }
         }
-        return {
-          ok: true,
-          data: { say: r.data?.say ?? '画好了。', media: r.data?.media ?? null },
-        }
+        // 图的字节不跨能力边界（data 会被注册表原样回传，太大）：
+        // 落盘路径已经写进 data.saved.path，媒体段由命令层按那组字段拼。
+        return { ok: true, data: { say: r.data?.say ?? '画好了。', saved: r.data?.saved ?? null } }
       },
     },
     {

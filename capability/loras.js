@@ -32,7 +32,7 @@ export const PRIORITY = Object.freeze({
 /** 默认配额 */
 export const LORA_DEFAULTS = Object.freeze({
   max: 8, // 条数上限
-  maxTotal: 3, // 强度总和上限（不是 GB）
+  maxTotal: 5, // 强度总和上限（不是 GB）；默认组 4.85 全挂上不丢条
 })
 
 /**

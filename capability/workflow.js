@@ -42,7 +42,43 @@ export const NODE_ROLES = Object.freeze({
   lora: ['LoraLoader', 'LoraLoaderModelOnly'],
   /** rgthree 的动态 LoRA 加载器 */
   powerLora: ['Power Lora Loader (rgthree)'],
+  /** 双人构图：正负提示词、潜在图都从它转交 */
+  composer: ['Krea2TwoCharacterComposer'],
+  /** 场景编排出口：把画布+提示词编成 JSON 文本 */
+  jsonExport: ['Krea2ElementJSONExportV1'],
+  /** 场景编排的提示词画布（scene/background/三人…） */
+  framingPrompt: ['Krea2ElementFramingV1Prompt'],
 })
+
+/**
+ * 已登记的节点类型白名单。
+ *
+ * 口径（docs/handoff-20261207-comfyui.md）：白名单 = **这台 ComfyUI 实际装了哪些类型**，
+ * 不是「这五张图里出现了哪些」。多加不会放宽任何判据 —— 它的作用只有一个：
+ * 没登记的自定义节点要显式加进来，而不是静默跳过（静默跳过的后果是「画不对」）。
+ *
+ * 核对方式（主人可直接跑）：
+ *   curl -s http://127.0.0.1:8188/object_info | jq -r 'keys[]'
+ */
+export const KNOWN_NODE_TYPES = Object.freeze([
+  // 加载器 / 基础
+  'UNETLoader', 'UnetLoaderGGUF', 'CheckpointLoaderSimple', 'CheckpointLoader',
+  'CLIPLoader', 'DualCLIPLoader', 'TripleCLIPLoader', 'VAELoader',
+  // 文本 / 条件
+  'CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode',
+  // latent / 采样 / 解码 / 存盘
+  'EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL',
+  'KSampler', 'KSamplerAdvanced', 'SamplerCustom', 'KSamplerSelect',
+  'VAEDecode', 'SaveImage',
+  // LoRA
+  'LoraLoader', 'LoraLoaderModelOnly', 'Power Lora Loader (rgthree)',
+  // Krea2 五分支用的自定义节点
+  'ModelAttentionBackend', 'LatentUpscaleBy',
+  'Krea2TwoCharacterComposer',
+  'Krea2ElementFramingV1Canvas', 'Krea2ElementFramingV1Prompt', 'Krea2ElementJSONExportV1',
+  // 精修 / 调色类（历史模板里出现过，装了就可能被模板引用）
+  'Krea2T-Enhancer-Advanced', 'ModelSamplingAuraFlow', 'ColorMatch', 'UltimateSDUpscale',
+])
 
 /** 反查：class_type → 角色名 */
 const ROLE_OF = (() => {
@@ -95,6 +131,68 @@ function isLink(v) {
   return Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && Number.isInteger(v[1])
 }
 
+/** 节点是否属于某个角色（按类型，不按 ID） */
+function isTypeOf(node, role) {
+  return !!node && (NODE_ROLES[role] ?? []).includes(node.class_type)
+}
+
+/**
+ * 找「提示词该写到哪」。
+ *
+ * 三种模板形状（实测五份 master 工作流）：
+ *   普通（fast / fine / anime）：采样器.positive → CLIPTextEncode.text
+ *   双人（duo）：采样器.positive → Krea2TwoCharacterComposer.base_prompt
+ *   场景（scene）：采样器.positive → CLIPTextEncode.text 是**连线** → Krea2ElementJSONExportV1
+ *                 → prompt_ui_data → Krea2ElementFramingV1Prompt.scene
+ *
+ * 认不出就返回 null —— 注入层会记成 skipped，绝不静默写到别的字段上。
+ */
+function promptTarget(wf, id, side) {
+  const node = id ? wf[id] : null
+  if (!node) return null
+  if (isTypeOf(node, 'composer')) {
+    return { id, field: side === 'negative' ? 'negative_prompt' : 'base_prompt', kind: 'composer' }
+  }
+  if (isTypeOf(node, 'encode')) {
+    const text = node.inputs?.text
+    if (isLink(text)) {
+      const src = wf[text[0]]
+      if (src && isTypeOf(src, 'jsonExport')) {
+        const ui = src.inputs?.prompt_ui_data
+        if (isLink(ui) && wf[ui[0]] && isTypeOf(wf[ui[0]], 'framingPrompt')) {
+          return { id: ui[0], field: 'scene', kind: 'framing' }
+        }
+      }
+      return null
+    }
+    return { id, field: 'text', kind: 'text' }
+  }
+  return null
+}
+
+/**
+ * 节点白名单校验：没登记的 class_type 一律报出来。
+ *
+ * @param {object} wf 工作流（API 格式）
+ * @returns {{ok:boolean, unknown:Array<{id:string,type:string}>, error?:string}}
+ */
+export function validateWorkflow(wf) {
+  if (!wf || typeof wf !== 'object' || Array.isArray(wf)) {
+    return { ok: false, unknown: [], error: '工作流不是对象' }
+  }
+  const known = new Set(KNOWN_NODE_TYPES)
+  const unknown = []
+  for (const [id, node] of Object.entries(wf)) {
+    const t = node?.class_type
+    if (typeof t !== 'string' || !t) {
+      unknown.push({ id, type: String(t) })
+      continue
+    }
+    if (!known.has(t)) unknown.push({ id, type: t })
+  }
+  return { ok: unknown.length === 0, unknown }
+}
+
 /**
  * 分析一张工作流，找出每个用途的节点。
  *
@@ -104,6 +202,8 @@ function isLink(v) {
  *   roles:Record<string,string[]>,
  *   positive:{id:string,text:string}|null,
  *   negative:{id:string,text:string}|null,
+ *   targets:{positive:{id:string,field:string,kind:string}|null,
+ *            negative:{id:string,field:string,kind:string}|null},
  *   latent:{id:string,width:number,height:number}|null,
  *   samplers:string[],
  *   saves:string[],
@@ -122,6 +222,7 @@ export function analyze(wf) {
       roles: {},
       positive: null,
       negative: null,
+      targets: { positive: null, negative: null },
       latent: null,
       samplers: [],
       saves: [],
@@ -166,30 +267,49 @@ export function analyze(wf) {
   if (negIds.size > 1) {
     problems.push(`negative 指向了多个节点（${[...negIds].join(',')}），模板可能被改坏了`)
   }
-  const overlap = [...posIds].filter((x) => negIds.has(x))
-  if (overlap.length) problems.push(`同一节点同时当正负（${overlap.join(',')}）`)
-
   const firstOf = (set) => (set.size ? [...set][0] : null)
   const posId = firstOf(posIds)
   const negId = firstOf(negIds)
-  const mk = (id) =>
-    id && wf[id]
-      ? { id, text: String(wf[id].inputs?.text ?? '') }
-      : null
 
-  const positive = mk(posId)
-  const negative = mk(negId)
-  if (posId && !positive) problems.push(`positive 指向的节点 ${posId} 不存在`)
-  if (negId && !negative) problems.push(`negative 指向的节点 ${negId} 不存在`)
+  // 提示词不一定写在 CLIPTextEncode 上：duo 写在 Composer，scene 写进 FramingV1Prompt。
+  // 认不出是 null（注入层记 skipped + problem），不是「随便挑个节点写」。
+  const positiveTarget = promptTarget(wf, posId, 'positive')
+  const negativeTarget = promptTarget(wf, negId, 'negative')
+  if (posId && !positiveTarget) {
+    problems.push(`认不出 positive 的提示词节点（${wf[posId]?.class_type ?? '不存在'}），注入会被跳过`)
+  }
+  if (negId && !negativeTarget) {
+    problems.push(`认不出 negative 的提示词节点（${wf[negId]?.class_type ?? '不存在'}），注入会被跳过`)
+  }
+  // 同一节点当正负是 Composer 的正常形态：base_prompt 与 negative_prompt
+  // 是同一个节点上的两个字段，不算模板被改坏。
+  const overlap = [...posIds].filter((x) => negIds.has(x))
+  if (overlap.length) {
+    const splitFields =
+      positiveTarget && negativeTarget &&
+      positiveTarget.id === negativeTarget.id &&
+      positiveTarget.field !== negativeTarget.field
+    if (!splitFields) problems.push(`同一节点同时当正负（${overlap.join(',')}）`)
+  }
+  const currentText = (t) => (t ? String(wf[t.id].inputs?.[t.field] ?? '') : '')
+  const positive = positiveTarget ? { id: positiveTarget.id, text: currentText(positiveTarget) } : null
+  const negative = negativeTarget ? { id: negativeTarget.id, text: currentText(negativeTarget) } : null
 
-  /* --- 尺寸：从采样器一路找到 EmptyLatentImage --- */
+  /* --- 尺寸：从采样器一路找到 EmptyLatentImage（duo 要穿过 Composer） --- */
   let latent = null
   for (const sid of samplers) {
     const ref = wf[sid]?.inputs?.latent_image
     if (!isLink(ref)) continue
-    const targetId = ref[0]
-    const t = wf[targetId]
-    if (t && (NODE_ROLES.latent.includes(t.class_type))) {
+    let targetId = ref[0]
+    let t = wf[targetId]
+    if (t && isTypeOf(t, 'composer')) {
+      const inner = t.inputs?.latent
+      if (isLink(inner)) {
+        targetId = inner[0]
+        t = wf[targetId]
+      }
+    }
+    if (t && NODE_ROLES.latent.includes(t.class_type)) {
       latent = {
         id: targetId,
         width: Number(t.inputs?.width) || 0,
@@ -237,6 +357,8 @@ export function analyze(wf) {
     roles,
     positive,
     negative,
+    // 真正该写的字段：{id, field, kind}；build() 只认它，不猜 inputs.text
+    targets: { positive: positiveTarget, negative: negativeTarget },
     latent,
     samplers,
     saves,
@@ -334,18 +456,20 @@ export function build(template, values = {}) {
   const applied = []
   const skipped = []
 
-  /* --- 正负提示词 --- */
+  /* --- 正负提示词：写到 analyze 认出的目标字段（text / base_prompt / scene） --- */
   if (values.prompt !== undefined) {
-    if (info.positive) {
-      wf[info.positive.id].inputs.text = String(values.prompt)
+    const t = info.targets?.positive
+    if (t) {
+      wf[t.id].inputs[t.field] = String(values.prompt)
       applied.push('prompt')
     } else {
       skipped.push('prompt')
     }
   }
   if (values.negative !== undefined) {
-    if (info.negative) {
-      wf[info.negative.id].inputs.text = String(values.negative)
+    const t = info.targets?.negative
+    if (t) {
+      wf[t.id].inputs[t.field] = String(values.negative)
       applied.push('negative')
     } else {
       skipped.push('negative')
@@ -542,6 +666,7 @@ export function selfTest() {
   /* --- 1 分析 --- */
   const info = analyze(tinyWf())
   push('能认出正负提示词（顺着采样器连线找，不猜）', info.positive?.id === '4' && info.negative?.id === '5', `${info.positive?.id}/${info.negative?.id}`)
+  push('注入目标带字段名（普通模板 text）', info.targets?.positive?.field === 'text' && info.targets?.negative?.field === 'text', JSON.stringify(info.targets))
   push('能认出尺寸节点', info.latent?.id === '6' && info.latent.width === 512)
   push('能认出采样器和输出', info.samplers.length === 1 && info.saves.length === 1)
   push('最简模板没有 problem', info.problems.length === 0, info.problems.join(';'))

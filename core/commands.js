@@ -395,7 +395,25 @@ async function runCapability(name, args, req) {
     return { handled: true, ok: false, code: 'not_configured', say: `能力「${id}」还没接上。` }
   }
 
-  const r = await runRegisteredCapability(id, { text, ev, scene: ev.scene }, { cfg })
+  // 生图分支：首词是分支名才当分支，否则整句是描述（「#画 场景 猫」vs「#画 猫」）
+  const BRANCH_WORDS = Object.freeze({
+    快速: 'fast', fast: 'fast',
+    精细: 'fine', fine: 'fine',
+    动漫: 'anime', anime: 'anime',
+    双人: 'duo', duo: 'duo',
+    场景: 'scene', scene: 'scene',
+  })
+  let branch = null
+  let body = text
+  if (id === '画') {
+    const m = /^(\S+)\s+([\s\S]+)$/.exec(text)
+    if (m && BRANCH_WORDS[m[1].toLowerCase()]) {
+      branch = BRANCH_WORDS[m[1].toLowerCase()]
+      body = m[2].trim()
+    }
+  }
+
+  const r = await runRegisteredCapability(id, { text: body, ev, scene: ev.scene, branch }, { cfg })
   if (!r?.ok) {
     return { handled: true, ok: false, code: r?.code ?? 'error', say: r?.error ?? `能力「${id}」没跑成。` }
   }
@@ -403,7 +421,11 @@ async function runCapability(name, args, req) {
   const d = r.data ?? {}
   // 语音只回文本，合成在连接层；图交给上层发（能力不足时 outbound 降级）
   if (d.voice) return { handled: true, ok: true, say: '', voice: String(d.voice) }
-  return { handled: true, ok: true, say: d.say ?? '好了。', media: d.media ?? null }
+  // 生图先落盘再发：核心不揣字节，只把路径当媒体引用带上去（通道层决定怎么发）
+  const media = []
+  if (d.saved?.path) media.push({ type: 'image', ref: String(d.saved.path) })
+  else if (Array.isArray(d.media)) media.push(...d.media)
+  return { handled: true, ok: true, say: d.say ?? '好了。', media: media.length ? media : null }
 }
 
 /** 群管理 / 点赞 / 戳 / 名册：一律要主人或管理员 */

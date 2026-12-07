@@ -294,19 +294,20 @@ export function outbound(reply = {}, where = {}) {
     .filter((m) => m && (m.kind === 'image' || m.type === 'image'))
     .map((m) => {
       if (m.bytes) return toBase64(m.bytes)
-      return String(m.path ?? m.url ?? '')
+      // ref 是核心带过来的「先落盘」引用（生图链路就是这种）
+      return String(m.path ?? m.url ?? m.ref ?? '')
     })
     .filter(Boolean)
 
   // 文件与视频：只认路径/URL。没有就不发，不假装发了。
   const files = media
     .filter((m) => m && (m.kind === 'file' || m.type === 'file'))
-    .map((m) => ({ file: String(m.path ?? m.url ?? ''), name: String(m.name ?? '') }))
+    .map((m) => ({ file: String(m.path ?? m.url ?? m.ref ?? ''), name: String(m.name ?? '') }))
     .filter((f) => f.file)
 
   const videos = media
     .filter((m) => m && (m.kind === 'video' || m.type === 'video'))
-    .map((m) => String(m.path ?? m.url ?? ''))
+    .map((m) => String(m.path ?? m.url ?? m.ref ?? ''))
     .filter(Boolean)
 
   return {

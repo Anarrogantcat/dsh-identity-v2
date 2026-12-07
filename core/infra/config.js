@@ -163,7 +163,14 @@ export const DEFAULTS = Object.freeze({
      * 填相对路径时相对本包根目录解析，所以模板跟着代码走，不依赖旧库在场。
      */
     workflow: null,
-    workflowFile: 'assets/comfyui/krea2_hires.json',
+    // 显式文件路径（管理面兜底）：给了就用它，测试和临时换图用
+    workflowFile: null,
+    /**
+     * 生图分支：fast | fine | anime | duo | scene，默认 fast（新工作流开箱即用）。
+     * 每个分支对应 assets/comfyui/krea2_master_<分支>.json，换分支必须真的换文件。
+     * 显式把 branch 设为 null 才退回 workflowFile 兜底。
+     */
+    branch: 'fast',
     // 架构：决定用哪个角色 LoRA 字段
     arch: 'krea2', // sd15 | krea2 | zimage
     // 底模
@@ -197,8 +204,9 @@ export const DEFAULTS = Object.freeze({
     loras: {
       // 条数上限。旧库 16 条等于没限制，8 是实测能互相不打架的量级
       max: 8,
-      // 强度总和上限（不是 GB）。超 3 时 LoRA 互相压制，画面开始糊
-      maxTotal: 3,
+      // 强度总和上限（不是 GB）。超 5 时 LoRA 互相压制，画面开始糊；
+      // 5 是主人拍板值：默认组 4.85 全挂上，不再静默丢条（2026-12-07 阶段 7.5）。
+      maxTotal: 5,
       // 滑块类：不占配额。必须显式声明，不靠 |strength| 猜
       sliders: ['zoom_krea2_loraholic.safetensors', 'krea2_detail_slider.safetensors'],
       // 同族只留代表（完整文件名精确匹配，不做前缀）

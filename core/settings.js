@@ -130,7 +130,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'number',
     label: 'LoRA 强度总和上限',
-    hint: '超了会互相压制、画面糊。默认 3',
+    hint: '超了会互相压制、画面糊。默认 5（默认组 4.85 全挂上）',
     min: 0.5,
     max: 8,
     step: 0.1,

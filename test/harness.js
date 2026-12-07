@@ -6637,6 +6637,132 @@ async function stage47Test() {
   return all
 }
 
+/* ---------------- 阶段 48：生图（分支/落盘/白名单/LoRA） ---------------- */
+async function stage48Test() {
+  console.log('\n######## 阶段 48：生图（分支/落盘/白名单/LoRA 不丢条） ########')
+  let all = true
+  const line = (ok, name, got = '') => {
+    if (!ok) all = false
+    console.log(`${ok ? '  ✓' : '  ✗'} ${name}${got ? `  [${got}]` : ''}`)
+    return ok
+  }
+  const fs = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  const { join: pjoin } = await import('node:path')
+  const f2p = (u) => fileURLToPath(u)
+  const gateMod = await import('../docs/gate.cjs')
+  const gate = gateMod.default ?? gateMod
+  const draw48 = await import('../capability/draw.js')
+  const { loadWorkflow, saveDrawing } = draw48
+  const { validateWorkflow, KNOWN_NODE_TYPES } = await import('../capability/workflow.js')
+  const { makeReply } = await import('../core/event.js')
+  const { outbound } = await import('../channels/qq.js')
+  const commands = await import('../core/commands.js')
+  const reg = await import('../core/registry.js')
+
+  // ---- A 分支：真的换文件、显式选择、不回落 ----
+  const branches = ['fast', 'fine', 'anime', 'duo', 'scene']
+  const srcs = {}
+  for (const b of branches) {
+    const r = await loadWorkflow({}, { draw: { branch: b } })
+    srcs[b] = r.source ?? ''
+    line(r.ok && r.branch === b && /krea2_master_/.test(srcs[b]), `分支 ${b} 加载新模板`, r.error ?? srcs[b])
+  }
+  line(srcs.fast !== srcs.scene, 'fast 与 scene 是两份不同模板')
+  const noCfg = await loadWorkflow({}, { draw: {} })
+  line(!noCfg.ok && /没配工作流/.test(noCfg.error), '没配 branch 报没配工作流（不回落旧模板）', noCfg.error)
+  const unknown = await loadWorkflow({}, { draw: { branch: 'nope' } })
+  line(!unknown.ok && /未知的生图分支/.test(unknown.error), '未知分支明确报错并列出可选', unknown.error)
+  const custom = await loadWorkflow({}, { draw: { branch: 'mine', workflowBranches: { mine: 'assets/comfyui/krea2_master_anime.json' } } })
+  line(custom.ok && /krea2_master_anime\.json/.test(custom.source), '自定义 workflowBranches 优先于内置')
+
+  // ---- B 节点白名单：五份模板全过、没登记的被点名拒绝 ----
+  for (const b of branches) {
+    const r = await loadWorkflow({}, { draw: { branch: b } })
+    const v = validateWorkflow(JSON.parse(fs.readFileSync(r.source, 'utf8')))
+    line(v.ok, `模板 ${b} 的节点全在白名单里`, (v.unknown ?? []).map((u) => u.type).join(','))
+  }
+  line(KNOWN_NODE_TYPES.length >= 20, `白名单登记 ${KNOWN_NODE_TYPES.length} 个 class_type`)
+  const badWf = validateWorkflow({ 1: { class_type: 'TotallyUnknownNode', inputs: {} } })
+  line(!badWf.ok && badWf.unknown?.[0]?.type === 'TotallyUnknownNode', '没登记的节点被拒并点名')
+  const refused = await draw48.draw({
+    text: '画',
+    cfg: { draw: { branch: 'fast' } },
+    workflowTemplate: { 1: { class_type: 'TotallyUnknownNode', inputs: {} } },
+    client: { baseUrl: 'http://x' },
+  })
+  line(!refused.ok && refused.stage === 'workflow' && /没登记/.test(refused.error), '全链路在 workflow 阶段就拒未知节点', refused.error)
+
+  // ---- C 落盘 + 发图链路 ----
+  const sdir = pjoin(TMP, 'draw48-save')
+  const cfgSave = { draw: { outDir: sdir }, privacy: { fileRoots: [sdir] } }
+  const g1 = await saveDrawing({ bytes: Buffer.from('gg'), scene: 'group', groupId: 'group:998877', cfg: cfgSave })
+  line(g1.ok && g1.path.includes('群-998877') && /draw-\d{13}-1\.png$/.test(g1.path), '群图落 群-<后6位>/draw-<毫秒>-1.png', g1.error ?? g1.path)
+  line(g1.ok && (await fs.readFileSync(g1.path)).equals(Buffer.from('gg')), '落盘字节与图片字节一致')
+  const g2 = await saveDrawing({ bytes: Buffer.from('dd'), scene: 'dm', sender: 'dm:112233', cfg: cfgSave })
+  line(g2.ok && g2.path.includes('私聊-112233'), '私聊图落 私聊-<后6位>', g2.error ?? '')
+  const g3 = await saveDrawing({
+    bytes: Buffer.from('x'),
+    scene: 'group',
+    groupId: 'group:1',
+    cfg: { draw: { outDir: pjoin(TMP, 'draw48-locked') }, privacy: { autoRegister: false, fileRoots: [] } },
+  })
+  line(!g3.ok && g3.code === 'privacy', '不在白名单且关自动登记 → 拒绝（privacy）', g3.error)
+
+  const rep = makeReply({ text: '画好了', media: [{ type: 'image', ref: g1.path }] })
+  line(rep.ok && rep.data.media[0].ref === g1.path, 'Reply 媒体保留路径（ref）')
+  const sent = outbound(rep.data, { groupId: '1' })
+  line(sent.ok && Array.isArray(sent.data.images) && sent.data.images.includes(g1.path), '通道 outbound 把路径放进 images', JSON.stringify(sent.data?.images))
+
+  let got = null
+  reg.registerCapability({
+    id: '画',
+    provider: 'harness-s48',
+    run: async ({ params }) => {
+      got = params
+      return { ok: true, data: { say: '画好了', saved: { path: g1.path } } }
+    },
+  })
+  const cr = await commands.dispatch({ ev: { text: '#画 快速 猫在窗边', who: 'u1', scope: 'group:1' }, cfg: {} })
+  line(got?.branch === 'fast' && got?.text === '猫在窗边', '命令层解析「快速」→ 能力层拿到 branch=fast 与正文', JSON.stringify(got))
+  line(cr.ok && cr.media?.[0]?.ref === g1.path, '命令层把 saved.path 变成媒体段', JSON.stringify(cr.media))
+  reg.unregisterCapability('画')
+
+  // ---- D 门禁 G51-G54 正负控 ----
+  const copy = (rel) => fs.readFileSync(f2p(new URL(`../${rel}`, import.meta.url)), 'utf8')
+  const files48 = {
+    'capability/draw.js': copy('capability/draw.js'),
+    'capability/loras.js': copy('capability/loras.js'),
+    'capability/workflow.js': copy('capability/workflow.js'),
+    'core/commands.js': copy('core/commands.js'),
+    'core/event.js': copy('core/event.js'),
+    'core/privacy.js': copy('core/privacy.js'),
+    'core/infra/config.js': copy('core/infra/config.js'),
+  }
+  const mk48 = (name, over = {}) => {
+    const root = pjoin(TMP, `gate48-${name}`)
+    for (const [rel, text] of Object.entries(files48)) {
+      const p = pjoin(root, rel)
+      fs.mkdirSync(pjoin(p, '..'), { recursive: true })
+      fs.writeFileSync(p, text)
+    }
+    for (const [rel, text] of Object.entries(over)) fs.writeFileSync(pjoin(root, rel), text)
+    return root
+  }
+  const base48 = mk48('base')
+  line(
+    gate.checkG51(base48) === true && gate.checkG52(base48) === true && gate.checkG53(base48) === true && gate.checkG54(base48) === true,
+    '基线副本：G51-G54 全绿',
+  )
+  line(gate.checkG51(mk48('g51', { 'capability/draw.js': files48['capability/draw.js'].replace('krea2_master_fast.json', 'krea2_hires.json') })) === false, '变异：fast 分支指回旧模板 → G51 红')
+  line(gate.checkG52(mk48('g52', { 'core/event.js': files48['core/event.js'].replace('if (m.path != null) ', '') })) === false, '变异：媒体归一丢 path → G52 红')
+  line(gate.checkG53(mk48('g53', { 'capability/workflow.js': files48['capability/workflow.js'].replace("'Krea2TwoCharacterComposer',\n", '') })) === false, '变异：白名单删双人合成节点 → G53 红')
+  line(gate.checkG54(mk48('g54', { 'capability/loras.js': files48['capability/loras.js'].replace('maxTotal: 5', 'maxTotal: 3') })) === false, '变异：LoRA 上限退回 3 → G54 红')
+
+  if (all) console.log('[汇总] 阶段 48 全部通过')
+  else console.log('[汇总] 阶段 48 有不通过项')
+  return all
+}
 
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
@@ -6741,6 +6867,8 @@ const mode = process.argv.includes('--smoke')
                                             ? 'stage46'
                                             : process.argv.includes('--stage47')
                                               ? 'stage47'
+                                              : process.argv.includes('--stage48')
+                                                ? 'stage48'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6790,6 +6918,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage45') ok = (await stage45Test()) && ok
   if (mode === 'stage46') ok = (await stage46Test()) && ok
   if (mode === 'stage47') ok = (await stage47Test()) && ok
+  if (mode === 'stage48') ok = (await stage48Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

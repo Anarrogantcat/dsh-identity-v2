@@ -23,14 +23,73 @@
  * 手写必然漏，漏的那处恰好是没人测的分支 —— 这就是「静默丢字段」的常见来源。
  */
 
+import os from 'node:os'
+import path from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue } from './queue.js'
-import { createBuilder, randomSeed } from './workflow.js'
+import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { merge as mergeLoras } from './loras.js'
 import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
+import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
+
+/** 包根（模板默认路径按它解析，不按进程 cwd） */
+const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
+
+/**
+ * 五个生图分支 → master 工作流文件。
+ *
+ * 为什么是文件而不是内存里拼：diagram 改一版就得重跑一遍五条线，
+ * 文件是最小可验证单位（改哪份、真跑哪份、diff 哪份）。
+ */
+export const BRANCH_FILES = Object.freeze({
+  fast: 'assets/comfyui/krea2_master_fast.json',
+  fine: 'assets/comfyui/krea2_master_fine.json',
+  anime: 'assets/comfyui/krea2_master_anime.json',
+  duo: 'assets/comfyui/krea2_master_duo.json',
+  scene: 'assets/comfyui/krea2_master_scene.json',
+})
+
+/**
+ * 按配置挑工作流文件。
+ *
+ * 优先级：
+ *   cfg.draw.workflowBranches[branch]（用户自定义映射）
+ *   BRANCH_FILES[branch]（五个内置分支）
+ * 两者都没有 → 报错并列出可选值。**不回落**到旧模板：
+ * 「配错了分支还照样出图」比报错难查得多。
+ *
+ * @returns {{ok:boolean, branch?:string, file?:string, error?:string}}
+ */
+export function branchWorkflowFile(cfg) {
+  const d = cfg?.draw ?? cfg ?? {}
+  const branch = String(d.branch ?? '').trim()
+  if (!branch) {
+    return {
+      ok: false,
+      error: '没配工作流（draw.workflow / draw.workflowFile / draw.branch）',
+    }
+  }
+  const map = d.workflowBranches?.[branch]
+  const rel = typeof map === 'string' && map.trim() ? map.trim() : BRANCH_FILES[branch]
+  if (!rel) {
+    const known = Object.keys(BRANCH_FILES).join(' / ')
+    return {
+      ok: false,
+      branch,
+      error: `未知的生图分支「${branch}」（可选 ${known}；要自定义就配 draw.workflowBranches.${branch}）`,
+    }
+  }
+  return {
+    ok: true,
+    branch,
+    file: path.isAbsolute(rel) ? rel : path.resolve(PKG_ROOT, rel),
+  }
+}
 
 /**
  * 读本机 LoRA 的架构标注（来自 assets/comfyui/lora-notes.json）。
@@ -91,56 +150,83 @@ export function pickCanvas(text, override = {}) {
 /**
  * 从配置里取工作流模板，包成构造器。
  *
- * 模板来源有三个，按优先级：
+ * 模板来源按优先级：
  *   1 input.workflow   调用方直接给（测试、自定义）
  *   2 cfg.draw.workflow  一张 API 格式的工作流对象
- *   3 cfg.draw.workflowFile  一个 JSON 文件路径
+ *   3 cfg.draw.branch    五个内置分支之一（fast/fine/anime/duo/scene → assets/comfyui/krea2_master_*.json）
+ *   4 cfg.draw.workflowFile  一个 JSON 文件路径（管理面兜底，显式覆盖分支）
  *
  * 全部没有就明确报「没配工作流」，不编一个默认的 ——
  * 编一个出来的后果是「能出图但画错人」，比报错难查得多。
  *
- * @returns {Promise<{ok:boolean, builder?:Function, error?:string}>}
+ * @returns {Promise<{ok:boolean, builder?:Function, branch?:string|null, source?:string|null, error?:string}>}
  */
 export async function loadWorkflow(input, cfg) {
   if (typeof input?.workflow === 'function') return { ok: true, builder: input.workflow }
 
   const d = cfg?.draw ?? cfg ?? {}
   let tpl = d.workflow
+  let source = null
+  let branch = null
 
-  if (!tpl && d.workflowFile) {
+  if (!tpl) {
+    let file = null
+    // 先按分支挑（五个内置 master）；分支没配再看 workflowFile。
+    // 顺序反过来的话，配置文件里留着一个旧 workflowFile 就能把分支静默顶掉。
+    // 注意这里**不**在没配 branch 时给默认值 —— 默认值会让「配错了但能跑」静默发生。
+    if (d.branch != null) {
+      const b = branchWorkflowFile(cfg)
+      if (!b.ok) return { ok: false, error: b.error, branch: b.branch }
+      file = b.file
+      branch = b.branch
+    } else if (d.workflowFile) {
+      file = String(d.workflowFile)
+    } else {
+      return { ok: false, error: '没配工作流（draw.branch / draw.workflow / draw.workflowFile）' }
+    }
     // 相对路径按包根解析，不按进程 cwd。
     // 按 cwd 解析的话，从别的目录启动进程就找不到模板 ——
     // 那种错报出来是「读不了工作流文件」，看着像配置写错，其实是启动目录不同。
     const { readFile } = await import('node:fs/promises')
-    const { isAbsolute, resolve } = await import('node:path')
-    const { fileURLToPath } = await import('node:url')
-    const pkgRoot = resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
-    const file = isAbsolute(String(d.workflowFile))
-      ? String(d.workflowFile)
-      : resolve(pkgRoot, String(d.workflowFile))
+    const f = path.isAbsolute(file) ? file : path.resolve(PKG_ROOT, file)
     try {
-      tpl = JSON.parse(await readFile(file, 'utf8'))
+      tpl = JSON.parse(await readFile(f, 'utf8'))
+      source = file
     } catch (err) {
-      return { ok: false, error: `读不了工作流文件（${file}）：${err?.message ?? err}` }
+      return { ok: false, error: `读不了工作流文件（${f}）：${err?.message ?? err}`, branch }
     }
   }
 
   if (!tpl || typeof tpl !== 'object') {
-    return { ok: false, error: '没配工作流（draw.workflow 或 draw.workflowFile）' }
+    return { ok: false, error: '没配工作流（draw.workflow 或 draw.workflowFile）', branch }
   }
 
   // 模板里带 __report 之类的注入痕迹说明传错东西了（传进来的应该是干净模板）
   const clean = Object.fromEntries(Object.entries(tpl).filter(([k]) => !k.startsWith('__')))
+
+  // 节点白名单：认不出的 class_type 一律拒绝，并点名是哪个节点。
+  // 放宽等于「静默换模型」：图能出，但画的东西/参数不是你以为的那份。
+  const bad = validateWorkflow(clean)
+  if (!bad.ok) {
+    return {
+      ok: false,
+      branch,
+      error: `工作流里有没登记的节点：${bad.unknown.map((x) => `${x.id}(${x.type})`).join(', ')}（在 capability/workflow.js 的 KNOWN_NODE_TYPES 里登记）`,
+    }
+  }
+
   try {
     return {
       ok: true,
+      branch,
+      source,
       builder: createBuilder(clean, {
         negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
         filenamePrefix: d.filenamePrefix,
       }),
     }
   } catch (err) {
-    return { ok: false, error: `工作流模板不可用：${err?.message ?? err}` }
+    return { ok: false, branch, error: `工作流模板不可用：${err?.message ?? err}` }
   }
 }
 
@@ -170,7 +256,10 @@ async function drawOnce(input = {}) {
   if (!text) return { ok: false, stage: 'input', code: 'not_allowed', error: '没说要画什么' }
 
   const cfg = input.cfg ?? {}
-  const d = cfg.draw ?? cfg
+  const baseDraw = cfg.draw ?? cfg
+  // 分支可以按次传（面板/调试），也可以走配置默认；一次调用只认一个来源。
+  const branch = String(input.branch ?? baseDraw.branch ?? '').trim()
+  const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
 
   // 1 开关
@@ -244,24 +333,36 @@ async function drawOnce(input = {}) {
   // 3 画布
   const canvas = pickCanvas(text, input.canvas ?? {})
 
-  // 4 工作流
-  const wf = await loadWorkflow(input.workflowTemplate ? { workflow: undefined } : input, cfg)
-  // 显式给了模板就当构造器的模板用
-  const resolved = input.workflowTemplate
-    ? (() => {
-        try {
-          return {
-            ok: true,
-            builder: createBuilder(input.workflowTemplate, {
-              negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
-              filenamePrefix: d.filenamePrefix,
-            }),
-          }
-        } catch (err) {
-          return { ok: false, error: `工作流模板不可用：${err?.message ?? err}` }
-        }
-      })()
-    : wf
+  // 4 工作流：显式模板 / 配置模板 / 分支文件，三种来源都要过节点白名单。
+  // 「手写模板」尤其不能成为绕过校验的后门 —— 那正是别人塞自定义节点的路径。
+  const effCfg = d === baseDraw ? cfg : { ...cfg, draw: d }
+  let resolved
+  if (input.workflowTemplate) {
+    const bad = validateWorkflow(input.workflowTemplate)
+    if (!bad.ok) {
+      return {
+        ok: false,
+        stage: 'workflow',
+        code: 'not_configured',
+        error: `工作流里有没登记的节点：${bad.unknown.map((x) => `${x.id}(${x.type})`).join(', ')}（在 capability/workflow.js 的 KNOWN_NODE_TYPES 里登记）`,
+        data: { prompt: built.data.prompt, canvas },
+      }
+    }
+    try {
+      resolved = {
+        ok: true,
+        branch: null,
+        builder: createBuilder(input.workflowTemplate, {
+          negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
+          filenamePrefix: d.filenamePrefix,
+        }),
+      }
+    } catch (err) {
+      resolved = { ok: false, error: `工作流模板不可用：${err?.message ?? err}` }
+    }
+  } else {
+    resolved = await loadWorkflow(input, effCfg)
+  }
 
   if (!resolved.ok) {
     return {
@@ -371,6 +472,40 @@ async function drawOnce(input = {}) {
     fileError = String(err?.message ?? err)
   }
 
+  // 7.5 落盘：通道发图只认本地文件（qq-link 的 sendFile 要路径），
+  // 所以「图出来了但没落盘」等于「没发出去」—— 必须算失败，不能拿 bytes 糊过去。
+  let saved = null
+  let saveError = null
+  if (bytes) {
+    try {
+      const r = await saveDrawing({
+        bytes,
+        scene,
+        sender: input.userKey,
+        groupId: input.groupKey,
+        cfg: effCfg,
+      })
+      if (r.ok) saved = r
+      else saveError = r.error
+    } catch (err) {
+      saveError = String(err?.message ?? err)
+    }
+    if (saveError) {
+      void audit('draw.saveFile', { error: saveError, eventClass: 'failure' })
+      return {
+        ok: false,
+        stage: 'save',
+        code: 'save',
+        error: `图生成了，但存不下来：${saveError}`,
+        data: { promptId: result.data.promptId, branch: (resolved.branch ?? branch) || null, primary: result.data.primary, canvas },
+      }
+    }
+    if (saved?.registered) {
+      // 第一次遇到 outDir 时要留痕：白名单被谁、什么时候扩的，能查。
+      void audit('draw.registerRoot', { root: saved.root, eventClass: 'decision' })
+    }
+  }
+
   // 8 质量提示：只提示，不拦。
   // 尺寸优先用工作流的，其次用请求的画布 —— 两者都可能缺，缺了就不下结论。
   const hint = qualityHint(
@@ -389,10 +524,15 @@ async function drawOnce(input = {}) {
       locked: char.data.lock,
       seed,
       scene,
+      branch: (resolved.branch ?? branch) || null,
       promptId: result.data.promptId,
       files: result.data.files,
       primary: result.data.primary,
       bytes,
+      // 存到哪了（通道发图用它；存不下就是上面那个 save 失败）
+      saved: saved
+        ? { path: saved.path, dir: saved.dir, root: saved.root, registered: saved.registered }
+        : null,
       // 取不到文件时把原因带出去（能发就能查）
       fileError,
       ms: result.data.ms,
@@ -404,6 +544,55 @@ async function drawOnce(input = {}) {
       // 「画出来不像她」这种问题全靠这个查。
       inject,
     },
+  }
+}
+
+/**
+ * 把图存到 outDir，返回可发给通道的本地路径。
+ *
+ * 目录：`<outDir>/群-<群号后6位>/` 或 `<outDir>/私聊-<发送者后6位>/`（scene=web 也归私聊）
+ * 文件名：`draw-<毫秒时间戳>-<序号>.png`
+ * 白名单：outDir 不在 privacy.fileRoots 里且 autoRegister 关着 → 拒绝；
+ *        默认自动登记（留一条审计 draw.registerRoot，白名单谁来动的能查）。
+ *
+ * @returns {Promise<{ok:boolean, path?:string, dir?:string, root?:string,
+ *   registered?:boolean, code?:string, error?:string}>}
+ */
+export async function saveDrawing({ bytes, scene = 'group', sender = '', groupId = '', cfg = {} }) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length) {
+    return { ok: false, code: 'save', error: '没有图片字节' }
+  }
+  const d = cfg?.draw ?? cfg ?? {}
+  const raw = String(d.outDir ?? '').trim()
+  let base
+  if (!raw) {
+    // 默认放在包里：跨机器都能跑（Windows 的 Pictures 路径在 Linux 上不存在）
+    base = path.join(PKG_ROOT, 'storages', 'stickers', 'generated')
+  } else if (raw === '~') {
+    base = os.homedir()
+  } else if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    base = path.join(os.homedir(), raw.slice(2))
+  } else {
+    base = raw
+  }
+  base = path.resolve(base)
+
+  const check = checkRoot(base, cfg)
+  if (!check.ok) return { ok: false, code: check.code ?? 'privacy', error: check.error }
+  const registered = !isAllowed(base, cfg) ? registerRoot(cfg, base) : false
+
+  // groupKey/userKey 可能是 'group:123456'，取冒号后的数字再取后 6 位
+  const id = scene === 'group' ? String(groupId ?? '') : String(sender ?? '')
+  const digits = id.replace(/^[^:]*:/, '').replace(/\D/g, '').slice(-6)
+  const name = scene === 'group' ? `群-${digits || '0'}` : `私聊-${digits || '0'}`
+  const dir = path.join(base, name)
+  try {
+    await mkdir(dir, { recursive: true })
+    const file = path.join(dir, `draw-${Date.now()}-1.png`)
+    await writeFile(file, bytes)
+    return { ok: true, path: file, dir, root: base, registered }
+  } catch (err) {
+    return { ok: false, code: 'save', error: `写不进 ${dir}：${err?.message ?? err}` }
   }
 }
 
@@ -457,13 +646,18 @@ export function selfTest() {
   })
 
   return (async () => {
+    const { mkdtemp, readFile: readF } = await import('node:fs/promises')
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'draw-selftest-'))
     const cfg = {
       draw: {
         enabled: true,
         characterLoraKrea2: 'aigirls_krea2 V1.safetensors',
         characterTrigger: 'deepseek',
         characterStrength: 0.85,
+        // 自检不写进仓库：落在系统临时目录，避免污染 storages/
+        outDir: tmp,
       },
+      privacy: { fileRoots: [tmp] },
     }
 
     // 空输入
@@ -496,6 +690,105 @@ export function selfTest() {
     cases.push({
       name: '没配地址 → 说清楚没配',
       pass: e4.ok === false && e4.stage === 'client' && /ComfyUI 地址/.test(e4.error),
+    })
+
+    /* ---- 5 分支：五个内置 + 自定义 + 未知 ---- */
+    // 「能出图」不等于「用的就是那分支」：必须真的换文件，且换不成就报错。
+    for (const b of Object.keys(BRANCH_FILES)) {
+      const r = branchWorkflowFile({ draw: { branch: b } })
+      cases.push({
+        name: `分支 ${b} → ${BRANCH_FILES[b].split('/').pop()}`,
+        pass: r.ok === true && r.file.endsWith(BRANCH_FILES[b].split('/').pop()),
+        got: r.error ?? r.file,
+      })
+    }
+    const bUnknown = branchWorkflowFile({ draw: { branch: 'nope' } })
+    cases.push({
+      name: '未知分支 → 报错并列出可选值（不回落）',
+      pass: bUnknown.ok === false && /fast/.test(bUnknown.error) && /scene/.test(bUnknown.error),
+      got: bUnknown.error,
+    })
+    const bMissing = branchWorkflowFile({ draw: {} })
+    cases.push({
+      name: '没配 branch 也不回落旧模板 → 报没配工作流',
+      pass: bMissing.ok === false && /没配工作流/.test(bMissing.error),
+      got: bMissing.error,
+    })
+    const bCustom = branchWorkflowFile({ draw: { branch: 'fast', workflowBranches: { fast: 'assets/comfyui/krea2_master_scene.json' } } })
+    cases.push({
+      name: '自定义分支映射优先于内置',
+      pass: bCustom.ok === true && bCustom.file.endsWith('krea2_master_scene.json'),
+      got: bCustom.file,
+    })
+
+    const { loadWorkflow } = await import('./draw.js')
+    const loaded = {}
+    for (const b of Object.keys(BRANCH_FILES)) {
+      loaded[b] = await loadWorkflow({}, { draw: { branch: b } })
+    }
+    cases.push({
+      name: '五个内置分支的模板都能加载成构造器',
+      pass: Object.values(loaded).every((x) => x.ok === true && typeof x.builder === 'function'),
+      got: Object.values(loaded).map((x) => x.error ?? 'ok').join(';'),
+    })
+    cases.push({
+      name: '分支真的换了文件（fast ≠ scene）',
+      pass: loaded.fast.source !== loaded.scene.source,
+      got: `${loaded.fast.source} vs ${loaded.scene.source}`,
+    })
+
+    /* ---- 6 落盘 + 白名单 ---- */
+    const svGroup = await saveDrawing({ bytes: Buffer.from('png-a'), scene: 'group', groupId: 'group:123456', cfg })
+    cases.push({
+      name: '群图存进 群-<后6位> 目录',
+      pass: svGroup.ok === true && svGroup.path.includes(`群-123456`) && /draw-\d{13}-1\.png$/.test(svGroup.path),
+      got: svGroup.path ?? svGroup.error,
+    })
+    cases.push({
+      name: '落盘文件内容就是图片字节',
+      pass: svGroup.ok === true && (await readF(svGroup.path)).equals(Buffer.from('png-a')),
+    })
+    const svDm = await saveDrawing({ bytes: Buffer.from('png-b'), scene: 'dm', sender: 'dm:654321', cfg })
+    cases.push({
+      name: '私聊图存进 私聊-<后6位> 目录',
+      pass: svDm.ok === true && svDm.path.includes(`私聊-654321`),
+      got: svDm.path ?? svDm.error,
+    })
+    const svLocked = await saveDrawing({
+      bytes: Buffer.from('x'),
+      scene: 'group',
+      groupId: 'group:1',
+      cfg: { draw: { outDir: path.join(os.tmpdir(), 'dsh-not-allowed') }, privacy: { autoRegister: false, fileRoots: [] } },
+    })
+    cases.push({
+      name: 'autoRegister 关着且目录没登记 → 拒绝（privacy）',
+      pass: svLocked.ok === false && svLocked.code === 'privacy' && /fileRoots/.test(svLocked.error),
+      got: svLocked.error,
+    })
+    const autoCfg = { draw: { outDir: path.join(os.tmpdir(), 'dsh-auto-root') }, privacy: { fileRoots: [] } }
+    const svAuto = await saveDrawing({ bytes: Buffer.from('y'), cfg: autoCfg })
+    cases.push({
+      name: '默认自动登记 outDir（registered 标记 + 根里有它）',
+      pass: svAuto.ok === true && svAuto.registered === true && autoCfg.privacy.fileRoots.length === 1,
+      got: String(svAuto.registered),
+    })
+    cases.push({
+      name: '没有字节就明确报错，不假装存了',
+      pass: (await saveDrawing({ bytes: null, cfg })).ok === false,
+    })
+
+    /* ---- 7 节点白名单：认不出的节点直接拒 ---- */
+    const unk = await draw({
+      text: '画你',
+      cfg,
+      client: { baseUrl: 'http://fake' },
+      workflowTemplate: { 1: { class_type: 'TotallyUnknownNode', inputs: {} } },
+      queue: { submit: async (j) => j.run() },
+    })
+    cases.push({
+      name: '模板里有没登记的节点 → workflow 拒绝并点名',
+      pass: unk.ok === false && unk.stage === 'workflow' && /TotallyUnknownNode/.test(unk.error) && /没登记/.test(unk.error),
+      got: unk.error,
     })
 
     // 全链路成功（假 client）
