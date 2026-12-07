@@ -25,7 +25,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, writeFile, copyFile, stat } from 'node:fs/promises'
+import { mkdir, writeFile, copyFile, stat, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
@@ -963,18 +963,80 @@ function withReferenceBranches(cfg) {
   }
 }
 
+/**
+ * 把聊天里带进来的图片定位成本地文件。
+ *
+ * 三种来路：
+ *   1. 生图链路自己落的盘：{type:'image', path} —— 直接用；
+ *   2. 通道给的 http(s) 地址（QQ 图片 URL）：下载到临时目录；
+ *   3. 通道给的本地文件路径：确认存在即可用。
+ * 全都拿不到时返回 null，由调用方记一条 draw.media.unresolved（宁可明说，别静默当没图）。
+ */
+export async function resolveMediaImage(media = []) {
+  const imgs = (Array.isArray(media) ? media : []).filter((m) => m && m.type === 'image')
+  for (const m of imgs) {
+    const direct = m.path ?? (m.file && !/^[0-9a-f]{8,}\.(jpe?g|png|gif|webp)$/i.test(String(m.file)) ? m.file : null)
+    if (direct) {
+      try {
+        const st = await stat(String(direct))
+        if (st.isFile()) return String(direct)
+      } catch {
+        /* 不是本地文件，继续试 ref */
+      }
+    }
+    const ref = String(m.ref ?? m.url ?? '')
+    if (/^https?:\/\//i.test(ref)) {
+      try {
+        const res = await fetch(ref, { signal: AbortSignal.timeout(15_000) })
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer())
+          if (buf.length > 0) {
+            const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `fetch-${Date.now()}`)
+            await mkdir(dir, { recursive: true })
+            const ext = /\.(png|jpe?g|webp|gif)$/i.exec(new URL(ref).pathname)?.[1] ?? 'png'
+            const dst = path.join(dir, `ref.${ext}`)
+            await writeFile(dst, buf)
+            return dst
+          }
+        }
+      } catch {
+        /* 下载失败：交给调用方报 unresolved */
+      }
+    } else if (ref) {
+      try {
+        const st = await stat(ref)
+        if (st.isFile()) return ref
+      } catch {
+        /* 不是路径 */
+      }
+    }
+  }
+  return null
+}
+
 export async function draw(input = {}) {
   // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
+  // 2026-12-08 06:30：QQ 通道给的是 {type:'image', ref:'https://…'}（只有地址、没有 path），
+  // 老判据只认 path/file → 带图说「#画 改成写实画风」被当纯文字画成风景。
+  // 现在先下载/定位到本地文件，再走参考图。
   if (!input.referenceDir && Array.isArray(input.media)) {
-    const img = input.media.find((m) => m && m.type === 'image' && (m.path || m.file))
+    const img = await resolveMediaImage(input.media)
     if (img) {
       const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `media-${Date.now()}`)
       await mkdir(dir, { recursive: true })
-      const ext = path.extname(String(img.path ?? img.file ?? '')) || '.png'
-      await copyFile(String(img.path ?? img.file), path.join(dir, `ref${ext}`))
-      // 带图默认走参考图/图生图出口：内置映射，不需要用户先配置
-      const want = input.branch ?? (/图生图|img2img/.test(String(input.text)) ? 'img2img' : 'reference')
+      const name = `ref${path.extname(img) || '.png'}`
+      await copyFile(img, path.join(dir, name))
+      // 带图默认走参考图；说「改成…画风 / 图生图 / 转风格」这类要求保留构图的重画走 img2img。
+      const wantsImg2Img = /图生图|img2img|画风|风格|转成|改成|换成/i.test(String(input.text ?? ''))
+      const want = input.branch ?? (wantsImg2Img ? 'img2img' : 'reference')
       input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, branch: want }
+      void audit('draw.media.use', { kind: want, src: img, eventClass: 'decision' })
+    } else if (input.media.some((m) => m && m.type === 'image')) {
+      // 有图但拿不到像素：说出来，别装作没收到
+      void audit('draw.media.unresolved', {
+        media: input.media.filter((m) => m && m.type === 'image').map((m) => m.ref ?? m.file ?? ''),
+        eventClass: 'decision',
+      })
     }
   }
 
@@ -1592,6 +1654,47 @@ export function selfTest() {
       })()),
       got: 'anime 分支不被定妆覆盖',
     })
+
+    // 2026-12-08 「带图不生效」：QQ 只给 http 地址，老判据只认 path/file
+    {
+      const png = path.join(os.tmpdir(), `resolve-media-${process.pid}-a.png`)
+      await writeFile(png, Buffer.from('89504e470d0a1a0a', 'hex'))
+      cases.push({
+        name: '带图：本地 path 直接可用',
+        pass: (await resolveMediaImage([{ type: 'image', path: png }])) === png,
+      })
+      cases.push({
+        name: '带图：ref 是本地文件路径也能定位',
+        pass: (await resolveMediaImage([{ type: 'image', ref: png }])) === png,
+      })
+      cases.push({
+        name: '带图：拿不到像素返回 null（不静默当没图）',
+        pass: (await resolveMediaImage([{ type: 'image', ref: 'C:/definitely/not/here.png' }])) === null,
+      })
+      // 带图 + 画风转换词 → 选 img2img（保构图），不是 reference
+      {
+        const cap = {
+          ...capClient,
+          async run() {
+            return { ok: true, data: { bytes: Buffer.from('img'), seed: 1, workflow: {} } }
+          },
+        }
+        const mediaInput = {
+          text: '#画 修改为写实画风',
+          media: [{ type: 'image', path: png }],
+          cfg: { ...cfg, draw: { ...cfg.draw, outDir: os.tmpdir() } },
+          client: cap,
+          queue: { submit: async (j) => j.run() },
+        }
+        const r = await draw(mediaInput)
+        cases.push({
+          name: '带图 + 「改成…画风」走 img2img 而不是 reference',
+          pass: r.ok === true && r.data?.branch === 'img2img',
+          got: `${r.ok ? r.data?.branch : r.error}`,
+        })
+      }
+      await rm(png, { force: true })
+    }
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
