@@ -71,7 +71,8 @@ export async function readJson(file, fallback = null) {
 
 /**
  * 直接写 JSON（内部用，外部请走 writequeue）。
- * 原子性由 writequeue 保证；这里只负责序列化 + 补 version。
+ * 原子性：先写同目录临时文件，再 rename 覆盖目标（阶段 9 G46，借鉴「存储写原子」）。
+ * 崩溃在写临时文件时不会留下半截 JSON；rename 是原子操作。
  */
 export async function writeJsonNow(file, value) {
   await ensureParent(file)
@@ -79,7 +80,14 @@ export async function writeJsonNow(file, value) {
     value && typeof value === 'object' && !Array.isArray(value)
       ? { version: value.version ?? STORE_VERSION, ...value }
       : value
-  await fsp.writeFile(file, JSON.stringify(payload, null, 2), 'utf8')
+  const tmp = `${file}.tmp-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  await fsp.writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8')
+  try {
+    await fsp.rename(tmp, file)
+  } catch (err) {
+    try { await fsp.unlink(tmp) } catch { /* 临时文件清不掉就留给系统 */ }
+    throw err
+  }
   return file
 }
 

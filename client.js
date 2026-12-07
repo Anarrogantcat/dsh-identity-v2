@@ -6,10 +6,9 @@
  *   （那张 247 KB 的 panel.html）。**界面其实是旧 HTML，不是 React。**
  *   v2 直接渲染 React，不嵌 iframe —— 因为 v2 的模块和旧页面已经对不上了。
  *
- * 三个注册点（同一个 id，缺一个就是空壳或无入口）：
+ * 两个注册点（设置不再是独立槽，而是主面板第二个标签页，2026-12-07 定案）：
  *   ① sidebar.panellist  侧栏图标
- *   ② main               点开后的内容
- *   ③ settings.section   设置页
+ *   ② main               点开后的内容（两个 tab：总览 / 设置）
  *
  * 颜色只用 --dsw-alias-*，宿主切深浅主题时跟着变，不写两套。
  */
@@ -70,6 +69,10 @@ window.__ModuleLoader__.load({
         color:var(--dsw-alias-label-secondary)}
       .idn2-btn:hover{color:var(--dsw-alias-label-primary);
         border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+      .idn2-tabs{display:flex;gap:6px;margin:0 0 14px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+      .idn2-tab{font:13px/1 inherit;padding:8px 12px;cursor:pointer;background:transparent;border:0;
+        border-bottom:2px solid transparent;color:var(--dsw-alias-label-secondary)}
+      .idn2-tab.on{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-brand-primary)}
       .idn2-skel{background:var(--dsw-alias-bg-layer-2);border-radius:6px;height:14px;margin:8px 0;
         animation:idn2-shim 1.4s ease-in-out infinite}
       @keyframes idn2-shim{0%,100%{opacity:.5}50%{opacity:1}}
@@ -178,6 +181,18 @@ window.__ModuleLoader__.load({
 
     /* ---------------- 主面板 ---------------- */
 
+    /** 两个标签页：总览（只读） / 设置（可改）。设置不再是独立槽位。 */
+    function TabBar(props) {
+      return h('div', { className: 'idn2-tabs' },
+        [['overview', '总览'], ['settings', '设置']].map(([id, label]) =>
+          h('button', {
+            key: id,
+            type: 'button',
+            className: 'idn2-tab' + (props.tab === id ? ' on' : ''),
+            onClick: () => props.onChange(id),
+          }, label)))
+    }
+
     /**
      * 数据通道。
      *
@@ -189,37 +204,30 @@ window.__ModuleLoader__.load({
      * 真通道是宿主给的 webServer 路由（index.js 里挂的两条）。
      * 用相对路径 fetch，同源，不用管端口。
      */
-    const DATA_PATH = '/identity-data'
-    const DANGER_PATH = '/identity-danger'
-    const SETTINGS_PATH = '/identity-settings'
+    // 面板唯一入口：所有请求一个 POST，用 action 分流（服务端 index.js 的 PANEL_PATH）。
+    const PANEL_PATH = '/identity-action'
 
-    /** 取一次面板数据。失败一律返回 {ok:false,error}，不抛 */
-    async function fetchSummary() {
+    /** 一次面板请求。失败一律返回 {ok:false,error}，不抛 */
+    async function panelPost(action, body) {
       try {
-        const r = await fetch(DATA_PATH, { method: 'GET', headers: { accept: 'application/json' } })
-        if (!r.ok) return { ok: false, error: `面板接口返回 ${r.status}` }
+        const r = await fetch(PANEL_PATH, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, ...(body || {}) }),
+        })
+        if (!r.ok) {
+          const code = r.status === 413 ? 'too_large' : `http_${r.status}`
+          return { ok: false, code, error: `面板接口返回 ${r.status}` }
+        }
         return await r.json()
       } catch (e) {
         // 路由没挂（插件没起来/宿主没给 webServer）时就是这里
-        return { ok: false, error: `连不上面板接口：${(e && e.message) || e}` }
+        return { ok: false, code: 'no_link', error: `连不上面板接口：${(e && e.message) || e}` }
       }
     }
 
-    /** 提交一个危险操作。确认逻辑在服务端再判一次，前端过的不算数 */
-    async function postDanger(body) {
-      try {
-        const r = await fetch(DANGER_PATH, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body || {}),
-        })
-        if (!r.ok) return { ok: false, error: `操作接口返回 ${r.status}` }
-        return await r.json()
-      } catch (e) {
-        return { ok: false, error: `连不上操作接口：${(e && e.message) || e}` }
-      }
-    }
     function IdentityPanel() {
+      const [tab, setTab] = React.useState('overview')
       const [phase, setPhase] = React.useState('loading')
       const [sum, setSum] = React.useState(null)
       const [err, setErr] = React.useState(null)
@@ -231,7 +239,7 @@ window.__ModuleLoader__.load({
         started.current = Date.now()
 
         let alive = true
-        fetchSummary()
+        panelPost('data')
           .then((r) => {
             if (!alive) return
             // 路由没挂 / 插件没起来：这不是「数据为空」，是「没通道」。
@@ -276,7 +284,8 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'idn2-root' },
           h('style', null, CSS),
           h('h1', { className: 'idn2-h1' }, LABEL),
-          h('p', { className: 'idn2-sub' }, '状态总览 · 只读，要改去设置页'),
+          h('p', { className: 'idn2-sub' }, '状态总览 / 设置'),
+          h(TabBar, { tab, onChange: setTab }),
           h(Empty, {
             title: '面板接口还没接上',
             hint: '插件里挂面板路由失败了（宿主没给 webServer）。看日志里那行 [identity] 就知道原因',
@@ -298,12 +307,13 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'idn2-root' },
         h('style', null, CSS),
         h('h1', { className: 'idn2-h1' }, LABEL),
-        h('p', { className: 'idn2-sub' }, '状态总览 · 只读，要改去设置页'),
+        h('p', { className: 'idn2-sub' }, '状态总览 / 设置 · 数据来自 dashboardSummary，面板不直接读文件'),
+        h(TabBar, { tab, onChange: setTab }),
 
-        phase === 'loading' ? h(Skeleton) : null,
-        phase === 'error' ? h(ErrorBox, { message: err, onRetry: load, where: '主面板' }) : null,
+        tab === 'settings' ? h(SettingsBody, {}) : phase === 'loading' ? h(Skeleton) : null,
+        tab === 'settings' ? null : phase === 'error' ? h(ErrorBox, { message: err, onRetry: load, where: '主面板' }) : null,
 
-        phase === 'ready'
+        tab === 'settings' ? null : phase === 'ready'
           ? h(React.Fragment, null,
               h('div', { className: 'idn2-card' },
                 h('div', { className: 'idn2-card-h' },
@@ -327,7 +337,25 @@ window.__ModuleLoader__.load({
                     ? h(Bar, { label: '占用', value: mem.count, max: mem.cap, tone: 'thin' })
                     : h('div', { className: 'idn2-kv' },
                         h('span', null, '占用'),
-                        h('span', null, mem ? shown(mem.count) : '取不到')))),
+                        h('span', null, mem ? shown(mem.count) : '取不到'))),
+
+                // 成长（v7 ③）：三态计数，数字来自 dashboard.growth，面板不自己算
+                h('div', { className: 'idn2-card' },
+                  h('div', { className: 'idn2-card-h' }, h('span', null, '成长')),
+                  sum.growth
+                    ? h(React.Fragment, null,
+                        h('div', { className: 'idn2-kv' }, h('span', null, '观察中'), h('span', null, shown(sum.growth.candidate))),
+                        h('div', { className: 'idn2-kv' }, h('span', null, '已固化'), h('span', null, shown(sum.growth.primary))),
+                        h('div', { className: 'idn2-kv' }, h('span', null, '已淘汰'), h('span', null, shown(sum.growth.dropped))))
+                    : h('div', { className: 'idn2-kv' }, h('span', null, '状态'), h('span', null, '取不到'))),
+
+                // 情绪七维（v7 ⑥）：每维一根细条，值域 0..1
+                h('div', { className: 'idn2-card' },
+                  h('div', { className: 'idn2-card-h' }, h('span', null, '情绪')),
+                  sum.moodSeven && sum.moodSeven.seven
+                    ? Object.entries(sum.moodSeven.seven).slice(0, 7).map(([k, v], i) =>
+                        h(Bar, { key: k + i, label: k, value: v, max: 1, tone: 'seg' }))
+                    : h('div', { className: 'idn2-kv' }, h('span', null, '七维'), h('span', null, '取不到')))),
 
               h('div', { className: 'idn2-card' },
                 h('div', { className: 'idn2-card-h' },
@@ -371,7 +399,7 @@ window.__ModuleLoader__.load({
       const [done, setDone] = React.useState('')
 
       const run = () => {
-        Promise.resolve(postDanger({ action: it.action, typed }))
+        Promise.resolve(panelPost('danger', { action: it.action, typed }))
           .then((r) => setDone(r && r.ok ? '已执行' : ((r && r.error) || '没执行')))
           .catch((e) => setDone(String((e && e.message) || e)))
       }
@@ -418,32 +446,16 @@ window.__ModuleLoader__.load({
         done ? h('div', { style: { fontSize: 12, marginTop: 6 } }, done) : null)
     }
 
-    /* ---------------- 设置页 ---------------- */
+    /* ---------------- 设置（主面板第二个标签页） ---------------- */
 
     /** 读设置项（含当前值、默认值、说明） */
     async function fetchSettings() {
-      try {
-        const r = await fetch(SETTINGS_PATH, { method: 'GET', headers: { accept: 'application/json' } })
-        if (!r.ok) return { ok: false, error: `设置接口返回 ${r.status}` }
-        return await r.json()
-      } catch (e) {
-        return { ok: false, error: `连不上设置接口：${(e && e.message) || e}` }
-      }
+      return panelPost('settings')
     }
 
     /** 提交一批改动。服务端会再校验一次 */
     async function putSettings(patch) {
-      try {
-        const r = await fetch(SETTINGS_PATH, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ patch }),
-        })
-        if (!r.ok) return { ok: false, error: `设置接口返回 ${r.status}` }
-        return await r.json()
-      } catch (e) {
-        return { ok: false, error: `连不上设置接口：${(e && e.message) || e}` }
-      }
+      return panelPost('settings.save', { patch })
     }
 
     const INPUT_STYLE = {
@@ -552,7 +564,7 @@ window.__ModuleLoader__.load({
       { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连' },
     ]
 
-    function IdentitySettings() {
+    function SettingsBody() {
       const [phase, setPhase] = React.useState('loading')
       const [groups, setGroups] = React.useState([])
       const [err, setErr] = React.useState(null)
@@ -584,8 +596,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       const body = []
-      body.push(h('h1', { key: 'h', className: 'idn2-h1' }, LABEL + ' · 设置'))
-      body.push(h('p', { key: 's', className: 'idn2-sub' }, '能改的都在这里；主面板只看不改'))
+      body.push(h('div', { key: 's', className: 'idn2-sub' }, '能改的都在这里；总览只看不改'))
 
       if (phase === 'loading') body.push(h(Skeleton, { key: 'l' }))
       if (phase === 'error') {
@@ -617,7 +628,7 @@ window.__ModuleLoader__.load({
           '不可逆的要输入「确认」二字；可逆的单击生效'),
         DANGER_ACTIONS.map((it) => h(DangerRow, { key: it.action, item: it }))))
 
-      return h('div', { className: 'idn2-root' }, h('style', null, CSS), ...body)
+      return h(React.Fragment, null, ...body)
     }
 
     /* ---------------- 注册 ---------------- */
@@ -640,7 +651,8 @@ window.__ModuleLoader__.load({
             }, WhaleIcon))
         } catch (err) { fail('侧栏入口', err) }
 
-        // ② 主面板。key 与侧栏 id 一致，点图标才切得过来
+        // ② 主面板。key 与侧栏 id 一致，点图标才切得过来；
+        // 设置是它的第二个标签页，不再单独注册 settings.section（2026-12-07 定案）。
         try {
           ctx.slots.inject('main', () =>
             ctx.slots.register({
@@ -648,17 +660,6 @@ window.__ModuleLoader__.load({
               key: PANEL_ID,
             }, IdentityPanel))
         } catch (err) { fail('主面板', err) }
-
-        // ③ 设置页。与主面板同 id，但挂在不同槽，互不影响
-        try {
-          ctx.slots.inject('settings.section', () =>
-            ctx.slots.register({
-              name: 'settings.section',
-              id: PANEL_ID,
-              order: 50,
-              label: () => LABEL,
-            }, IdentitySettings))
-        } catch (err) { fail('设置页', err) }
       },
     }
   },

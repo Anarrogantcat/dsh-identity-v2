@@ -220,6 +220,33 @@ export async function dashboardSummary(opts = {}) {
     today,
     risks,
     memory: memCard,
+    // 成长卡（阶段 9，v7 ③）：观察中/已固化/已淘汰各几条 + 前 5 条词条。
+    // 不编数：traits 取不到就整体 null，面板显示「取不到」。
+    growth: tr?.data
+      ? {
+          primary: tr.data.primary ?? null,
+          candidate: tr.data.candidate ?? null,
+          dropped: tr.data.dropped ?? null,
+          items: Array.isArray(tr.data.items)
+            ? tr.data.items.slice(0, 5).map((t) => ({
+                topic: t.topic ?? null,
+                status: t.status ?? null,
+                weight: typeof t.weight === 'number' ? Math.round(t.weight * 100) / 100 : null,
+              }))
+            : null,
+        }
+      : null,
+    // 情绪七维（阶段 9，v7 ⑥）：面板画七维条，不自己猜
+    moodSeven: (() => {
+      const src = m?.data ?? m
+      if (!src || typeof src !== 'object') return null
+      return {
+        seven: src.seven ?? null,
+        needs: src.needs ?? null,
+        valence: typeof src.valence === 'number' ? src.valence : null,
+        intensity: typeof src.intensity === 'number' ? src.intensity : null,
+      }
+    })(),
     layers,
     lights,
     // 日志卡：多大、几条、有没有超上限、按分类的事件分布。

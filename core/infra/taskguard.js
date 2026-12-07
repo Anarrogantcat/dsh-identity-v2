@@ -41,9 +41,11 @@ async function loadState() {
   return data
 }
 
-function saveState(s) {
-  // 闸门状态丢了不影响正确性（最坏是原本幂等的跑两次），所以可以 fire-and-forget
-  void writeJsonNow(statePath(), s).catch(() => {})
+async function saveState(s) {
+  // 必须等落盘：幂等判据（lastDay/lastRunKey）是读文件的，没写完就返回会让
+  // 紧接着的第二次调用读到旧状态、把同一个 runKey 再跑一遍（阶段 9 实测踩到）。
+  // 落盘失败不影响正确性（最坏是原本幂等的跑两次），所以吞掉错误。
+  try { await writeJsonNow(statePath(), s) } catch { /* 丢了最坏多跑一次 */ }
 }
 
 /** 全局单并发：串行队列 */
@@ -191,7 +193,7 @@ async function execute({ key, kind, runKey, at, cfg, opts, fn, started }) {
       disabledUntil: disabled ? endOfDay(Date.now()) : 0,
       nextAllowedAt: disabled ? 0 : Date.now() + cfg.backoffBaseMs * 2 ** Math.max(0, fails - 1),
     }
-    saveState(fin)
+    await saveState(fin)
     void audit('tick.fail', { tick: key, error: error.slice(0, 120), ms, fails })
     return { ran: true, error, ms }
   }
@@ -208,7 +210,7 @@ async function execute({ key, kind, runKey, at, cfg, opts, fn, started }) {
     disabledUntil: 0,
     nextAllowedAt: 0,
   }
-  saveState(fin)
+  await saveState(fin)
   return { ran: true, ms, result }
 }
 

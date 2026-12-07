@@ -2477,13 +2477,14 @@ export async function stage18Test() {
     const pkgRaw = await readFile(new URL('../package.json', import.meta.url), 'utf8')
     const pkg = JSON.parse(pkgRaw)
 
-    /* ---- 1 三个注册点齐全（缺一个就是空壳或无入口） ---- */
-    for (const slot of ['sidebar.panellist', 'main', 'settings.section']) {
+    /* ---- 1 两个注册点齐全（缺一个就是空壳或无入口；阶段 9 起设置并入主面板） ---- */
+    for (const slot of ['sidebar.panellist', 'main']) {
       all = line(
         new RegExp(`inject\\('${slot.replace('.', '\\.')}'`).test(src),
         `注册了 ${slot}`,
       ) && all
     }
+    all = line(!/inject\('settings\.section'/.test(src), '不注册 settings.section（设置是主面板的 tab）') && all
 
     /* ---- 2 侧栏 id 与主面板 key 必须一致 ---- */
     {
@@ -2655,7 +2656,7 @@ export async function stage19Test() {
       // 阶段 19 当时写的是 window.__DSH_IDENTITY__（全局注入的设想）。
       // 阶段 24 查出来那个全局跨进程根本够不着，改成 HTTP 路由了 ——
       // 断言跟着改成真实现了会走的路，不是改断言去迁就。
-      all = line(/identity-data/.test(src), '客户端走面板路由（阶段 24 修正）') && all
+      all = line(/identity-action/.test(src), '客户端走面板单入口（阶段 9 修正）') && all
       all = line(/fetch\(/.test(src), '客户端用 fetch 取数') && all
 
       // 缺通道时必须明说「没接上」，不许静静显示空卡片
@@ -3150,7 +3151,8 @@ export async function stage24Test() {
 
       all = line(/sidebar\.panellist/.test(src), '③ 注册左侧入口 sidebar.panellist') && all
       all = line(/slots\.inject\('main'/.test(src), '③ 注册主面板 main') && all
-      all = line(/settings\.section/.test(src), '③ 注册设置页 settings.section') && all
+      const clientCode = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+      all = line(!/settings\.section/.test(clientCode), '③ 设置并入主面板，不注册 settings.section（阶段 9）') && all
       // 三个挂点必须共用一个 id，否则点图标切不过去
       all = line(/id:\s*PANEL_ID/.test(src), '③ 侧栏用统一 id') && all
       all = line(/key:\s*PANEL_ID/.test(src), '③ 主面板 key 与侧栏 id 同源') && all
@@ -3185,23 +3187,38 @@ export async function stage24Test() {
       return { ctx, routes }
     }
 
+    /* 阶段 9：面板只有一个 POST 入口 —— 造一个能吐 JSON body 的 req */
+    const postReq = (body, headers = {}) => {
+      const raw = body === undefined ? '' : JSON.stringify(body)
+      return {
+        method: 'POST',
+        headers: { 'content-length': String(Buffer.byteLength(raw)), ...headers },
+        on(e, f) {
+          if (e === 'data' && raw) f(Buffer.from(raw))
+          if (e === 'end') f()
+        },
+      }
+    }
+    /** 造一个空 POST（没有 body） */
+    const emptyPost = () => ({ method: 'POST', headers: {}, on(e, f) { if (e === 'end') f() } })
+
     {
       const { ctx, routes } = mkCtx()
       const r = await P.apply(ctx, {})
       all = line(r.ok === true, '假宿主下 apply 成功', JSON.stringify(r.problems)) && all
       all = line(r.started.some((x) => String(x).startsWith('routes')), '路由挂上了', r.started.join('|')) && all
       all = line(r.started.includes('llm'), '模型通道也接上了', r.started.join('|')) && all
-      all = line(routes.has(P.DATA_PATH), '面板路由在', [...routes.keys()].join(',')) && all
-      all = line(routes.has(P.DANGER_PATH), '危险操作路由在', [...routes.keys()].join(',')) && all
+      all = line(routes.has(P.PANEL_PATH), '面板路由在（单入口）', [...routes.keys()].join(',')) && all
+      all = line(routes.size === 1, '只挂了一个面板路由（阶段 9 单入口）', String(routes.size)) && all
     }
 
     /* ---- 4 面板路由真的返回 dashboardSummary 的数据 ---- */
     {
       const { ctx, routes } = mkCtx()
       await P.apply(ctx, {})
-      const handler = routes.get(P.DATA_PATH)
+      const handler = routes.get(P.PANEL_PATH)
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      await handler({ method: 'GET' }, res)
+      await handler(postReq({ action: 'data' }), res)
       const j = JSON.parse(res.body)
       all = line(res.code === 200, '面板路由回 200', String(res.code)) && all
       all = line(j.ok === true, '面板数据 ok', String(j.ok)) && all
@@ -3210,14 +3227,14 @@ export async function stage24Test() {
       all = line(keys.includes('sources'), '数据里有 sources（能看出哪项没取到）', keys.join(',')) && all
     }
 
-    /* ---- 5 面板路由的方法与异常 ---- */
+    /* ---- 5 面板路由的方法（非 POST 一律 405） ---- */
     {
       const { ctx, routes } = mkCtx()
       await P.apply(ctx, {})
-      const handler = routes.get(P.DATA_PATH)
+      const handler = routes.get(P.PANEL_PATH)
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      await handler({ method: 'POST' }, res)
-      all = line(res.code === 405, '面板路由只收 GET（POST 回 405）', String(res.code)) && all
+      await handler({ method: 'GET' }, res)
+      all = line(res.code === 405, '面板路由只收 POST（GET 回 405）', String(res.code)) && all
     }
 
     /* ---- 6 dashboardSummary 自己炸了，也不许把接口打成 500 ---- */
@@ -3243,18 +3260,18 @@ export async function stage24Test() {
       })
       all = line(m.ok === true, '自定 getter 也能挂') && all
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      await routes.get(P.DATA_PATH)({ method: 'GET' }, res)
+      await routes.get(P.PANEL_PATH)(postReq({ action: 'data' }), res)
       const j = JSON.parse(res.body)
       // 200 + ok:false 比 500 好：前端能走「错误态并显示原因」，500 只会说「取不到」
       all = line(res.code === 200 && j.ok === false, '取数抛错时回 200 + ok:false', `${res.code}/${j.ok}`) && all
       all = line(/数据库炸了/.test(j.error), '错误原因带出来了', j.error) && all
     }
 
-    /* ---- 7 没有 webServer 时如实报，且不抛 ---- */
+    /* ---- 7 没有 webServer 时如实报，且不抛、仍算能启动（可选服务） ---- */
     {
       const { ctx } = mkCtx({ noWebServer: true })
       const r = await P.apply(ctx, {})
-      all = line(r.ok === false, '没有 webServer 时 apply 报不完整') && all
+      all = line(r.ok === true, '没有 webServer 仍能启动（只降级，不冒充失败）', JSON.stringify(r.problems)) && all
       all = line(r.problems.some((p) => /webServer/.test(p)), '问题里点名 webServer', r.problems.join('|')) && all
     }
 
@@ -3264,7 +3281,7 @@ export async function stage24Test() {
       const r = await P.apply(ctx, {})
       all = line(r.started.some((x) => String(x).startsWith('routes')), '没有 llm 时面板路由照常挂') && all
       all = line(r.problems.some((p) => /llm/.test(p)), '问题里点名 llm', r.problems.join('|')) && all
-      all = line(routes.has(P.DATA_PATH), '面板路由确实在') && all
+      all = line(routes.has(P.PANEL_PATH), '面板路由确实在') && all
     }
 
     /* ---- 9 危险操作：接了执行器以后，没给动作就被拒 ---- */
@@ -3272,8 +3289,8 @@ export async function stage24Test() {
       const { ctx, routes } = mkCtx()
       await P.apply(ctx, {})
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      const req = { method: 'POST', on(e, f) { if (e === 'end') f() } }
-      await routes.get(P.DANGER_PATH)(req, res)
+      const req = emptyPost()
+      await routes.get(P.PANEL_PATH)(req, res)
       const j = JSON.parse(res.body)
       // 空 body → 没有 action → 未登记，拒。
       // 阶段 24 时还没执行器，那时回的是 not_configured；
@@ -3292,8 +3309,8 @@ export async function stage24Test() {
       )
       all = line(m.ok === true, '不传 getDanger 也能挂（只读面板）') && all
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      const req = { method: 'POST', on(e, f) { if (e === 'end') f() } }
-      await routes.get(P.DANGER_PATH)(req, res)
+      const req = postReq({ action: 'danger' })
+      await routes.get(P.PANEL_PATH)(req, res)
       const j = JSON.parse(res.body)
       // 这是重点：没接执行器就必须 ok:false，不许假装成功
       all = line(j.ok === false && j.code === 'not_configured', '没执行器时不假装成功', `${j.ok}/${j.code}`) && all
@@ -3316,15 +3333,9 @@ export async function stage24Test() {
       )
       all = line(m.ok === true, '带执行器也能挂') && all
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      const payload = JSON.stringify({ action: 'memory.clear', typed: '确认' })
-      const req = {
-        method: 'POST',
-        on(e, f) {
-          if (e === 'data') f(Buffer.from(payload))
-          if (e === 'end') f()
-        },
-      }
-      await routes.get(P.DANGER_PATH)(req, res)
+      // 阶段 9 协议：{action:'danger', op:'memory.clear', typed:'确认'}
+      const req = postReq({ action: 'danger', op: 'memory.clear', typed: '确认' })
+      await routes.get(P.PANEL_PATH)(req, res)
       const j = JSON.parse(res.body)
       all = line(j.ok === true, '执行器结果透传', res.body.slice(0, 40)) && all
       all = line(got && got.action === 'memory.clear' && got.typed === '确认', '请求体解析正确', JSON.stringify(got)) && all
@@ -3342,12 +3353,13 @@ export async function stage24Test() {
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
       const req = {
         method: 'POST',
+        headers: {},
         on(e, f) {
           if (e === 'data') f(Buffer.from('{不是json'))
           if (e === 'end') f()
         },
       }
-      await routes.get(P.DANGER_PATH)(req, res)
+      await routes.get(P.PANEL_PATH)(req, res)
       const j = JSON.parse(res.body)
       all = line(j.ok === false && j.code === 'bad_request', '坏 JSON 回 bad_request', j.code) && all
     }
@@ -3357,16 +3369,14 @@ export async function stage24Test() {
       const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
       const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
       all = line(!/__DSH_IDENTITY__/.test(code), '客户端不再读 window.__DSH_IDENTITY__（跨进程够不着）') && all
-      all = line(/identity-data/.test(code), '客户端走面板路由') && all
-      all = line(/identity-danger/.test(code), '客户端走危险操作路由') && all
+      all = line(/identity-action/.test(code), '客户端走面板单入口') && all
       all = line(/fetch\(/.test(code), '用的是 fetch') && all
     }
 
     /* ---- 13 路径两边必须完全一致（改一边忘了另一边就是空面板） ---- */
     {
       const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-      all = line(src.includes(P.DATA_PATH), '客户端路径与服务端一致（面板）', P.DATA_PATH) && all
-      all = line(src.includes(P.DANGER_PATH), '客户端路径与服务端一致（危险操作）', P.DANGER_PATH) && all
+      all = line(src.includes(P.PANEL_PATH), '客户端路径与服务端一致（单入口）', P.PANEL_PATH) && all
     }
 
     /* ---- 14 apply 里出现异常也不许往外抛（抛了整个插件加载失败） ---- */
@@ -3399,6 +3409,17 @@ export async function stage25Test() {
   console.log('\n[阶段 25 验收：危险操作执行器]')
   const h = await createHarness()
   let all = true
+  const postReq = (body, headers = {}) => {
+    const s = typeof body === 'string' ? body : JSON.stringify(body ?? {})
+    return {
+      method: 'POST',
+      headers: { 'content-length': String(Buffer.byteLength(s)), ...headers },
+      on(e, f) {
+        if (e === 'data' && s) f(Buffer.from(s))
+        if (e === 'end') f()
+      },
+    }
+  }
 
   try {
     const R = await import('../core/danger-run.js')
@@ -3576,15 +3597,8 @@ export async function stage25Test() {
       }
       await P.apply(ctx, {})
       const res = { code: 0, body: '', writeHead(c) { this.code = c }, end(b) { this.body = b } }
-      const payload = JSON.stringify({ action: 'not.registered', typed: '确认' })
-      const req = {
-        method: 'POST',
-        on(e, f) {
-          if (e === 'data') f(Buffer.from(payload))
-          if (e === 'end') f()
-        },
-      }
-      await routes.get(P.DANGER_PATH)(req, res)
+      const req = postReq({ action: 'danger', op: 'not.registered', typed: '确认' })
+      await routes.get(P.PANEL_PATH)(req, res)
       const j = JSON.parse(res.body)
       all = line(j.code === 'not_registered', '入口把执行器接上了（不再是 not_configured）', j.code) && all
     }
@@ -3729,28 +3743,29 @@ export async function stage26Test() {
     {
       const { routes, ctx } = mkCtx()
       await P.apply(ctx, {})
-      all = line(routes.has(P.SETTINGS_PATH), '设置路由挂上了', [...routes.keys()].join(',')) && all
+      all = line(routes.has(P.PANEL_PATH), '面板单入口挂上了（设置也是它）', [...routes.keys()].join(',')) && all
+      const h2 = routes.get(P.PANEL_PATH)
 
-      // GET
+      // 读设置：POST action=settings
       let res = mkRes()
-      await routes.get(P.SETTINGS_PATH)(mkReq('GET'), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings' })), res)
       let j = JSON.parse(res.body)
-      all = line(j.ok === true && Array.isArray(j.data.groups), 'GET 返回分组', String(j.ok)) && all
+      all = line(j.ok === true && Array.isArray(j.data.groups), '读设置返回分组', String(j.ok)) && all
       const total = j.data.groups.reduce((n, g) => n + g.items.length, 0)
-      all = line(total === u.count, 'GET 返回的项数与清单一致', `${total}/${u.count}`) && all
+      all = line(total === u.count, '读设置返回的项数与清单一致', `${total}/${u.count}`) && all
 
-      // PUT 合法
+      // 保存：POST action=settings.save
       res = mkRes()
-      await routes.get(P.SETTINGS_PATH)(mkReq('PUT', JSON.stringify({ patch: { 'draw.loras.max': 6 } })), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 6 } })), res)
       j = JSON.parse(res.body)
-      all = line(j.ok === true, 'PUT 合法改动成功', j.error) && all
+      all = line(j.ok === true, '合法改动保存成功', j.error) && all
       all = line(j.data?.changed?.['draw.loras.max'] === 6, '回执里说清改了什么', JSON.stringify(j.data?.changed)) && all
       // 回执带最新全量，界面不用再请求一次
-      all = line(Array.isArray(j.data?.groups), 'PUT 顺带回最新全量（省一次往返）') && all
+      all = line(Array.isArray(j.data?.groups), '保存顺带回最新全量（省一次往返）') && all
 
       // 读回来确认真的存了
       res = mkRes()
-      await routes.get(P.SETTINGS_PATH)(mkReq('GET'), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings' })), res)
       j = JSON.parse(res.body)
       const now = j.data.groups.find((g) => g.id === 'draw').items.find((i) => i.id === 'draw.loras.max')
       all = line(now.value === 6, '改动真的落盘了（读回来是 6）', String(now.value)) && all
@@ -3760,32 +3775,32 @@ export async function stage26Test() {
     {
       const { routes, ctx } = mkCtx()
       await P.apply(ctx, {})
-      const h2 = routes.get(P.SETTINGS_PATH)
+      const h2 = routes.get(P.PANEL_PATH)
 
       let res = mkRes()
-      await h2(mkReq('PUT', JSON.stringify({ patch: { 'draw.loras.max': 999 } })), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 999 } })), res)
       let j = JSON.parse(res.body)
       all = line(j.ok === false && j.code === 'invalid', '越界值被服务端拒', j.code) && all
       all = line(Array.isArray(j.errors) && j.errors.length > 0, '逐项错误一起带出来（界面能标红）', JSON.stringify(j.errors?.[0])) && all
 
       res = mkRes()
-      await h2(mkReq('PUT', JSON.stringify({ patch: { 'no.such': 1 } })), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'no.such': 1 } })), res)
       j = JSON.parse(res.body)
       all = line(j.ok === false, '未登记字段被拒') && all
 
       res = mkRes()
-      await h2(mkReq('PUT', '{不是json'), res)
+      await h2(mkReq('POST', '{不是json'), res)
       j = JSON.parse(res.body)
       all = line(j.ok === false && j.code === 'bad_request', '坏 JSON 回 bad_request', j.code) && all
 
       res = mkRes()
-      await h2(mkReq('PUT', JSON.stringify({})), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings.save' })), res)
       j = JSON.parse(res.body)
       all = line(j.ok === false && j.code === 'bad_request', '缺少 patch 被拒', j.code) && all
 
       res = mkRes()
       await h2(mkReq('DELETE'), res)
-      all = line(res.code === 405, '只收 GET/PUT（DELETE 回 405）', String(res.code)) && all
+      all = line(res.code === 405, '只收 POST（DELETE 回 405）', String(res.code)) && all
     }
 
     /* ---- 9 保存进审计（改了配置要能查出谁改的） ---- */
@@ -3806,8 +3821,8 @@ export async function stage26Test() {
     {
       const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
       const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-      all = line(/identity-settings/.test(code), '客户端走设置路由') && all
-      all = line(src.includes(P.SETTINGS_PATH), '客户端与服务端路径一致', P.SETTINGS_PATH) && all
+      all = line(/identity-action/.test(code), '客户端走面板单入口') && all
+      all = line(src.includes(P.PANEL_PATH), '客户端与服务端路径一致', P.PANEL_PATH) && all
       // 四种控件都要有，否则某些字段没法改
       all = line(/type: 'checkbox'/.test(code), '有开关控件') && all
       all = line(/type: 'number'/.test(code), '有数字控件') && all
@@ -6932,6 +6947,203 @@ async function stage49Test() {
   return all
 }
 
+/* ---------------- 阶段 50：面板 UI（单入口 / 设置并入主面板 / 新字段 / 不泄密钥） ---------------- */
+async function stage50Test() {
+  let all = true
+  console.log('\n[阶段 50] 面板 UI：单 POST 入口、设置并入主面板、成长/情绪字段、密钥不落面')
+  const P = await import('../index.js')
+  const { readFile } = await import('node:fs/promises')
+
+  const mkRes = () => ({
+    code: 0,
+    headers: {},
+    body: '',
+    writeHead(c, h) {
+      this.code = c
+      this.headers = h ?? {}
+    },
+    end(b) {
+      this.body = b
+    },
+  })
+  const mkReq = (method, body) => ({
+    method,
+    headers: { 'content-length': String(body ? Buffer.byteLength(body) : 0) },
+    on(e, f) {
+      if (e === 'data' && body) f(Buffer.from(body))
+      if (e === 'end') f()
+    },
+  })
+  const mkCtx = () => {
+    const routes = new Map()
+    const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+    return {
+      routes,
+      ctx: {
+        logger: { error() {}, log() {}, info() {} },
+        inject(_s, cb) { cb({ webServer: ws, llm: { stream: async function* () {} }, get: (n) => (n === 'webServer' ? ws : undefined) }) },
+        effect() {},
+      },
+    }
+  }
+  const hdrs = (res) => JSON.stringify(res.headers ?? {})
+
+  /* ---- A 单入口协议 ---- */
+  {
+    const { ctx, routes } = mkCtx()
+    const r = await P.apply(ctx, {})
+    all = line(r.ok === true, 'A1 假宿主 apply 成功', JSON.stringify(r.problems)) && all
+    all = line(routes.size === 1 && routes.has(P.PANEL_PATH), 'A2 只有一个面板入口', [...routes.keys()].join(',')) && all
+    const h = routes.get(P.PANEL_PATH)
+
+    let res = mkRes()
+    await h({ method: 'GET' }, res)
+    all = line(res.code === 405, 'A3 非 POST → 405', String(res.code)) && all
+
+    res = mkRes()
+    await h(mkReq('POST', '{不是json'), res)
+    all = line(res.code === 200 && JSON.parse(res.body).code === 'bad_request', 'A4 坏 JSON → bad_request') && all
+
+    res = mkRes()
+    await h({ method: 'POST', headers: { 'content-length': String(65 * 1024) } }, res)
+    all = line(res.code === 413, 'A5 超 64KB → 413', String(res.code)) && all
+
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'nope' })), res)
+    all = line(JSON.parse(res.body).code === 'not_registered', 'A6 未登记 action 拒') && all
+
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'data' })), res)
+    all = line(/no-store/.test(hdrs(res)), 'A7 面板响应 no-store', hdrs(res)) && all
+    all = line(!/sk-[A-Za-z0-9]/.test(res.body), 'A8 面板数据不带明文密钥') && all
+  }
+
+  /* ---- B data / settings / danger / audit 四个 action ---- */
+  {
+    const { ctx, routes } = mkCtx()
+    await P.apply(ctx, {})
+    const h = routes.get(P.PANEL_PATH)
+
+    // data：成长 / 情绪七维要能取到（阶段 9 新字段）
+    let res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'data' })), res)
+    let j = JSON.parse(res.body)
+    all = line(j.ok === true && j.data.growth && j.data.moodSeven, 'B1 data 带 growth/moodSeven', Object.keys(j.data ?? {}).join(',')) && all
+    all = line(Array.isArray(j.data.growth.items), 'B2 growth.items 是数组（空目录可为空）') && all
+    all = line(j.data.moodSeven && typeof j.data.moodSeven.seven === 'object', 'B3 moodSeven.seven 是对象') && all
+
+    // settings 读
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'settings' })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === true && Array.isArray(j.data.groups), 'B4 settings 返回分组') && all
+    const total = j.data.groups.reduce((n, g) => n + g.items.length, 0)
+    all = line(total > 5, 'B5 设置项都在', String(total)) && all
+
+    // settings.save
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 6 } })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === true && j.data.changed['draw.loras.max'] === 6, 'B6 settings.save 生效') && all
+
+    // audit
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'audit', tail: 5 })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === true && Array.isArray(j.data), 'B7 audit 能读', j.code ?? '') && all
+  }
+
+  /* ---- C 危险操作（danger + op）与只读执行器缺失 ---- */
+  {
+    const routes = new Map()
+    const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+    let got = null
+    const m = await P.mountRoutes(
+      { inject: (_s, cb) => cb({ webServer: ws, get: () => ws }), effect() {} },
+      {
+        getSummary: async () => ({ ok: true, data: {} }),
+        getDanger: async (b) => {
+          got = b
+          return { ok: true, data: { done: 1 } }
+        },
+      },
+    )
+    all = line(m.ok === true, 'C1 带执行器也能挂') && all
+    const res = mkRes()
+    await routes.get(P.PANEL_PATH)(mkReq('POST', JSON.stringify({ action: 'danger', op: 'memory.clear', typed: '确认' })), res)
+    const j = JSON.parse(res.body)
+    all = line(j.ok === true, 'C2 danger 结果透传') && all
+    all = line(got && got.action === 'memory.clear' && got.typed === '确认', 'C3 op 正确传给执行器', JSON.stringify(got)) && all
+  }
+
+  /* ---- D 客户端结构：只两个挂点、设置是 tab、面板走单入口 ---- */
+  {
+    const src = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    all = line(/inject\('sidebar\.panellist'/.test(code), 'D1 注册侧栏入口') && all
+    all = line(/inject\('main'/.test(code), 'D2 注册主面板') && all
+    all = line(!/inject\('settings\.section'/.test(code), 'D3 不注册 settings.section（设置是 tab）') && all
+    all = line(/PANEL_PATH\s*=\s*'\/identity-action'/.test(code), 'D4 单入口路径一致') && all
+    all = line(/function TabBar/.test(code), 'D5 有 tab 切换') && all
+    all = line(/growth/.test(code) && /moodSeven/.test(code), 'D6 页面渲染成长/情绪字段') && all
+    all = line(/not_configured|没接上/.test(code), 'D7 接口缺失有明确提示') && all
+  }
+
+  if (all) console.log('[汇总] 阶段 50 全部通过')
+  else console.log('[汇总] 阶段 50 有不通过项')
+  return all
+}
+
+/* 阶段 50 补充：服务缺失语义（G47 的运行态证据） */
+async function stage50ExtTest() {
+  let all = true
+  console.log('\n[阶段 50+] 服务缺失：必需硬失败、可选降级不阻断')
+  const P = await import('../index.js')
+
+  const mkCtx = (services) => {
+    const routes = new Map()
+    const ws = { register({ path, handler }) { routes.set(path, handler); return () => {} } }
+    services = { ...services }
+    return {
+      routes,
+      ctx: {
+        logger: { error() {}, log() {}, info() {} },
+        inject(_s, cb) {
+          cb({
+            ...(services.webServer === false ? {} : { webServer: ws }),
+            ...(services.llm === false ? {} : { llm: { stream: async function* () {} } }),
+            get(n) {
+              if (n === 'webServer') return services.webServer === false ? undefined : ws
+              return undefined
+            },
+          })
+        },
+        effect() {},
+      },
+    }
+  }
+
+  // E1：没有 llm 服务 → boot 必须失败，并说清原因
+  {
+    const { ctx } = mkCtx({ llm: false })
+    const r = await P.apply(ctx, {})
+    all = line(r.ok === false, 'E1 没有模型服务 → ok:false（不冒充成功）', JSON.stringify(r.problems)) && all
+    all = line((r.problems || []).some((p) => /llm|模型/.test(p)), 'E1b problems 点名模型服务', (r.problems || []).join(' / ')) && all
+  }
+
+  // E2：没有 webServer → 能说话（boot 不失败），但记录「面板挂不上」
+  {
+    const { ctx } = mkCtx({ webServer: false })
+    const r = await P.apply(ctx, {})
+    all = line(r.ok === true, 'E2 没有 webServer 仍能启动（只降级）', JSON.stringify(r.problems)) && all
+    all = line((r.problems || []).some((p) => /webServer|面板/.test(p)), 'E2b problems 记录面板不可用', (r.problems || []).join(' / ')) && all
+  }
+
+  if (all) console.log('[汇总] 阶段 50+ 全部通过')
+  else console.log('[汇总] 阶段 50+ 有不通过项')
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -7039,6 +7251,10 @@ const mode = process.argv.includes('--smoke')
                                                 ? 'stage48'
                                                 : process.argv.includes('--stage49')
                                                   ? 'stage49'
+                                                : process.argv.includes('--stage50')
+                                                  ? 'stage50'
+                                                  : process.argv.includes('--stage50ext')
+                                                    ? 'stage50ext'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -7090,6 +7306,8 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage47') ok = (await stage47Test()) && ok
   if (mode === 'stage48') ok = (await stage48Test()) && ok
   if (mode === 'stage49') ok = (await stage49Test()) && ok
+  if (mode === 'stage50') ok = (await stage50Test()) && ok
+  if (mode === 'stage50ext') ok = (await stage50ExtTest()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

@@ -52,7 +52,7 @@ function describeWs(ws) {
     /* 读不到就算了 */
   }
   try {
-    if (typeof ws.match === 'function') out.hit = ws.match('/identity-data') ? 'hit' : 'miss'
+    if (typeof ws.match === 'function') out.hit = ws.match('/identity-action') ? 'hit' : 'miss'
   } catch (err) {
     out.hit = 'match-threw: ' + String(err?.message ?? err)
   }
@@ -104,14 +104,17 @@ export const name = 'dsh-identity-v2'
 /** 宿主服务：webServer 用来挂面板数据接口；llm 用来接模型通道 */
 export const inject = ['webServer', 'llm']
 
-/** 面板数据路由前缀。客户端 fetch 这个前缀 */
-export const DATA_PATH = '/identity-data'
-export const DANGER_PATH = '/identity-danger'
-export const SETTINGS_PATH = '/identity-settings'
-// 日志的时间轴：面板「最近」「日志」两块都从这里读。
-// 以前 readAudit() 已经实现、审计也一直在写，但**没有任何东西读它** ——
-// 面板上的时间轴永远是空的，人会以为「她什么都没想」。
-export const AUDIT_PATH = '/identity-audit'
+/**
+ * 面板唯一入口（阶段 9，v12 §9.4 A.11）。
+ *
+ * 以前面板挂了四条路由（data/danger/settings/audit），客户端要记住四个地址、
+ * 四条错误处理分支 —— 也就有四种「改了一边忘了另一边」的机会。
+ * 现在只有一个 POST 入口，body 用 action 分流：
+ *   data / danger / settings / settings.save / audit
+ *
+ * 请求体上限 64KB（readBody 默认），响应 Cache-Control: no-store（sendJson 统一加）。
+ */
+export const PANEL_PATH = '/identity-action'
 
 /**
  * 读请求体。上限兜一下，别让人拿超长 body 把内存打满。
@@ -297,142 +300,128 @@ export function mountRoutes(ctx, opts = {}) {
   }
 
   try {
-    mount(DATA_PATH, async (req, res) => {
-      if (req.method !== 'GET') {
-        sendJson(res, 405, { ok: false, error: '只支持 GET' })
-        return
-      }
-      try {
-        const r = await getSummary({})
-        // 面板要的是 {ok, data}；summary 本身也是 {ok,data}，别套两层
-        sendJson(res, 200, r ?? { ok: false, error: '面板没返回数据' })
-      } catch (err) {
-        // 面板挂了不能 500 到底：返回一句能看的，前端走错误态
-        sendJson(res, 200, { ok: false, error: `面板取数失败：${err?.message ?? err}` })
-      }
-    })
-
-    // 日志：读多少条、按什么分类、现在占多大，一次给全。
-    // 面板「最近」只显示 state-change，「日志」卡要看分类分布与容量，
-    // 所以这里把 records 与 stats 一起返回，少一次请求。
-    mount(AUDIT_PATH, async (req, res) => {
-      if (req.method !== 'GET') {
-        sendJson(res, 405, { ok: false, error: '只支持 GET' })
-        return
-      }
-      try {
-        const u = new URL(String(req.url ?? '/'), 'http://localhost')
-        // tail 有上限：有人写 ?tail=999999 不能把内存打满
-        const tail = Math.max(1, Math.min(500, Number(u.searchParams.get('tail')) || 50))
-        // 只认这三个分类，写别的当没写 —— 免得拼出奇怪的值去扫全表
-        const cls = String(u.searchParams.get('class') ?? '')
-        const eventClass = ['state-change', 'decision', 'noise'].includes(cls) ? cls : ''
-        const auditMod = await import('./core/infra/audit.js')
-        const [data, stats] = await Promise.all([
-          auditMod.readAudit({ tail, ...(eventClass ? { eventClass } : {}) }),
-          auditMod.auditStats(),
-        ])
-        sendJson(res, 200, { ok: true, data: data ?? [], stats: stats ?? null })
-      } catch (err) {
-        sendJson(res, 200, { ok: false, error: `读日志失败：${err?.message ?? err}` })
-      }
-    })
-
-    mount(DANGER_PATH, async (req, res) => {
+    /**
+     * 面板唯一入口：POST + {action, ...}
+     *
+     * action 白名单：data / danger / settings / settings.save / audit。
+     * 未登记的 action 一律 not_registered —— 不猜、不静默成功。
+     */
+    mount(PANEL_PATH, async (req, res) => {
       if (req.method !== 'POST') {
-        sendJson(res, 405, { ok: false, error: '只支持 POST' })
+        sendJson(res, 405, { ok: false, error: '面板接口只收 POST（用 action 分流）' })
         return
       }
-      if (typeof getDanger !== 'function') {
-        // 没有执行器时**明确拒绝**，不许假装成功。
-        // 假装成功比拒绝更坏：人会以为记忆真清了。
-        sendJson(res, 200, {
-          ok: false,
-          code: 'not_configured',
-          error: '危险操作执行器还没接上（界面能确认，但后端不执行）',
-        })
+      const declared = Number(req.headers?.['content-length'] ?? 0)
+      if (Number.isFinite(declared) && declared > 64 * 1024) {
+        sendJson(res, 413, { ok: false, code: 'too_large', error: '请求体超过 64KB 上限' })
         return
       }
-      const raw = await readBody(req)
-      let parsed = {}
+      let body = {}
       try {
-        parsed = raw ? JSON.parse(raw) : {}
+        const raw = await readBody(req)
+        body = raw ? JSON.parse(raw) : {}
       } catch {
         sendJson(res, 200, { ok: false, code: 'bad_request', error: '请求不是合法 JSON' })
         return
       }
+      const action = String(body?.action ?? '')
       try {
-        const r = await getDanger(parsed)
-        sendJson(res, 200, r ?? { ok: false, error: '执行器没返回结果' })
-      } catch (err) {
-        sendJson(res, 200, { ok: false, error: `执行失败：${err?.message ?? err}` })
-      }
-    })
-
-    // 设置项：GET 读当前值（密钥遮住），PUT 改（服务端再校验一次）
-    mount(SETTINGS_PATH, async (req, res) => {
-      const getSettings = opts.getSettings ?? (() => loadConfig())
-      const putSettings = opts.putSettings ?? saveConfig
-
-      if (req.method === 'GET') {
-        try {
-          const cfg = await getSettings()
-          sendJson(res, 200, { ok: true, data: { groups: grouped(cfg) } })
-        } catch (err) {
-          sendJson(res, 200, { ok: false, error: `读配置失败：${err?.message ?? err}` })
-        }
-        return
-      }
-
-      if (req.method !== 'PUT' && req.method !== 'POST') {
-        sendJson(res, 405, { ok: false, error: '只支持 GET / PUT' })
-        return
-      }
-
-      const raw = await readBody(req)
-      let body = null
-      try {
-        body = raw ? JSON.parse(raw) : null
-      } catch {
-        sendJson(res, 200, { ok: false, code: 'bad_request', error: '请求不是合法 JSON' })
-        return
-      }
-      const patch = body?.patch
-      if (!patch || typeof patch !== 'object') {
-        sendJson(res, 200, { ok: false, code: 'bad_request', error: '缺少 patch 对象' })
-        return
-      }
-
-      // 服务端**再校验一次**。客户端校验是为了体验，这里是真正的门。
-      const v = validate(patch)
-      if (!v.ok) {
-        void audit('settings.reject', { ids: Object.keys(patch).join(',').slice(0, 200), eventClass: 'decision' })
-        sendJson(res, 200, {
-          ok: false,
-          code: 'invalid',
-          error: v.errors.map((e) => `${e.id}: ${e.error}`).join('；'),
-          errors: v.errors,
-        })
-        return
-      }
-
-      try {
-        const r = await putSettings(toPatch(v.clean))
-        if (r?.ok === false) {
-          sendJson(res, 200, { ok: false, code: 'write_failed', error: r.error ?? '写配置失败' })
+        if (action === 'data') {
+          try {
+            const r = await getSummary({})
+            // 面板要的是 {ok, data}；summary 本身也是 {ok,data}，别套两层
+            sendJson(res, 200, r ?? { ok: false, error: '面板没返回数据' })
+          } catch (err) {
+            // 面板挂了不能 500 到底：返回一句能看的，前端走错误态
+            sendJson(res, 200, { ok: false, error: `面板取数失败：${err?.message ?? err}` })
+          }
           return
         }
-        void audit('settings.save', { ids: Object.keys(v.clean).join(',').slice(0, 300), eventClass: 'state-change' })
-        // 回一次最新的值，界面上改完能立刻看到（也顺便确认真的存进去了）
-        const cfg = await getSettings()
+        if (action === 'danger') {
+          if (typeof getDanger !== 'function') {
+            // 没有执行器时**明确拒绝**，不许假装成功。
+            // 假装成功比拒绝更坏：人会以为记忆真清了。
+            sendJson(res, 200, {
+              ok: false,
+              code: 'not_configured',
+              error: '危险操作执行器还没接上（界面能确认，但后端不执行）',
+            })
+            return
+          }
+          // body.action 是 'danger' 这个入口名，真正的危险动作在 body.op
+          const r = await getDanger({ action: body.op ?? body.danger, typed: body.typed, confirm: body.confirm })
+          sendJson(res, 200, r ?? { ok: false, error: '执行器没返回结果' })
+          return
+        }
+        if (action === 'settings') {
+          const getSettings = opts.getSettings ?? (() => loadConfig())
+          try {
+            const cfg = await getSettings()
+            sendJson(res, 200, { ok: true, data: { groups: grouped(cfg) } })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: `读配置失败：${err?.message ?? err}` })
+          }
+          return
+        }
+        if (action === 'settings.save') {
+          const getSettings = opts.getSettings ?? (() => loadConfig())
+          const putSettings = opts.putSettings ?? saveConfig
+          const patch = body?.patch
+          if (!patch || typeof patch !== 'object') {
+            sendJson(res, 200, { ok: false, code: 'bad_request', error: '缺少 patch 对象' })
+            return
+          }
+          // 服务端**再校验一次**。客户端校验是为了体验，这里是真正的门。
+          const v = validate(patch)
+          if (!v.ok) {
+            void audit('settings.reject', { ids: Object.keys(patch).join(',').slice(0, 200), eventClass: 'decision' })
+            sendJson(res, 200, {
+              ok: false,
+              code: 'invalid',
+              error: v.errors.map((e) => `${e.id}: ${e.error}`).join('；'),
+              errors: v.errors,
+            })
+            return
+          }
+          const r = await putSettings(toPatch(v.clean))
+          if (r?.ok === false) {
+            sendJson(res, 200, { ok: false, code: 'write_failed', error: r.error ?? '写配置失败' })
+            return
+          }
+          void audit('settings.save', { ids: Object.keys(v.clean).join(',').slice(0, 300), eventClass: 'state-change' })
+          // 回一次最新的值，界面上改完能立刻看到（也顺便确认真的存进去了）
+          const cfg = await getSettings()
+          sendJson(res, 200, { ok: true, data: { changed: v.clean, groups: grouped(cfg) } })
+          return
+        }
+        if (action === 'audit') {
+          // tail 有上限：有人传 999999 不能把内存打满
+          const tail = Math.max(1, Math.min(500, Number(body.tail) || 50))
+          const cls = String(body.class ?? '')
+          const eventClass = ['state-change', 'decision', 'noise'].includes(cls) ? cls : ''
+          const auditMod = await import('./core/infra/audit.js')
+          const [data, stats] = await Promise.all([
+            auditMod.readAudit({ tail, ...(eventClass ? { eventClass } : {}) }),
+            auditMod.auditStats(),
+          ])
+          sendJson(res, 200, { ok: true, data: data ?? [], stats: stats ?? null })
+          return
+        }
         sendJson(res, 200, {
-          ok: true,
-          data: { changed: v.clean, groups: grouped(cfg) },
+          ok: false,
+          code: 'not_registered',
+          error: `不认识的 action：${action || '(空)'}`,
         })
       } catch (err) {
-        sendJson(res, 200, { ok: false, code: 'error', error: `保存失败：${err?.message ?? err}` })
+        sendJson(res, 200, { ok: false, code: 'error', error: `面板接口出错：${err?.message ?? err}` })
       }
     })
+
+    // （阶段 9 起：日志读取并进 PANEL_PATH 的 action:'audit'，不再单独挂路由）
+
+    // （阶段 9 起：危险操作并进 PANEL_PATH 的 action:'danger'）
+
+    // （阶段 9 起：设置读写并进 PANEL_PATH 的 action:'settings' / 'settings.save'）
   } catch (err) {
     logger.error?.('[identity] 路由挂载失败', err)
     return finish({ ok: false, code: 'error', error: `路由挂载失败：${err?.message ?? err}` })
@@ -471,7 +460,7 @@ export function mountRoutes(ctx, opts = {}) {
     const t = setTimeout(() => {
       try {
         const ws = lastWs
-        const hit = ws && typeof ws.match === 'function' ? (ws.match('/identity-data') ? 'hit' : 'miss') : 'no-ws'
+        const hit = ws && typeof ws.match === 'function' ? (ws.match('/identity-action') ? 'hit' : 'miss') : 'no-ws'
         void writeRoutesDiag({ phase: 'recheck', hit, ws: describeWs(ws) })
       } catch (err) {
         void writeRoutesDiag({ phase: 'recheck', error: String(err?.message ?? err) })
@@ -495,7 +484,7 @@ export function mountRoutes(ctx, opts = {}) {
       syncOk = true
       // **不 return cleanup，改成交给 ctx.effect 持有。**
       //
-      // 真机上量到的证据：注册当下 ws.match('/identity-data') 是 hit、
+      // 真机上量到的证据：注册当下 ws.match('/identity-action') 是 hit、
       // prefixes 里有它，但紧接着 HTTP 就是裸 404，而同一台服务器上的
       // /ig5-diag 是 200。也就是「注册成功、随即被撤销」。
       // 原因是把 cleanup 当作 inject 回调的返回值交出去时，Cordis 会在
@@ -875,7 +864,11 @@ export async function apply(ctx, config = {}) {
   //   （真正的路由/引导/模型通道清理函数已分别交给 ctx.effect / inject 回调持有，
   //     这个返回的 disposer 是空操作，不会重复卸载。）
   const status = () => {}
-  status.ok = problems.length === 0
+  // 必需服务（模型通道）缺了才算启动失败；可选服务（webServer/通道）缺了
+  // 只记录原因，她仍然能说话（v12 §4.1 与 G47 的语义）。
+  const fatal = problems.filter((p) => /llm|模型/.test(p))
+  status.ok = fatal.length === 0
+  status.fatal = fatal
   status.started = started
   status.problems = problems
   return status
