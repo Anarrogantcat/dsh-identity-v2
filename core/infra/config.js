@@ -255,25 +255,31 @@ export const DEFAULTS = Object.freeze({
     loras: {
       // 条数上限。旧库 16 条等于没限制，8 是实测能互相不打架的量级
       max: 8,
-      // 强度总和上限（不是 GB）。超 5 时 LoRA 互相压制，画面开始糊；
-      // 5 是主人拍板值（2026-12-07 阶段 7.5）。
-      maxTotal: 5,
+      // 强度总和上限（不是 GB）。超 7 时 LoRA 互相压制，画面开始糊；
+      // 5 是主人 2026-12-07 的拍板值；2026-12-08 06:48 主人问「胸部臀部等身材优化
+      // LoRA 都没默认启用？」，把体态 + 胸部尺寸两条加进默认组，上限跟着 5 → 7。
+      maxTotal: 7,
       // 滑块类：不占配额。必须显式声明，不靠 |strength| 猜
       sliders: ['zoom_krea2_loraholic.safetensors', 'krea2_detail_slider.safetensors'],
       // 同族只留代表（完整文件名精确匹配，不做前缀）
       families: {
         RealisticSnapshot: ['RealisticSnapshotKrea2V2.safetensors'],
       },
-      // 默认挂的写实/通用默认组（合计 4.5，稳在 maxTotal=5 以内）。
+      // 默认挂的写实/通用默认组（合计 6.45，稳在 maxTotal=7 以内）。
       // 2026-12-08 主人定：**细节只用一个写实 LoRA** —— RealisticSnapshotKrea2V2@1.5
       //（Civitai 说明：可承受 2.0，1.5 是最佳平衡点）；Detailer-KREA2@1.75 不再出厂
       //（fast 模板槽位里烘焙过一条，叠起来是 3.5，画面糊）。
+      // 2026-12-08 06:48 补两条身材优化（主人问「身材 LoRA 怎么没默认启用」）：
+      // bodyFIT 体态 0.6（作者建议 0.6-0.8，太高走形）+ breast_size_v2 胸部尺寸 0.45
+      //（作者建议 0.4-0.6）；臀线 ass_v2 只侧背构图有用、roundass 未实测，仍只走关键词规则。
       defaults: [
         { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.5 },
         { name: 'krea2-Cc-天魔-身材.safetensors', strength: 0.7 },
         { name: 'krea2-Cc风情万种-风格.safetensors', strength: 1.0 },
         { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
         { name: 'photoreal_epoch_10e9.safetensors', strength: 0.4 },
+        { name: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.6 },
+        { name: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.45 },
       ],
       // 画她时角色 LoRA 自带画风，风格底子让位，免得 5 条+1 超上限后被静默砍
       characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
