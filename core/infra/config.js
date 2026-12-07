@@ -15,8 +15,16 @@ import { putJson } from './writequeue.js'
 /** 内置默认。改这里等于改文档。 */
 export const DEFAULTS = Object.freeze({
   llm: {
-    provider: 'workbuddy',
-    model: 'deepseek-v4.1-flash',
+    /**
+     * 宿主 llm 服务的提供方 id。改过两次名字，这里跟着宿主实际注册的走：
+     *   - 旧库/我们早期默认写的是 'workbuddy'（旧插件自己的 provider，宿主没注册过），
+     *     宿主会报 NO_ADAPTER：no adapter registered for provider "workbuddy"。
+     *   - 宿主 dsh-agent-default-model 用的是 'deepseek-account' + 'deepseek-flash'，
+     *     这也是她在 QQ 里能真回话的前提（2026-12-07 实测）。
+     * loadConfig() 会把老的 'workbuddy' 自动修成下面这对值（见 repairLegacy）。
+     */
+    provider: 'deepseek-account',
+    model: 'deepseek-flash',
     /**
      * 全局思考强度。宿主真实枚举只有四档：off / low / high / max
      * （2026-12-04 从 app.asar 的 REASONING_EFFORTS 查到）。
@@ -88,8 +96,9 @@ export const DEFAULTS = Object.freeze({
   vitality: {
     // 被叫之后多久没回就补一句（毫秒）
     replyTimeoutMs: 60_000,
-    // 补的那句话。故意平淡，别像系统提示
-    fallback: '在的，刚没顾上。',
+    // 补的那句话。和 core/vitality.js 的 DEFAULTS 同源——
+    // 旧默认「在的，刚没顾上。」是客服腔，已废弃（loadConfig 会修老配置）。
+    fallback: '哎等下，我刚没接上——你刚才说啥？',
     // R2：样本够多之后，回复率低于 minRate 就报警
     minRate: 0.2,
     minSample: 10,
@@ -249,6 +258,33 @@ function deepMerge(base, patch) {
   return out
 }
 
+/**
+ * 修已知会把人坑死的老默认值。
+ *
+ * 为什么在 load 时修而不是要求用户改：这两个值是**我们自己的旧默认**，
+ * 不是用户的选择——用户装回来看到「模型不回话、只会发客服腔模板」，
+ * 根本不知道要改哪一行。
+ *   1. llm.provider='workbuddy'：宿主没注册这个 provider，每次调用都报
+ *      NO_ADAPTER，模型永远调不到（2026-12-07 实测）。修成宿主默认。
+ *   2. vitality.fallback='在的，刚没顾上。'：客服腔补话模板，已在新默认里换掉。
+ * 只改「恰好等于旧默认」的值；用户自己填的别的值不动。
+ * 不在这里写盘（写盘归 saveConfig / ensureConfigFile）——下次保存时一起落盘。
+ */
+const LEGACY_FALLBACK = '在的，刚没顾上。'
+function repairLegacy(cfg) {
+  let repaired = false
+  if (cfg?.llm && cfg.llm.provider === 'workbuddy') {
+    cfg.llm.provider = DEFAULTS.llm.provider
+    if (cfg.llm.model === 'deepseek-v4.1-flash') cfg.llm.model = DEFAULTS.llm.model
+    repaired = true
+  }
+  if (cfg?.vitality && cfg.vitality.fallback === LEGACY_FALLBACK) {
+    cfg.vitality.fallback = DEFAULTS.vitality.fallback
+    repaired = true
+  }
+  return repaired
+}
+
 let cached = null
 let cachedMtime = -1
 let loadErrors = 0
@@ -286,6 +322,7 @@ export async function loadConfig(opts = {}) {
   }
 
   cached = deepMerge(structuredClone(DEFAULTS), data)
+  repairLegacy(cached)
   cachedMtime = mt
   return cached
 }
