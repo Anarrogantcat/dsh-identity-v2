@@ -6759,6 +6759,16 @@ async function stage48Test() {
   const custom = await loadWorkflow({}, { draw: { branch: 'mine', workflowBranches: { mine: 'assets/comfyui/krea2_master_anime.json' } } })
   line(custom.ok && /krea2_master_anime\.json/.test(custom.source), '自定义 workflowBranches 优先于内置')
 
+  // ---- A2 底模切换：modelFile 覆盖模板里的 UNETLoader（换底模不用重做五份模板） ----
+  const prepBase = await loadWorkflow({}, { draw: { branch: 'fast', baseModel: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors' } })
+  const wfBase = prepBase.builder({ prompt: 'x', negative: 'y', width: 832, height: 1216, seed: 7, loras: [] })
+  const unetName = Object.values(wfBase).find((n) => n.class_type === 'UNETLoader')?.inputs?.unet_name
+  line(unetName === 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors', '底模按 cfg.draw.baseModel 覆盖模板 loader', String(unetName))
+  const prepAnime = await loadWorkflow({}, { draw: { branch: 'anime', animeBaseModel: 'krea2_turbo_anime_fp8_e4m3.safetensors' } })
+  const wfAnime = prepAnime.builder({ prompt: 'x', negative: 'y', width: 832, height: 1216, seed: 7, loras: [] })
+  const animeUnet = Object.values(wfAnime).find((n) => n.class_type === 'UNETLoader')?.inputs?.unet_name
+  line(animeUnet === 'krea2_turbo_anime_fp8_e4m3.safetensors', '动漫分支用 animeBaseModel（不是写实底模）', String(animeUnet))
+
   // ---- B 节点白名单：五份模板全过、没登记的被点名拒绝 ----
   for (const b of branches) {
     const r = await loadWorkflow({}, { draw: { branch: b } })

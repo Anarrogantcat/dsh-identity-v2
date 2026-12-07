@@ -223,6 +223,7 @@ export async function loadWorkflow(input, cfg) {
       builder: createBuilder(clean, {
         negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
         filenamePrefix: d.filenamePrefix,
+        modelFile: branch === 'anime' ? d.animeBaseModel : d.baseModel,
       }),
     }
   } catch (err) {

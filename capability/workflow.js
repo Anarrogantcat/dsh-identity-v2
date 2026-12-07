@@ -457,6 +457,24 @@ export function build(template, values = {}) {
   const applied = []
   const skipped = []
 
+  /* --- 主模型文件名：按配置底模覆盖模板 loader（换底模不用重做五份模板） --- */
+  if (values.modelFile) {
+    let hit = 0
+    for (const id of info.roles.model ?? []) {
+      const node = wf[id]
+      const cls = node?.class_type
+      if (!node?.inputs) continue
+      if (cls === 'UNETLoader' || cls === 'UnetLoaderGGUF') {
+        node.inputs.unet_name = String(values.modelFile)
+        hit += 1
+      } else if (cls === 'CheckpointLoaderSimple' || cls === 'CheckpointLoader') {
+        node.inputs.ckpt_name = String(values.modelFile)
+        hit += 1
+      }
+    }
+    if (hit) applied.push('model')
+  }
+
   /* --- 正负提示词：写到 analyze 认出的目标字段（text / base_prompt / scene） --- */
   if (values.prompt !== undefined) {
     const t = info.targets?.positive
@@ -615,6 +633,7 @@ export function createBuilder(template, defaults = {}) {
       seed: ctx.seed ?? defaults.seed ?? randomSeed(),
       loras: ctx.loras ?? defaults.loras,
       filenamePrefix: ctx.filenamePrefix ?? defaults.filenamePrefix,
+      modelFile: ctx.modelFile ?? defaults.modelFile,
       steps: ctx.steps ?? defaults.steps,
       cfg: ctx.cfg ?? defaults.cfg,
     })
