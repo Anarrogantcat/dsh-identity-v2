@@ -124,8 +124,9 @@ export function redactOutbound(text, cfg) {
 export function selfTest() {
   const samples = [
     { in: 'apiKey=sk-abcdefghijklmnopqrstuvwxyz123456', tag: '凭据' },
-    { in: 'C:\\Users\\Ranmi\\.dsh\\storages\\dsh-identity\\settings.json', tag: '路径' },
-    { in: '/home/ranmi/secret/config.json', tag: '路径' },
+    // 用中性样本，不写死具体用户名/路径（2026-12-06 清理）
+    { in: 'C:\\Users\\username\\.dsh\\storages\\dsh-identity\\settings.json', tag: '路径' },
+    { in: '/home/user/secret/config.json', tag: '路径' },
     { in: 'Bearer eyJhbGciOiJIUzI1NiJ9abcdefghij', tag: '凭据' },
   ]
   const results = samples.map((s) => ({

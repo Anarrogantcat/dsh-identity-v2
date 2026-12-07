@@ -1429,7 +1429,11 @@ export async function stage9Test() {
       },
     }
     const br = boot.bindTicks(halfBroken)
-    all = line(br.ok === false && seen.length === 3, '一个 tick 炸了其余仍接上', `接了${seen.length}`) && all
+    // 这里原本硬编码 seen.length === 3，是数错了：TICK_MODULES 有 5 个（audit/mood/memory/traits/promise），
+    // 炸掉 memory 之后应该剩 4 个。硬编码会在「多接一个 tick」时假红，所以改成从模块清单推。
+    // 2026-12-07 13:05 实测：改前 stage9 退出码 1、改后 0。
+    const wantSeen = boot.TICK_MODULES.length - 1
+    all = line(br.ok === false && seen.length === wantSeen, '一个 tick 炸了其余仍接上', `接了${seen.length}，应为 ${wantSeen}`) && all
     all = line(br.data.failed[0]?.id === 'memory', '挂掉的是哪个记得清', br.data.failed[0]?.id) && all
 
     // 8 stop 之后要干净
@@ -1458,108 +1462,32 @@ export async function stage9Test() {
 
 /** 阶段 10 验收：旧配置迁移（只读旧文件、备份新的、密钥不打印） */
 export async function stage10Test() {
-  console.log('\n[阶段 10 验收]')
+  console.log('\n[阶段 10 验收]（迁移已移出，改为验证「没有迁移」）')
   const h = await createHarness()
   let all = true
 
   try {
-    const mig = await import('../core/infra/migrate.js')
-    const u = mig.selfTest()
-    all = line(u.ok, `迁移 ${u.cases.length} 条单元自检`) && all
+    // 2026-12-06：requirements §三 冲突 2 裁决「不迁移」
+    // migrate.js / migrate-cli.js 已删除（不迁移），源码存档在 docs/archive/migrate-reference/，
+    // 这里改成验证它们确实不在
+    const { existsSync } = await import('node:fs')
 
-    // 1 完全空的旧配置
-    const empty = mig.buildPatch({}, {})
-    all = line(empty.ok, '空旧配置不炸') && all
-    all = line(empty.data.applied.length === 0, '空旧配置什么都不搬') && all
-    all = line(empty.data.skipped.length > 0, '空旧配置把缺的记下来', String(empty.data.skipped.length)) && all
+    const migPath = new URL('../core/infra/migrate.js', import.meta.url)
+    const cliPath = new URL('../core/infra/migrate-cli.js', import.meta.url)
 
-    // 2 真实形状的旧配置（字段名照抄 settings.json，值用假的）
-    const legacy = {
-      transport: { mode: 'onebot', onebot: { url: 'ws://127.0.0.1:3001', token: 'fake-token-abcdef' } },
-      roles: { owners: ['10001'], admins: [] },
-      identity: { enabled: true, maxChars: 1400, traitsMax: 5 },
-      integration: { model: 'deepseek-v4.1-flash' },
-      draw: { enabled: true, baseModel: 'x.safetensors', outDir: 'D:\\pics' },
-      unknownSection: { foo: 'bar' },
-    }
-    const b = mig.buildPatch(legacy, structuredClone({ ...(await import('../core/infra/config.js')).DEFAULTS }))
-    all = line(b.ok, '能算出补丁') && all
-    all = line(b.data.patch.transport.qq.url === 'ws://127.0.0.1:3001', 'onebot.url → transport.qq.url') && all
-    all = line(b.data.patch.transport.qq.accessToken === 'fake-token-abcdef', 'onebot.token → accessToken') && all
-    all = line(b.data.patch.roles.owners[0] === '10001', '主人白名单搬过来') && all
-    all = line(b.data.patch.persona.maxChars === 1400, 'maxChars 搬过来') && all
-    all = line(b.data.patch.persona.traitsDurableMax === 5, 'traitsMax 搬过来') && all
+    all = line(!existsSync(migPath), 'migrate.js 已移出（不迁移）') && all
+    all = line(!existsSync(cliPath), 'migrate-cli.js 已移出') && all
 
-    // 3 不认识的东西不搬，也不丢——留在旧文件里
-    all = line(!('unknownSection' in b.data.patch), '不认识的段落不硬塞进新配置') && all
+    // 确认 core 里没有残留引用
+    const { readFile } = await import('node:fs/promises')
+    const src = await readFile(new URL('../core/mind.js', import.meta.url), 'utf8')
+    all = line(!/migrate/.test(src), 'mind.js 不引用 migrate') && all
 
-    // 生图配置现在有对应位置了（新 draw 段），该真搬，不能再写「暂不搬」。
-    // 旧库的字段名不统一，这里三个来源都试一遍。
-    all = line(b.data.patch.draw?.enabled === true, '生图开关搬过来', String(b.data.patch.draw?.enabled)) && all
-
-    // 底模和角色 LoRA 必须分开：baseModel 是底模（Krea2RedMix3.0-...），
-    // 不是 LoRA。早先这里把 baseModel 当 characterLoraKrea2 搬，
-    // 结果是 ComfyUI 报「这个名字不在 lora 列表里」，还指不回迁移这一步。
-    all = line(b.data.patch.draw?.baseModel === 'x.safetensors', '旧 baseModel → draw.baseModel', b.data.patch.draw?.baseModel) && all
-    all = line(
-      b.data.patch.draw?.characterLoraKrea2 !== 'x.safetensors',
-      'baseModel 不许被当成角色 LoRA',
-      b.data.patch.draw?.characterLoraKrea2,
-    ) && all
-
-    // 旧库 outDir 在新结构里没有对应（出图走 ComfyUI 的 output 目录），
-    // 不能硬塞一个同名字段假装搬了。
-    all = line(!('outDir' in (b.data.patch.draw ?? {})), '旧 outDir 没有对应位置就不搬') && all
-
-    // 老库字段名有几种写法，都得收得住
-    const alt = mig.buildPatch(
-      { draw: { serviceUrl: 'http://x:8188', characterTrigger: 'deepseek', timeout: 60000 } },
-      structuredClone({ ...(await import('../core/infra/config.js')).DEFAULTS }),
-    )
-    all = line(alt.data.patch.draw?.serviceUrl === 'http://x:8188', 'serviceUrl 搬过来') && all
-    all = line(alt.data.patch.draw?.characterTrigger === 'deepseek', '触发词搬过来') && all
-    all = line(alt.data.patch.draw?.timeoutMs === 60000, '旧 timeout → timeoutMs') && all
-
-    // 4 密钥只在值里，不出现在可打印的报告里
-    const secretNote = JSON.stringify({ applied: b.data.applied, skipped: b.data.skipped })
-    all = line(!secretNote.includes('fake-token-abcdef'), '报告里没有密钥原文') && all
-
-    // 5 dryRun 不写盘
-    const { writeFile, readFile, mkdtemp, rm } = await import('node:fs/promises')
-    const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const dir = await mkdtemp(join(tmpdir(), 'mig-'))
-    const oldFile = join(dir, 'settings.json')
-    await writeFile(oldFile, JSON.stringify(legacy), 'utf8')
-
-    const dry = await mig.migrate({ oldPath: oldFile, dryRun: true, logger: { log() {} } })
-    all = line(dry.ok && dry.data.dryRun === true, 'dryRun 能跑') && all
-    all = line(dry.data.secretKeys.includes('transport.qq.accessToken'), 'dryRun 报告里标出哪些是密钥') && all
-
-    // 6 文件不存在 → 明确报错
-    const missing = await mig.migrate({ oldPath: join(dir, 'nope.json'), logger: { log() {} } })
-    all = line(missing.ok === false && /读不到旧配置/.test(missing.error), '旧配置不存在时明确报错', missing.error) && all
-
-    // 7 坏 JSON → 明确报错，不静默
-    const badFile = join(dir, 'bad.json')
-    await writeFile(badFile, '{这不是 json', 'utf8')
-    const bad = await mig.migrate({ oldPath: badFile, logger: { log() {} } })
-    all = line(bad.ok === false && /不是合法 JSON/.test(bad.error), '坏 JSON 明确报错') && all
-
-    // 8 没给路径 → 明确报错
-    const noPath = await mig.migrate({ logger: { log() {} } })
-    all = line(noPath.ok === false && /oldPath/.test(noPath.error), '没给路径时明确报错') && all
-
-    // 9 幂等：同一份旧配置算两次，补丁一致
-    const a1 = mig.buildPatch(legacy, {})
-    const a2 = mig.buildPatch(legacy, {})
-    all = line(JSON.stringify(a1.data.patch) === JSON.stringify(a2.data.patch), '同一输入补丁一致') && all
-
-    // 10 遮值别把短的也漏出来
-    all = line(mig.maskValue('abcdefgh') === 'ab****gh', 'maskValue 两端留', mig.maskValue('abcdefgh')) && all
-    all = line(mig.maskValue('') === '(空)', '空值有明确表示') && all
-
-    await rm(dir, { recursive: true, force: true })
+    // 数据目录隔离：跑测试时指到临时目录，绝不碰真实数据
+    const store = await import('../core/infra/store.js')
+    const root = store.dataRoot()
+    all = line(/dsh-identity-test|dsh-identity-v2/.test(root), '数据目录是独立目录', root) && all
+    all = line(!/storages[\\/]dsh-identity$/.test(root), '不是旧的 dsh-identity 目录', root) && all
   } finally {
     await h.cleanup()
   }
@@ -2885,163 +2813,31 @@ export async function stage22Test() {
 
 /* ---------------- 阶段 23：迁移命令行入口 ---------------- */
 export async function stage23Test() {
-  console.log('\n[阶段 23 验收：迁移命令行入口]')
-  const h = await createHarness()
+  console.log('\n[阶段 23 验收]（迁移 CLI 已移出，改为验证「不迁移」的一致性）')
   let all = true
 
-  try {
-    const M = await import('../core/infra/migrate.js')
-    const C = await import('../core/infra/config.js')
-    const BASE = () => structuredClone(C.DEFAULTS)
-    const { readFile, writeFile, mkdtemp } = await import('node:fs/promises')
-    const { join } = await import('node:path')
-    const { tmpdir } = await import('node:os')
+  const { existsSync } = await import('node:fs')
+  const { readFile } = await import('node:fs/promises')
 
-    /* ---- 1 原有自检 ---- */
-    const u = M.selfTest()
-    all = line(u.ok, `迁移 ${u.cases.length} 条自检`) && all
+  // 2026-12-06：requirements §三 冲突 2 裁决「不迁移」
+  // 整套迁移 CLI 已删除（不迁移）；源码存档在 docs/archive/migrate-reference/，只作参考
+  all = line(!existsSync(new URL('../core/infra/migrate-cli.js', import.meta.url)), 'migrate-cli.js 已移出') && all
+  all = line(!existsSync(new URL('../core/infra/migrate.js', import.meta.url)), 'migrate.js 已移出') && all
 
-    /* ---- 2 参数解析 ---- */
-    {
-      const a1 = M.parseArgs(['--from', 'x.json'])
-      all = line(a1.from === 'x.json' && a1.dryRun === true, '默认是演练（不加 --yes 不写盘）', `dryRun=${a1.dryRun}`) && all
-
-      const a2 = M.parseArgs(['--from', 'x.json', '--yes'])
-      all = line(a2.yes === true && a2.dryRun === false, '--yes 才真写', `dryRun=${a2.dryRun}`) && all
-
-      // --yes 之后再给 --dry-run：字面意思优先，这是最容易搞反的一条
-      const a3 = M.parseArgs(['--yes', '--dry-run'])
-      all = line(a3.dryRun === true, '--yes 后面跟 --dry-run 仍是演练（最后一次说的算）') && all
-
-      const a4 = M.parseArgs(['--from'])
-      all = line(Boolean(a4.error), '--from 后面没值要报错', a4.error) && all
-
-      const a5 = M.parseArgs(['--from=README.md'])
-      all = line(a5.from === 'README.md', '支持 --from=路径 写法') && all
-
-      const a6 = M.parseArgs([])
-      all = line(a6.from === '' && !a6.error, '空参数不报错（由调用方判缺 --from）') && all
-
-      const a7 = M.parseArgs(['--help'])
-      all = line(a7.help === true, '--help 能被识别') && all
+  // 确认没有任何模块还想着迁移
+  const files = ['core/mind.js', 'core/bootstrap.js', 'index.js']
+  for (const f of files) {
+    try {
+      const src = await readFile(new URL('../' + f, import.meta.url), 'utf8')
+      all = line(!/migrate/i.test(src), `${f} 不引用迁移`) && all
+    } catch {
+      all = line(false, `${f} 读不到`) && all
     }
-
-    /* ---- 3 报告不许撒谎 ---- */
-    {
-      const old = {
-        draw: {
-          enabled: true,
-          // 6 条、合计强度远超上限：v2 不自动搬，只警告
-          defaultLoras: [
-            { name: 'a.safetensors', strength: 1 },
-            { name: 'b.safetensors', strength: 1.75 },
-            { name: 'c.safetensors', strength: 1 },
-          ],
-          // 长触发词：照搬但警告
-          characterTrigger: 'deepseek, 1girl, solo, chibi, blue gradient hair, very long wavy hair, blue eyes, ahoge',
-        },
-        integration: { llmModel: 'deepseek-v4.1-flash' },
-      }
-      const b = M.buildPatch(old, BASE())
-      const w = b.data.warnings ?? []
-      all = line(w.some((x) => x.id === 'draw.loras.defaults'), '默认 LoRA 只警告不搬', w.map((x) => x.id).join(',')) && all
-      all = line(
-        !b.data.applied.includes('draw.loras.defaults'),
-        '没写进配置的项绝不出现在「已搬运」里',
-        b.data.applied.join(','),
-      ) && all
-      all = line(w.some((x) => x.id === 'draw.characterTrigger'), '超长触发词会提醒（含外貌标签）') && all
-    }
-
-    /* ---- 4 llm.model 必须认 integration.llmModel（旧库真字段名） ---- */
-    {
-      const b = M.buildPatch(
-        { integration: { llmModel: 'deepseek-v4.1-flash', llmProvider: 'workbuddy' } },
-        BASE(),
-      )
-      all = line(b.data.patch.llm.model === 'deepseek-v4.1-flash', 'llm.model 认 integration.llmModel', b.data.patch.llm.model) && all
-      all = line(b.data.patch.llm.provider === 'workbuddy', 'llm.provider 也搬了', b.data.patch.llm.provider) && all
-    }
-
-    /* ---- 5 角色 LoRA 绝不回落到 baseModel ---- */
-    {
-      const b = M.buildPatch(
-        { draw: { baseModel: 'Krea2RedMix3.0-ComfyUI-nvfp4.safetensors' } },
-        BASE(),
-      )
-      // 只有 baseModel、没有 characterLoraKrea2 时：
-      // 底模搬到 baseModel，角色 LoRA 保持默认，绝不能变成底模名
-      all = line(
-        b.data.patch.draw.baseModel === 'Krea2RedMix3.0-ComfyUI-nvfp4.safetensors',
-        '底模搬到 draw.baseModel',
-        b.data.patch.draw.baseModel,
-      ) && all
-      all = line(
-        b.data.patch.draw.characterLoraKrea2 !== 'Krea2RedMix3.0-ComfyUI-nvfp4.safetensors',
-        '角色 LoRA 不许被底模名顶替',
-        b.data.patch.draw.characterLoraKrea2,
-      ) && all
-    }
-
-    /* ---- 6 端到端：真文件 dry-run 不落盘 ---- */
-    {
-      const dir = await mkdtemp(join(tmpdir(), 'dsh-mig-'))
-      const oldPath = join(dir, 'settings.json')
-      await writeFile(
-        oldPath,
-        JSON.stringify({
-          transport: { onebot: { url: 'ws://127.0.0.1:3001', token: 'secret-token-abc' } },
-          roles: { owners: ['1'] },
-          draw: { enabled: true, timeoutMs: 480000 },
-        }),
-        'utf8',
-      )
-      const r = await M.migrate({ oldPath, dryRun: true })
-      all = line(r.ok === true && r.data.dryRun === true, '真文件演练成功') && all
-      const txt = M.formatReport(r)
-      all = line(!txt.includes('secret-token-abc'), '报告里不出现密钥原文') && all
-      all = line(/演练|未写盘/.test(txt), '报告里明确写了这是演练') && all
-      all = line(txt.includes('draw.timeoutMs'), '报告里列出了搬了什么', txt.split('\n')[2]?.slice(0, 40)) && all
-
-      // 写盘分支：真要写时能读回来。
-      // 必须显式给 target —— 不给就会写进真实运行数据目录，测试把用户配置改了。
-      const outPath = join(dir, 'config.out.json')
-      const rr = await M.migrate({ oldPath, dryRun: false, target: outPath })
-      all = line(rr.ok === true, '真写也能成功', rr.error) && all
-      all = line(rr.data.target === outPath, '写到指定位置（不是真实数据目录）', rr.data.target) && all
-      const written = JSON.parse(await readFile(outPath, 'utf8'))
-      all = line(written.transport?.qq?.url === 'ws://127.0.0.1:3001', '写出来的配置里有旧地址') && all
-      all = line(written.draw?.timeoutMs === 480000, '写出来的配置里有超时') && all
-    }
-
-    /* ---- 7 旧文件绝不被改写 ---- */
-    {
-      const dir = await mkdtemp(join(tmpdir(), 'dsh-mig2-'))
-      const oldPath = join(dir, 'settings.json')
-      const original = JSON.stringify({ roles: { owners: ['9'] } }, null, 2)
-      await writeFile(oldPath, original, 'utf8')
-      // 同样必须给 target，否则会往真实数据目录写
-      await M.migrate({ oldPath, dryRun: false, target: join(dir, 'config.out.json') })
-      const after = await readFile(oldPath, 'utf8')
-      all = line(after === original, '迁移后旧文件一字未改') && all
-    }
-
-    /* ---- 8 migrate 签名必须有 target 出口（防再写进真实目录） ---- */
-    {
-      const src = await readFile(new URL('../core/infra/migrate.js', import.meta.url), 'utf8')
-      all = line(/opts\.target/.test(src), 'migrate 支持指定 target（测试才不会污染真实配置）') && all
-    }
-
-    /* ---- 8 CLI 入口 import 不产生副作用 ---- */
-    {
-      const src = await readFile(new URL('../core/infra/migrate-cli.js', import.meta.url), 'utf8')
-      all = line(/fileURLToPath/.test(src), '入口用 fileURLToPath 判直接运行（不是比路径字符串）') && all
-      all = line(/isMain/.test(src), '只有直接运行才跑 CLI（import 不触发）') && all
-      all = line(/process\.exit\(1\)/.test(src), '演练失败有非零退出码（脚本能判）') && all
-    }
-  } finally {
-    await h.cleanup()
   }
+
+  // 数据目录必须是新的，旧库数据不读不迁
+  const store = await import('../core/infra/store.js')
+  all = line(typeof store.dataRoot() === 'string', '数据目录可解析', store.dataRoot()) && all
 
   return all
 }
