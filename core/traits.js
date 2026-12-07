@@ -112,6 +112,9 @@ export async function observe(obs = {}) {
   if (quote) {
     if (!item.firstQuote) item.firstQuote = quote
     item.quote = quote
+    // 六条硬校验之一「quote 必须是原文字串」：调用方给了原文就当场验，
+    // 没给就留 undefined（不误杀模块级调用）。
+    if (typeof obs.text === 'string') item.quoteVerified = obs.text.includes(quote)
   }
   if (judgment) item.judgment = judgment
   if (confidence != null) item.confidence = confidence
@@ -152,8 +155,17 @@ export async function observe(obs = {}) {
   // 升级 / 降级
   let action = 'update'
   if (item.count >= MIN_COUNT && w >= PROMOTE_AT && item.status !== 'primary') {
-    item.status = 'primary'
-    action = 'promote'
+    // 六条硬校验：过不了就不许进人设（留在候选，记下为什么卡住）
+    const hc = hardCheck(item)
+    if (hc.ok) {
+      item.status = 'primary'
+      delete item.holdReason
+      action = 'promote'
+    } else {
+      item.status = 'candidate'
+      item.holdReason = `hard:${hc.code}`
+      action = 'hold'
+    }
   } else if (item.status === 'primary' && w < DEMOTE_AT) {
     item.status = 'candidate'
     action = 'demote'
@@ -172,23 +184,81 @@ export async function observe(obs = {}) {
   return { ok: true, data: { dropped: false, action, weight: w, raw, item } }
 }
 
-/** 一条特征→人设里的一句话（显示串放这里，persona 保持通用） */
-function traitText(t) {
+/** 一条特征→人设里的一句话（显示串放这里，persona 保持通用）
+ *
+ * S1-e（requirements §6.3 硬校验之「trait 必须含我」）：必须是一句第一人称的话，
+ * 人设里才能缝成「我是这样的人：爱聊「游戏」。」，不能是裸名词。
+ */
+function traitText(t, { tentative = false } = {}) {
   const label = SOURCE_LABEL[t.source] ?? ''
   const topic = String(t.topic ?? '').trim()
-  if (!topic) return label
-  return `${label}「${topic}」`
+  const core = topic ? `${label}「${topic}」` : label
+  if (!core) return ''
+  return tentative ? `我最近好像${core}` : `我${core}`
 }
 
-/** 只取已立住的特征（进人设用） */
+/**
+ * requirements §6.3 六条硬校验（v9 写了，代码零命中 —— 这是防止重演
+ * 旧库「162 条里 149 条是我做不到 X」的唯一手段）。
+ */
+export const HARD = Object.freeze({
+  quoteMin: 4, // quote 必须是原文字串，且 ≥ 4 字
+  confidenceMin: 0.6, // confidence ≥ 0.6
+  minLen: 6, // trait ≥ 6 字
+  mustInclude: '我', // trait 必须含「我」
+  banned: Object.freeze(['做不到', '不会', '上不了', '生成不了']), // 不许把这些说成性格
+})
+
+/**
+ * 一条特征能不能进人设。任一不过 → 不收进人设（primary / tentative 都不收）。
+ *
+ * 口径「有证据就验，没证据不误杀」：
+ *   · quote 带 `quoteVerified === false`（原文里找不到这句）→ 拒
+ *   · quote 存在但 < 4 字 → 拒；quote 为空 → 不拒（模块级调用可以不带证据，
+ *     生产链路上 mind 总会带 quote 和原文）
+ *   · confidence（没填就用 weight）< 0.6 → 拒
+ *   · trait 不含「我」/ 含禁用词 / < 6 字 → 拒
+ */
+export function hardCheck(item, opts = {}) {
+  const trait = String(item?.trait ?? traitText(item, opts))
+  const quote = String(item?.quote ?? '')
+  const conf = Number.isFinite(item?.confidence) ? item.confidence : Number(item?.weight) || 0
+  if (item?.quoteVerified === false) return { ok: false, code: 'quote-not-original' }
+  if (quote && quote.length < HARD.quoteMin) return { ok: false, code: 'quote-too-short' }
+  if (!(conf >= HARD.confidenceMin)) return { ok: false, code: 'confidence-low' }
+  if (!trait.includes(HARD.mustInclude)) return { ok: false, code: 'no-self' }
+  if (HARD.banned.some((w) => trait.includes(w))) return { ok: false, code: 'banned' }
+  if (trait.length < HARD.minLen) return { ok: false, code: 'too-short' }
+  return { ok: true, code: 'ok' }
+}
+
+/** 只取已立住的特征（进人设用）。过不了六条硬校验的不进人设。 */
 export async function primary(limit = 8) {
   const state = await load()
   const items = state.items
     .filter((t) => t.status === 'primary')
     .sort((a, b) => b.weight - a.weight)
     .slice(0, limit)
-    // trait 是给人设渲染用的显示串（如「爱聊『游戏』」）；原始字段一个不动
+    // trait 是给人设渲染用的显示串（如「我爱聊『游戏』」）；原始字段一个不动
     .map((t) => ({ ...t, trait: traitText(t) }))
+    .filter((t) => hardCheck(t).ok)
+  return { ok: true, data: items }
+}
+
+/**
+ * 还没立住、但已经有点样子的（人选设的「犹豫」段用）。
+ *
+ * S1-e：候选也必须过六条硬校验，否则「刚说过一嘴」会被写成「我最近好像……」。
+ * 何时真进人设由 mind 决定：只有已经至少有一条 primary 时才带 tentative 进 system。
+ */
+export async function tentative(limit = 3) {
+  const state = await load()
+  const items = state.items
+    .filter((t) => t.status === 'candidate')
+    .sort((a, b) => b.weight - a.weight)
+    .map((t) => ({ ...t, trait: traitText(t, { tentative: true }) }))
+    .filter((t) => hardCheck(t, { tentative: true }).ok)
+    .slice(0, limit)
   return { ok: true, data: items }
 }
 
@@ -259,8 +329,14 @@ export async function review(opts = {}) {
     }
     item.weight = w
     if (item.count >= MIN_COUNT && w >= PROMOTE_AT && item.status !== 'primary') {
-      item.status = 'primary'
-      report.promoted++
+      // 回看走同一道硬校验：回看也绝不能把「我做不到 X」重新改成 primary
+      const hc = hardCheck({ ...item, trait: traitText(item) })
+      if (hc.ok) {
+        item.status = 'primary'
+        report.promoted++
+      } else {
+        item.holdReason = `hard:${hc.code}`
+      }
     } else if (item.status === 'primary' && w < DEMOTE_AT) {
       item.status = 'candidate'
       report.demoted++
@@ -320,6 +396,16 @@ export function selfTest() {
 
   // 源白名单
   cases.push({ name: '未知行为源被拒（常量表 5 个）', pass: SOURCES.length === 5 })
+
+  // 六条硬校验（§6.3）：旧库「162 条里 149 条是我做不到 X」就是缺了这道门
+  const base = { source: 'chat', topic: '游戏', weight: 1, quote: '今晚打本吗' }
+  const good = { ...base, trait: traitText(base) }
+  cases.push({ name: '硬校验：正常条目通过', pass: hardCheck(good).ok === true, got: good.trait })
+  cases.push({ name: '硬校验：禁用语被拒', pass: hardCheck({ ...base, trait: '我做不到陪你打本' }).code === 'banned' })
+  cases.push({ name: '硬校验：不含「我」被拒', pass: hardCheck({ ...base, trait: '爱聊游戏呀' }).code === 'no-self' })
+  cases.push({ name: '硬校验：证据太短被拒', pass: hardCheck({ ...base, quote: '在', trait: good.trait }).code === 'quote-too-short' })
+  cases.push({ name: '硬校验：证据对不上原文被拒', pass: hardCheck({ ...base, quoteVerified: false, trait: good.trait }).code === 'quote-not-original' })
+  cases.push({ name: '硬校验：confidence 太低被拒', pass: hardCheck({ ...base, confidence: 0.3, trait: good.trait }).code === 'confidence-low' })
 
   return { ok: cases.every((c) => c.pass), cases }
 }

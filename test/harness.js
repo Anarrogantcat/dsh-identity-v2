@@ -4606,14 +4606,14 @@ export async function stage32Test() {
       ) && all
 
       const prim = (await traitsMod.primary()).data
-      all = line(prim.length === 1 && prim[0].trait === '爱聊「游戏」', 'primary 转成人话', prim[0]?.trait) && all
+      all = line(prim.length === 1 && prim[0].trait === '我爱聊「游戏」', 'primary 转成第一人称一句', prim[0]?.trait) && all
 
       // 第 3 句升级发生在回复之后，所以生长段要看第 4 句的人设
       await h.feed('大肥鱼 打本去', where)
       const sys = seen[seen.length - 1]?.system ?? ''
       all = line(
-        sys.includes('我确定的事') && sys.includes('爱聊「游戏」'),
-        '下一句的人设里长出「我确定的事」',
+        sys.includes('我是这样的人') && sys.includes('爱聊「游戏」'),
+        '下一句的人设里缝进「我是这样的人」',
         sys.split('\n').filter((l) => l.includes('爱聊')).join(),
       ) && all
     } finally {
@@ -4797,6 +4797,115 @@ export async function stage33Test() {
   return all
 }
 
+/**
+ * 阶段 34 验收（S1-e）：人格读出 —— 六条硬校验 + 缝成「我是谁」。
+ *
+ * 分场景各自新建 harness（数据目录隔离），一个场景一件事实。
+ */
+export async function stage34Test() {
+  console.log('\n[阶段 34 验收]')
+  let all = true
+  const traitsMod = await import('../core/traits.js')
+
+  /* ---- 0 六条硬校验（模块级，直接验判据） ---- */
+  {
+    const base = { source: 'chat', topic: '游戏', weight: 1, quote: '今晚打本吗' }
+    const goodTrait = `我${traitsMod.SOURCE_LABEL.chat}「游戏」`
+    all = line(traitsMod.hardCheck({ ...base, trait: goodTrait }).ok, '硬校验放行正常条目', goodTrait) && all
+    all = line(
+      traitsMod.hardCheck({ ...base, trait: '我做不到陪你打本' }).code === 'banned',
+      '禁用语（做不到/不会…）不许当性格',
+    ) && all
+    all = line(traitsMod.hardCheck({ ...base, trait: '爱聊游戏呀' }).code === 'no-self', '不含「我」的句子不许当性格') && all
+    all = line(traitsMod.hardCheck({ ...base, quote: '在', trait: goodTrait }).code === 'quote-too-short', '证据不到 4 字被拒') && all
+    all = line(
+      traitsMod.hardCheck({ ...base, quoteVerified: false, trait: goodTrait }).code === 'quote-not-original',
+      '证据对不上原文被拒',
+    ) && all
+    all = line(
+      traitsMod.hardCheck({ ...base, confidence: 0.3, trait: goodTrait }).code === 'confidence-low',
+      'confidence < 0.6 被拒',
+    ) && all
+  }
+
+  /* ---- 1 生产链路：确定的事缝成叙述 + 候选以犹豫语气进人设 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: { name: 'gen', async generate(req) { seen.push(req); return { text: '嗯' } } },
+    })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g34a', who: 'boss', mentionsMe: true }
+      for (let i = 0; i < 3; i++) await h.feed(`大肥鱼 今晚一起打本吗，我排位掉了${i}星`, where)
+      for (let i = 0; i < 2; i++) await h.feed(`大肥鱼 最近一直单曲循环，歌单都听烂了${i}`, where)
+      await h.feed('大肥鱼 在吗', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(
+        sys.includes('我是这样的人：') && sys.includes('爱聊「游戏」'),
+        '确定的事缝成「我是这样的人」',
+        sys.split('\n').filter((l) => l.includes('爱聊')).join(),
+      ) && all
+      all = line(
+        sys.includes('我最近好像也') && sys.includes('爱聊「音乐」'),
+        '候选以犹豫语气进人设（我最近好像也…）',
+        sys.split('\n').filter((l) => l.includes('我最近好像')).join(),
+      ) && all
+      all = line(!sys.includes('- 爱聊'), '生长段是叙述，不是 bullet 罗列') && all
+
+      const items = (await traitsMod.all()).data.items
+      const game = items.find((i) => i.topic === '游戏')
+      const music = items.find((i) => i.topic === '音乐')
+      all = line(game?.status === 'primary' && game?.quoteVerified === true, '证据与原话核对过（quoteVerified）', `${game?.status}/${game?.quoteVerified}`) && all
+      all = line(music?.count === 2 && music?.status === 'candidate', '两次只到候选（不越级立住）', `${music?.count}/${music?.status}`) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 2 负控：还没有任何「确定的事」时，候选不许进人设 ---- */
+  {
+    const seen = []
+    const h = await createHarness({
+      llm: { name: 'gen', async generate(req) { seen.push(req); return { text: '嗯' } } },
+    })
+    try {
+      h.cfg.roles.owners = ['boss']
+      const where = { groupId: 'g34b', who: 'boss', mentionsMe: true }
+      for (let i = 0; i < 2; i++) await h.feed(`大肥鱼 今晚打本吗${i}`, where)
+      await h.feed('大肥鱼 嗯', where)
+      const sys = seen[seen.length - 1]?.system ?? ''
+      all = line(!sys.includes('我最近好像') && !sys.includes('我是这样的人'), '只有候选时人设里不长人格', sys.split('\n').filter((l) => l.includes('好像')).join() || '（空）') && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---- 3 负控：硬校验在**写入链路**上也拦得住（不是只在读的时候过筛） ---- */
+  {
+    const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+    try {
+      const t = await import('../core/traits.js')
+      for (let i = 0; i < 3; i++) {
+        await t.observe({ source: 'chat', topic: '游戏', relation: 'owner', quote: '今晚打本吗', text: '完全无关的一句话', at: Date.now() })
+      }
+      const it = (await t.all()).data.items[0]
+      all = line(it.status === 'candidate' && it.holdReason === 'hard:quote-not-original', '证据对不上原文 → 不许升 primary', `${it.status}/${it.holdReason}`) && all
+      all = line((await t.primary()).data.length === 0, '被硬校验挡住的读不进人设') && all
+
+      for (let i = 0; i < 3; i++) {
+        await t.observe({ source: 'chat', topic: '音乐', relation: 'owner', quote: '单曲循环', confidence: 0.3, at: Date.now() })
+      }
+      const mu = (await t.all()).data.items.find((x) => x.topic === '音乐')
+      all = line(mu.status === 'candidate' && mu.holdReason === 'hard:confidence-low', '置信度太低 → 不许升 primary', `${mu.status}/${mu.holdReason}`) && all
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4872,6 +4981,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage32'
                                       : process.argv.includes('--stage33')
                                         ? 'stage33'
+                                      : process.argv.includes('--stage34')
+                                        ? 'stage34'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4907,6 +5018,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage31') ok = (await stage31Test()) && ok
   if (mode === 'stage32') ok = (await stage32Test()) && ok
   if (mode === 'stage33') ok = (await stage33Test()) && ok
+  if (mode === 'stage34') ok = (await stage34Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

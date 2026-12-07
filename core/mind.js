@@ -518,7 +518,19 @@ async function handleInner(raw, opts = {}) {
   } catch {
     /* ignore */
   }
-  const traits = { durable: traitItems, tentative: [] }
+  // S1-e（2026-12-07 拍板）：tentative 只在已经有「确定的事」时才进人设。
+  // 否则刚说过一嘴（2 次）就自称「我最近好像爱聊…」，等于把犹豫写成人格。
+  let tentativeItems = []
+  if (traitItems.length) {
+    try {
+      const tt = await Promise.resolve(impl.traits.tentative?.(3))
+      if (tt?.ok && Array.isArray(tt.data)) tentativeItems = tt.data
+      else if (Array.isArray(tt)) tentativeItems = tt
+    } catch {
+      /* ignore */
+    }
+  }
+  const traits = { durable: traitItems, tentative: tentativeItems }
 
   let promiseLine = ''
   try {
@@ -669,6 +681,7 @@ async function handleInner(raw, opts = {}) {
           source: 'chat',
           topic: cand.topic,
           quote: cand.quote,
+          text: ev.text, // 原文：observe 用它验证「quote 必须是原文字串」
           relation: ev.relation,
           seven,
           at,

@@ -276,32 +276,31 @@ function fit(text, cap) {
 }
 
 /**
- * 生长段：durable 常驻（肯定语气），tentative 挑几条（犹豫语气）。
+ * 生长段：把散条目**缝成叙述**（requirements §六 ⑤ 叙事缝合 / refactor-plan §6.5）。
  *
  * 2026-12-07（S1-b）：以前只认 trait/text，traits 模块的条目字段是 topic，
  * 于是生长段只剩一个标题「我确定的事：」、零条内容 —— 静默的空段。
  * 现在认 trait/text/topic；并且**没有内容就不输出标题**。
+ *
+ * 2026-12-07（S1-e）：不再罗列成 bullet，而是缝成「我是谁」的一段话。
+ * durable →「我是这样的人：…」；tentative →「我最近好像也…，还没太想清楚」。
+ * trait 显示串是「我爱聊「游戏」」这种第一人称句，缝进句子前去掉主语「我」。
  */
 function buildGrowth(traits) {
   if (!traits) return ''
   const durable = Array.isArray(traits.durable) ? traits.durable : []
   const tentative = Array.isArray(traits.tentative) ? traits.tentative : []
   const textOf = (t) => (typeof t === 'string' ? t : t?.trait ?? t?.text ?? t?.topic ?? '')
-  const lines = []
+  const predOf = (t) => textOf(t).replace(/^我最近好像/, '').replace(/^我/, '').trim()
+  const sections = []
 
-  const durableText = durable.map(textOf).filter(Boolean).slice(0, 12)
-  if (durableText.length) {
-    lines.push('我确定的事：')
-    for (const text of durableText) lines.push('- ' + text)
-  }
+  const durableText = durable.map(predOf).filter(Boolean).slice(0, 8)
+  if (durableText.length) sections.push(`我是这样的人：${durableText.join('，')}。`)
 
-  const tentativeText = tentative.map(textOf).filter(Boolean).slice(0, 5)
-  if (tentativeText.length) {
-    lines.push('我好像……还没太想明白：')
-    for (const text of tentativeText) lines.push('- ' + text + '（不太确定）')
-  }
+  const tentativeText = tentative.map(predOf).filter(Boolean).slice(0, 4)
+  if (tentativeText.length) sections.push(`我最近好像也${tentativeText.join('，')}，还没太想清楚。`)
 
-  return lines.join('\n')
+  return sections.join('\n')
 }
 
 /** 自检：预算 400 时底线必须完整 */
