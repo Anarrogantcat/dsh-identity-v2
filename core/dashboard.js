@@ -18,6 +18,16 @@ import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import { dataPath } from './infra/store.js'
 
+/** 关系好不好，用词不用分（G42：面板也不报数字） */
+function relationWord(score) {
+  if (typeof score !== 'number') return null
+  if (score >= 7) return '很好'
+  if (score >= 4) return '挺好'
+  if (score >= 1) return '还行'
+  if (score >= -2) return '说不上好'
+  return '不太妙'
+}
+
 /**
  * 取一次面板快照。
  *
@@ -50,10 +60,13 @@ export async function dashboardSummary(opts = {}) {
   const memory = await import('./memory.js').catch(() => null)
   const promise = await import('./promise.js').catch(() => null)
   const mind = await import('./mind.js').catch(() => null)
+  const bondMod = await import('./bond.js').catch(() => null)
+  const stanceMod = await import('./stance.js').catch(() => null)
+  const peopleMod = await import('./people.js').catch(() => null)
   const auditMod = await import('./infra/audit.js').catch(() => null)
   const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     safe('memory', () => (scope ? memory?.stats?.(scope) : Promise.resolve(null)), null),
@@ -75,6 +88,11 @@ export async function dashboardSummary(opts = {}) {
       if (!Array.isArray(t)) throw new Error('scheduler 没有 listTicks')
       return t
     }, null),
+    // 四层卡（S2-d）：你和她 / 她活着吗 / 其他人 / 她怎么想（§5.7.5 顺序）
+    safe('bond.owner', () => bondMod?.score?.('owner', { owner: true }), null),
+    safe('people.ownerLine', () => peopleMod?.oneLine?.('owner'), null),
+    safe('people.roster', () => peopleMod?.roster?.({ limit: 3, now: at }), null),
+    safe('stance', () => stanceMod?.all?.(), null),
   ])
 
   /* ---- 状态卡 ---- */
@@ -123,6 +141,49 @@ export async function dashboardSummary(opts = {}) {
       }
     : null
 
+  /* ---- 四层（S2-d）：§5.7.5 顺序：你和她 → 她活着吗 → 其他人 → 她怎么想 ---- */
+  const bondScore = ownerBond?.data?.score ?? null
+  const ownerLine = ownerLineRes?.data?.line ?? null
+  const rosterItems = Array.isArray(rosterRes?.data?.items) ? rosterRes.data.items : null
+  const stanceItems = Array.isArray(stanceRes?.data?.items) ? stanceRes.data.items : null
+  // 「她自己的习惯」：不带 aboutWho 的 primary（主人偏好另有 ownerLine 那条线）
+  const ownTraits = Array.isArray(tr?.data?.items)
+    ? tr.data.items.filter((x) => x?.status === 'primary' && !x?.aboutWho).map((x) => x.topic)
+    : null
+  const layers = {
+    order: ['you', 'alive', 'others', 'herMind'],
+    you: {
+      title: '你和她',
+      relation: relationWord(bondScore), // 词，不报数（G42）
+      line: ownerLine, // 「我还记着…」/「你在我这儿…」，没东西就是空串
+    },
+    alive: {
+      title: '她活着吗',
+      level: status.level,
+      mood: status.mood,
+      energy: status.energy,
+      replies: today.replies,
+      silents: today.silents,
+    },
+    others: {
+      title: '其他人',
+      count: rosterItems?.length ?? null,
+      items: rosterItems ?? null, // 谁 + 关系词 + 一句印象
+    },
+    herMind: {
+      title: '她怎么想',
+      stances: stanceItems?.map((x) => ({ topic: x.topic, position: x.position })) ?? null,
+      traits: ownTraits, // 她自己的习惯（不带人）
+    },
+  }
+  // 四灯：记忆 / 好感 / 立场 / 人格 各自有没有真的落库（不是「接口存在」）
+  const lights = {
+    memory: Boolean(memCard && memCard.count > 0),
+    bond: Boolean(ownerBond?.ok && (ownerBond.data?.events ?? 0) > 0),
+    stance: Boolean(stanceRes?.ok && (stanceRes.data?.count ?? 0) > 0),
+    traits: Array.isArray(tr?.data?.items) && tr.data.items.length > 0,
+  }
+
   const data = {
     at,
     scope: scope || null,
@@ -130,6 +191,8 @@ export async function dashboardSummary(opts = {}) {
     today,
     risks,
     memory: memCard,
+    layers,
+    lights,
     // 日志卡：多大、几条、有没有超上限、按分类的事件分布。
     // 面板「日志」区块直接显示，不用它自己算。
     logs: logs && !logs.__error
@@ -170,7 +233,7 @@ export async function dashboardSummary(opts = {}) {
           .map((l) => ({ at: l.at, event: l.event, eventClass: l.eventClass }))
       : null,
     // 哪些项取不到：面板据此显示「取不到」，而不是把 null 当 0
-    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks]
+    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes]
       .filter((x) => x && typeof x === 'object' && x.__error)
       .map((x) => x.__error),
     // 数据来源标注，让面板知道自己拿到的是真数据还是降级结果

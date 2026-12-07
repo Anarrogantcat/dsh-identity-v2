@@ -5329,6 +5329,79 @@ export async function stage38Test() {
   return all
 }
 
+/**
+ * 阶段 39（S2-d 面板四层）：
+ * A. 空库：四层结构在、四灯全灭、不崩。
+ * B. 播种后：四层有真数据（你和她用词不报数、其他人 1 人、她怎么想有立场和习惯）。
+ * C. 四灯各自反映「真的落库了」（记忆/好感/立场/人格）。
+ */
+export async function stage39Test() {
+  let pass = 0
+  let fail = 0
+  const line = (ok, text, detail = '') => {
+    if (ok) { pass++; console.log(`  ok   ${text}${detail ? ` — ${detail}` : ''}`) }
+    else { fail++; console.log(`  FAIL ${text}${detail ? ` — ${detail}` : ''}`) }
+  }
+  const all = () => {
+    console.log(`\n[汇总] ${fail === 0 ? `全部通过（${pass}）` : `有不通过（通过 ${pass} / 不通过 ${fail}）`}`)
+    return fail === 0
+  }
+  const { dashboardSummary } = await import('../core/dashboard.js')
+  const traits = await import('../core/traits.js')
+  const people = await import('../core/people.js')
+  const bond = await import('../core/bond.js')
+  const stance = await import('../core/stance.js')
+  const memory = await import('../core/memory.js')
+
+  // ---------- A 空库 ----------
+  console.log('  —— 面板 / 空库也出结构 ——')
+  const h0 = await createHarness()
+  try {
+    const r0 = await dashboardSummary({ now: Date.now() })
+    line(r0?.ok === true && Boolean(r0.data?.layers), '空库也返回四层结构')
+    line(r0.data?.layers?.order?.join(',') === 'you,alive,others,herMind', '四层顺序按 §5.7.5', JSON.stringify(r0.data?.layers?.order))
+    line(r0.data?.lights && Object.values(r0.data.lights).every((v) => v === false), '空库四灯全灭（不假装有数据）', JSON.stringify(r0.data?.lights))
+  } finally {
+    await h0.cleanup()
+  }
+
+  // ---------- B 播种 ----------
+  console.log('  —— 面板 / 播种后四层有真数据 ——')
+  const h = await createHarness()
+  try {
+    const now = Date.now()
+    // 观测三次：count 到 MIN_COUNT=3 且 raw=1.03 ≥ 0.75 才成 primary（observe 的 count 由状态自增）
+    for (let i = 0; i < 3; i++) {
+      await traits.observe({ source: 'chat', topic: '游戏', text: '我常玩游戏', quote: '我常玩游戏', confidence: 0.85, relation: 'familiar', at: now })
+    }
+    await traits.observe({ source: 'chat', topic: '音乐', text: '大肥鱼 单曲循环一首歌', quote: '单曲循环一首歌', count: 3, aboutWho: 'owner', at: now })
+    await people.remember({ who: 'owner', display: '大肥鱼', what: '大肥鱼 烦死了', howItFelt: '被凶了', at: now })
+    await bond.change({ who: 'owner', owner: true, kind: 'praised', reason: '被夸了', at: now })
+    await stance.correct({ topic: '音乐', at: now })
+    await memory.add({ scope: 'dm:boss', text: '她答应周五提醒他', who: 'boss', at: now })
+
+    const r = await dashboardSummary({ now, scope: 'dm:boss' })
+    const L = r.data.layers
+    line(L.you.relation === '挺好', '你和她：被夸后关系是「挺好」（词，不是数）', JSON.stringify(L.you.relation))
+    line(String(L.you.line).includes('我还记着'), '你和她：能说出记着的共同经历', String(L.you.line))
+    line(L.alive.level === r.data.status.level, '她活着吗：状态跟着 status 走', String(L.alive.level))
+    line(L.others.items?.length === 1 && L.others.items[0].who === '大肥鱼', '其他人：面板能叫出名字', JSON.stringify(L.others.items))
+    line(L.others.items && !/\d/.test(L.others.items[0].relation + L.others.items[0].line), '其他人：关系与印象都不报数字（G42）', JSON.stringify(L.others.items[0]))
+    line(L.herMind.stances?.length === 1 && L.herMind.stances[0].topic === '音乐', '她怎么想：立场带话题', JSON.stringify(L.herMind.stances))
+    line(L.herMind.traits?.length === 1 && L.herMind.traits[0] === '游戏', '她怎么想：她自己的习惯（不带主人的偏好）', JSON.stringify(L.herMind.traits))
+    const lights = r.data.lights
+    line(lights.bond === true, '四灯：好感真的落库了（有流水）', JSON.stringify(lights))
+    line(lights.stance === true, '四灯：立场真的落库了')
+    line(lights.traits === true, '四灯：人格真的落库了')
+    line(lights.memory === true, '四灯：记忆真的落库了（带 scope 统计）')
+    line(!r.data.degraded.includes('bond.owner') && !String(r.data.degraded).includes('bond'), '面板降级清单里没有四层', JSON.stringify(r.data.degraded))
+  } finally {
+    await h.cleanup()
+  }
+
+  return all()
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -5414,6 +5487,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage37'
                                       : process.argv.includes('--stage38')
                                         ? 'stage38'
+                                      : process.argv.includes('--stage39')
+                                        ? 'stage39'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -5454,6 +5529,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage36') ok = (await stage36Test()) && ok
   if (mode === 'stage37') ok = (await stage37Test()) && ok
   if (mode === 'stage38') ok = (await stage38Test()) && ok
+  if (mode === 'stage39') ok = (await stage39Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
