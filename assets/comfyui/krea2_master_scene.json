@@ -38,7 +38,7 @@
       },
       "➕ Add Lora": "",
       "model": [
-        "3",
+        "20",
         0
       ],
       "lora_1": {
@@ -84,8 +84,8 @@
         0
       ],
       "clip": [
-        "2",
-        0
+        "20",
+        1
       ]
     }
   },
@@ -94,8 +94,8 @@
     "inputs": {
       "text": "",
       "clip": [
-        "2",
-        0
+        "20",
+        1
       ]
     }
   },
@@ -207,6 +207,21 @@
       "output_mode": "json_with_safety_hint",
       "skip_empty": true,
       "auto_position_hint": true
+    }
+  },
+  "20": {
+    "class_type": "ApplyKrea2NegPiP",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "clip": [
+        "2",
+        0
+      ],
+      "value_strength": 1,
+      "patch_txtfusion_refiners": false
     }
   }
 }

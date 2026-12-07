@@ -38,7 +38,7 @@
       },
       "➕ Add Lora": "",
       "model": [
-        "3",
+        "20",
         0
       ],
       "lora_1": {
@@ -134,8 +134,8 @@
         0
       ],
       "clip": [
-        "2",
-        0
+        "20",
+        1
       ],
       "latent": [
         "6",
@@ -158,6 +158,21 @@
       "lora_edge_softness": 0,
       "base_strength": 1,
       "preview_ratio": "Auto"
+    }
+  },
+  "20": {
+    "class_type": "ApplyKrea2NegPiP",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "clip": [
+        "2",
+        0
+      ],
+      "value_strength": 1,
+      "patch_txtfusion_refiners": false
     }
   }
 }

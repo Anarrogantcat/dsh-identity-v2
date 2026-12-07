@@ -74,6 +74,7 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'LoraLoader', 'LoraLoaderModelOnly', 'Power Lora Loader (rgthree)',
   // Krea2 五分支用的自定义节点
   'ModelAttentionBackend', 'LatentUpscaleBy',
+  'ApplyKrea2NegPiP',
   'Krea2TwoCharacterComposer',
   'Krea2ElementFramingV1Canvas', 'Krea2ElementFramingV1Prompt', 'Krea2ElementJSONExportV1',
   // 精修 / 调色类（历史模板里出现过，装了就可能被模板引用）
