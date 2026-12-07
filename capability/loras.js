@@ -322,7 +322,7 @@ export function selfTest() {
       character: [{ name: 'aigirls_krea2.safetensors', strength: 1.0 }],
       panel: [
         { name: 'Detailer-KREA2.safetensors', strength: 1.75 },
-        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.5 },
+        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.5 },
       ],
     },
     { cfg: { banned: ['Detailer-KREA2.safetensors'], maxTotal: 99 } },

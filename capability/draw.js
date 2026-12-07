@@ -296,8 +296,7 @@ export function pickCanvas(text, override = {}) {
  * 判据只认 name/label/desc 能判出 real 标签的条目（RealisticSnapshot / photoreal 这类），
  * 判不出来的一律留着 —— 宁可不关，也不静默丢主人配的东西。
  */
-async function dropRealDefaults(list) {
-  const items = Array.isArray(list) ? list : []
+export async function dropRealDefaults(list) {  const items = Array.isArray(list) ? list : []
   if (!items.length) return { kept: items, dropped: [] }
   let entries = []
   try {

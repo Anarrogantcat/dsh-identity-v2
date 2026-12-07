@@ -256,11 +256,12 @@ export const DEFAULTS = Object.freeze({
       families: {
         RealisticSnapshot: ['RealisticSnapshotKrea2V2.safetensors'],
       },
-      // 默认挂的写实/通用默认组（合计 3.5，稳在 maxTotal=5 以内）。
-      // 2026-12-08 主人定：**细节只用一个写实 LoRA** —— RealisticSnapshotKrea2V2；
-      // Detailer-KREA2@1.75 不再出厂（fast 模板槽位里烘焙过一条，叠起来是 3.5，画面糊）。
+      // 默认挂的写实/通用默认组（合计 4.5，稳在 maxTotal=5 以内）。
+      // 2026-12-08 主人定：**细节只用一个写实 LoRA** —— RealisticSnapshotKrea2V2@1.5
+      //（Civitai 说明：可承受 2.0，1.5 是最佳平衡点）；Detailer-KREA2@1.75 不再出厂
+      //（fast 模板槽位里烘焙过一条，叠起来是 3.5，画面糊）。
       defaults: [
-        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 0.5 },
+        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.5 },
         { name: 'krea2-Cc-天魔-身材.safetensors', strength: 0.7 },
         { name: 'krea2-Cc风情万种-风格.safetensors', strength: 1.0 },
         { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
