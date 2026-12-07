@@ -188,7 +188,7 @@ const DRAW_FAIL_LINE = {
 // 只说「画」不直接出图：先问尺寸/快慢/张数。下一句补了参数就画；2 分钟内有效。
 const drawAsk = new Map()
 const ASK_TTL_MS = 120 * 1000
-const SPEC_RE = /(\d\s*k|小图|草图|草稿|标清|高清|精修|细画|快跑|优质|高质量|张数|抽卡|画\s*[1-3]\s*张|[1-3]\s*张)/i
+const SPEC_RE = /(\d\s*k|小图|草图|草稿|标清|高清|精修|细画|快跑|优质|高质量|张数|抽卡|画\s*[1-3]\s*张|[1-3]\s*张|种子\s*\d+)/i
 const ASK_LINE = '想画什么？说清：尺寸 1K/2K、快跑还是精修、几张（1-3）。说清了我就画。'
 
 function askKeyOf(ev) {
@@ -319,6 +319,8 @@ async function runDraw(ev, opts = {}) {
   }
 
   let r
+  const seedM = String(ev.text ?? '').match(/种子\s*(\d{1,12})/)
+  const seed = seedM ? Number(seedM[1]) : undefined
   try {
     r = await draw({
       text: ev.text,
@@ -326,6 +328,7 @@ async function runDraw(ev, opts = {}) {
       scene,
       userKey,
       groupKey,
+      seed,
       // 排队/忙闲/ComfyUI 都由 draw 内部按配置构造
     })
   } catch (err) {
