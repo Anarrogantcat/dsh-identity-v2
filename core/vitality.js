@@ -24,8 +24,8 @@ export const WINDOW_MS = 86_400_000
 export const DEFAULTS = Object.freeze({
   // 被叫之后多久没回就补一句
   replyTimeoutMs: 60_000,
-  // 补的那句话。故意平淡，别像系统提示
-  fallback: '在的，刚没顾上。',
+  // 补的那句话（阶段 6 S6-f：旧模板「在的，刚没顾上。」是客服腔，换成她的口气）
+  fallback: '哎等下，我刚没接上——你刚才说啥？',
   // R2 告警阈值：样本数达到 minSample 后，回复率低于 minRate 就报
   minRate: 0.2,
   minSample: 10,

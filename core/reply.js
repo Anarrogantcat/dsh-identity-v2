@@ -15,6 +15,9 @@
  */
 import { REPLY, similarity } from './weights.js'
 import { plainChatText, splitBubbles } from './humanize.js'
+import { guard } from './anti8gu.js'
+import { strip as stripCatchphrase, warm as warmCatchphrase } from './catchphrase.js'
+import { audit } from './infra/audit.js'
 
 /** 开头比较的字数 */
 export const HEAD_CHARS = 8
@@ -113,22 +116,38 @@ export function split(text, opts = {}) {
  *      不再用旧的 split（按字数硬切，会长短不一）—— 旧的 split 保留导出给老调用点。
  *
  * @param {string} text
- * @param {{history?:string[], maxParts?:number}} opts
+ * @param {{history?:string[], maxParts?:number, scope?:string}} opts
  */
 export function finish(text, opts = {}) {
   const cleaned = plainChatText(text)
   if (!cleaned) return { ok: false, code: 'empty', error: '回复为空' }
 
-  const dup = checkDuplicate(cleaned, opts.history ?? [])
-  const parts = splitBubbles(cleaned, opts.maxParts ?? 3)
+  // S6-a：出口卫生。plainChatText 管 markdown 排版，anti8gu.guard 管八股腔。
+  // 顺序：先排版后八股 —— 脏排版会污染八股判据（「**第一**点」不是申论，是排版）。
+  const styled = guard(cleaned)
+  const outText = styled.text || cleaned
+  if (styled.mode !== 'clean') {
+    void audit(styled.mode === 'rewritten' ? 'reply.rewritten' : 'reply.degraded', {
+      scope: opts.scope ?? null,
+      hits: styled.hits,
+    }, { eventClass: 'noise' })
+  }
+
+  // 阶段 6（S6-b）：口头禅只影响「查重」，不能从发出去的文本里删——
+  // 剥掉开头只是为了让「嘿嘿，今天好热」和「今天好热」算同一句。
+  const scope = opts.scope
+  const hist = Array.isArray(opts.history) ? opts.history.map((h) => stripCatchphrase(h, scope).stripped) : []
+  const dup = checkDuplicate(stripCatchphrase(outText, scope).stripped, hist)
+  const parts = splitBubbles(outText, opts.maxParts ?? 3)
 
   return {
     ok: true,
     data: {
-      text: cleaned,
+      text: outText,
       parts,
       duplicate: dup.duplicate,
       duplicateReason: dup.reason ?? null,
+      styleMode: styled.mode,
     },
   }
 }
@@ -195,12 +214,16 @@ export async function compose(opts = {}) {
     ? `${memoryLines.join('\n')}\n\n${String(ev.text ?? '')}`
     : String(ev.text ?? '')
 
+  // 阶段 6（S6-c）：防复读重生成时带一句换说法提示（v12 §7.2 四步第 1 步）。
+  const retryHint = typeof opts.retryHint === 'string' ? opts.retryHint.trim() : ''
+  const userPrompt = retryHint ? `${retryHint}\n\n${userText}` : userText
+
   if (llm && typeof llm.generate === 'function') {
     let draft
     try {
       draft = await llm.generate({
         system: opts.persona ?? '',
-        user: userText,
+        user: userPrompt,
         ev,
       })
     } catch (err) {
@@ -219,7 +242,14 @@ export async function compose(opts = {}) {
     }
 
     const text = pickDraftText(draft)
-    const out = finish(text, { history: opts.history ?? [] })
+    // 阶段 6（S6-b）：先预热本 scope 的口头禅候选，finish 里才能按它剥；
+    // 预热失败只是退化成「不剥口头禅」，不能挡住回话。
+    try {
+      await warmCatchphrase(ev.scope)
+    } catch {
+      /* 退化成不剥 */
+    }
+    const out = finish(text, { history: opts.history ?? [], scope: ev.scope })
     if (!out.ok) return { text: '' }
     // 阶段 3.5（S3.5-a）：思考链与 effort/ms 原样带出去，落盘由 mind 决定。
     const meta = pickDraftMeta(draft)
@@ -291,6 +321,20 @@ export function selfTest() {
     name: 'finish 拆成两条气泡',
     pass: JSON.stringify(f2.data.parts) === JSON.stringify(['今天好热啊。', '要不要喝冰的？']),
     got: f2.data.parts,
+  })
+
+  // S6-a：反八股出口（阶段 6）
+  const f3 = finish('作为一个AI，希望以上对你有帮助。今天好热。')
+  cases.push({
+    name: 'finish 会去掉八股并标记 rewritten',
+    pass: f3.data?.text === '今天好热。' && f3.data?.styleMode === 'rewritten',
+    got: f3.data,
+  })
+  const f4 = finish('刚才那局我看完了，红方后面有点急，你有空可以看看回放。')
+  cases.push({
+    name: 'finish 对正常长句不降级',
+    pass: f4.data?.styleMode === 'clean' && f4.data?.text === '刚才那局我看完了，红方后面有点急，你有空可以看看回放。',
+    got: f4.data?.styleMode,
   })
 
   return { ok: cases.every((c) => c.pass), cases }

@@ -23,6 +23,7 @@ import * as bond from './bond.js'
 import * as stance from './stance.js'
 import * as people from './people.js'
 import * as thinking from './thinking.js'
+import * as catchphrase from './catchphrase.js'
 import * as values from './values.js'
 import * as experience from './experience.js'
 import * as intent from './intent.js'
@@ -119,6 +120,8 @@ const impl = {
   // 思考链（阶段 3.5）：回话的 reasoning 落盘。和 experience 一样，
   // 以前 impl 里没有它，接线时忘掉就静默断掉 —— 单元自检拦不住，stage42 拦。
   thinking,
+  // 口头禅（阶段 6 / S6-b）：从她说出去的话里按 scope 统计，不预置清单。
+  catchphrase,
   // 三观（阶段 4.5）：行为日志 + 两难取舍。判据与接线见 values.js 头注释。
   values,
   llm: null,
@@ -629,7 +632,17 @@ async function handleInner(raw, opts = {}) {
     stanceLine = ''
   }
 
+  // 阶段 6（S6-e / §7.5）：规则触发层信号 —— 按这轮用户话判，不靠模型自述。
+  //   insulted 被凶 / praised 被夸 / unsure 她自己拿不准（求确认的话）→ 各拼一条触发规则。
+  const emoRules = mood.appraise(ev.text, { role: ev.relation })
+  const dRules = emoRules?.delta ?? {}
+  const signals = {
+    insulted: (dRules.anger ?? 0) + (dRules.disgust ?? 0) >= 0.2,
+    praised: (dRules.joy ?? 0) + (dRules.love ?? 0) >= 0.2,
+    unsure: /不知道|不确定|是不是|可能|也许|大概|猜/.test(ev.text),
+  }
   const persona = buildPersona({
+    signals,
     scope: ev.scope,
     scene: sceneOf(ev.scope),
     traits,
@@ -717,19 +730,98 @@ async function handleInner(raw, opts = {}) {
   if (!rv.ok) return { ok: false, code: rv.code, error: rv.error }
 
   // 6) 出口：脱敏 → 防复读 → 分段
+  //
+  // 防复读四步（阶段 6 / S6-c / v12 §7.2）：
+  //   ① 出口判重（先剥口头禅）；
+  //   ② 太像 → 带「换个说法」提示**真的重生成**（模型再调一次；不重生成就是假装在防）；
+  //   ③ 第 2 次还像 → 换角度再试一次；
+  //   ④ 三次仍像 → 这次不说：reply.silent（reason=repeat），不编一句假文案。
+  //      「不说」只吞她的回复；用户说了什么必须照记 —— 沉默分支里补记忆/体验写入。
+  // 占位（没接模型/假模型）不做重生成也不吞成沉默：占位文本重复不是「她说重了」。
   let outText = redactOutbound(reply.data.text, cfg)
   let finishData = null
+  let gaveUp = false
+  // 占位（没接模型/假模型）不做重生成也不吞成沉默：占位文本重复不是「她说重了」。
+  // makeReply 只认 Reply 字段，会丢掉 draft 的 placeholder → 两处都看（S6 收口修）。
+  const isPlaceholder = reply.data.placeholder === true || draft?.placeholder === true
   try {
     // 拿本 peer 最近说过的话来比，防复读
     const hist = await impl.experience.window(ev.scope, { now: at, limit: 20 })
     const mine = (hist.data?.turns ?? []).filter((t) => t.mine).map((t) => t.text)
-    const fin = impl.reply.finish(outText, { history: mine })
-    if (fin?.ok) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // S6-b：预热本 scope 的口头禅，查重时先剥开头再比。
+      try {
+        await impl.catchphrase?.warm?.(ev.scope)
+      } catch {
+        /* 退化成不剥 */
+      }
+      const fin = impl.reply.finish(outText, { history: mine, scope: ev.scope })
+      if (!fin?.ok) break
       finishData = fin.data
       outText = fin.data.text
+      if (!fin.data.duplicate) break
+      if (isPlaceholder) break
+      if (attempt === 2) {
+        gaveUp = true
+        break
+      }
+      // 重生成：把「换说法」提示放进 user 侧（放 system 会被当成规则；§7.5.5 规则三）。
+      const last3 = mine.slice(0, 3)
+      const retryHint =
+        attempt === 0
+          ? `刚才你说过：${last3.map((t) => `「${t}」`).join('、')}。这次换个说法，别和刚才一样。`
+          : '换个角度说：换一个切入点，别重复刚才的意思。'
+      try {
+        const again = await impl.reply.compose({
+          ev,
+          cfg,
+          now: at,
+          persona: persona.data.text,
+          moodLine,
+          traits,
+          memoryLines,
+          impl,
+          retryHint,
+        })
+        if (again?.error) {
+          void audit('reply.blocked', {
+            reason: 'regenerate-error',
+            scope: ev.scope,
+            error: String(again.error),
+          })
+          return { ok: false, code: again.code ?? 'error', error: String(again.error) }
+        }
+        draft = again
+        const rd = makeReply(again ?? {})
+        if (!rd.ok) break
+        outText = redactOutbound(rd.data.text, cfg)
+      } catch {
+        gaveUp = true
+        break
+      }
     }
   } catch {
     /* 防复读坏了不能挡住回话 */
+  }
+
+  if (gaveUp) {
+    // 第三次仍像：这次不说。不是「没话说」—— 是有话但重复，记清楚原因。
+    // 用户说的话照记（S6 修复：早退曾把这条也跳掉 → 「她怎么不理我」时查不到用户说过什么）。
+    void audit('reply.silent', { reason: 'duplicate-3', scope: ev.scope, eventClass: 'decision' })
+    try {
+      await impl.memory.add?.(ev, { cfg, now: at })
+    } catch {
+      /* 记忆坏了不影响沉默 */
+    }
+    try {
+      await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
+    } catch {
+      /* ignore */
+    }
+    // 沉默≠没看见：观测/代价/立场/三观/承诺入口照跑（S6 收口修的第二处早退）。
+    // 以前这里直接 return，用户说三遍「我排位掉了」她没回话，性格/好感/承诺全没记账。
+    await learnFromUser(ev, at, aboutWho)
+    return { ok: true, data: null }
   }
 
   const out = { ...reply.data, text: outText }
@@ -749,6 +841,21 @@ async function handleInner(raw, opts = {}) {
     } catch {
       /* 语音判断坏了不许挡住回话 */
     }
+  }
+
+  // 6.6) 不可逆动作的缓兵（阶段 6 / S6-d / §5.4 三类不可逆：花钱 / 删东西 / 对外发言）。
+  //      不直接答应，也不让模型现编承诺：给一句固定缓兵句，之后由人确认。
+  //      审计 reply.buffered（decision，不是故障）。能力层接上之前，这里只保证话术与留痕。
+  try {
+    if (stance.isIrreversible(ev.text)) {
+      const bl = stance.bufferLine()
+      if (bl && typeof bl === 'string') {
+        out.text = out.text ? `${out.text}${bl}` : bl
+        void audit('reply.buffered', { scope: ev.scope, line: bl, eventClass: 'decision' })
+      }
+    }
+  } catch {
+    /* 缓兵坏了不挡回话 */
   }
 
   // 6.8) 思考链留痕（阶段 3.5 / S3.5-c）：模型想了什么，落盘。
@@ -790,6 +897,39 @@ async function handleInner(raw, opts = {}) {
     /* ignore */
   }
 
+  // 8.2) 口头禅记账（阶段 6 / S6-b）：只从她说出去的话里统计（后天习惯，不预置清单）。
+  //      失败只是统计少一笔，不许挡住回话。
+  try {
+    await impl.catchphrase?.observe?.({ scope: ev.scope, text: out.text, at })
+  } catch {
+    /* ignore */
+  }
+
+  // 8.5–8.7) 用户这一条带来的学习（观测/代价/立场/三观/承诺）。
+  //   沉默时也要跑 —— 她没回话，不代表没看见（S6 收口修的那条：以前早退把这段整个跳掉）。
+  await learnFromUser(ev, at, aboutWho)
+
+  void audit('reply.out', {
+    scope: ev.scope,
+    len: out.text.length,
+    parts: finishData?.parts?.length ?? out.splitHint ?? 1,
+    duplicate: Boolean(finishData?.duplicate),
+    eventClass: 'decision',
+  })
+
+  return { ok: true, data: out }
+}
+
+
+
+/**
+ * 用户这一条带来的学习（8.5 人格观测 / 8.6 三观 / 8.7 承诺入口）。
+ *
+ * 为什么单独成函数：防复读收口（三次重复 → 这次不说）会提前 return，
+ * 以前早退把整段一起跳掉 —— 用户说了三遍「我排位掉了」，她没回话，
+ * 结果性格、好感、承诺全没记账，「会学习」就断了。沉默时也必须跑。
+ */
+async function learnFromUser(ev, at, aboutWho) {
   // 8.5) 人格观测：这是 traits.observe 唯一的**生产**入口（S1-a）。
   //      以前只写体验、不写特征 —— traits.json 永远是空的，所以「会学习」是假的。
   //      三条口径：
@@ -879,11 +1019,19 @@ async function handleInner(raw, opts = {}) {
         })
         // 阶段 2 / S2-b：同一条观测也喂立场。
         //   ① 同类事反复负面情绪 → 形成立场；③ 后来正面情绪 → 记一笔「被推翻」。
-        //   ② 「不要这样」的纠正只在私聊里立（群里说一句不算），场景不靠词表。
+        //   ② 「不要这样」的纠正：阶段 6（S6-d / N4）按场合判定 —— 私聊（c2c）、
+        //      web、或白名单私群（stance.privateGroups）才立；普通群聊说一句不算，
+        //      但要记 reply.correction_denied（不是故障，是场合）。
         const valence = stance.deltaValence(emo.delta)
         if (valence !== 0) await impl.stance.learn?.({ topic: cand.topic, delta: valence, at })
-        if (sceneOf(ev.scope) === 'c2c' && /不要这样|别这样|别总这样/.test(ev.text)) {
-          await impl.stance.correct?.({ topic: cand.topic, at, phrase: ev.text.slice(0, 40) })
+        const scene4 = sceneOf(ev.scope)
+        const allowCorrect = scene4 === 'c2c' || scene4 === 'web' || (await impl.stance?.isPrivateGroup?.(ev.scope))
+        if (/不要这样|别这样|别总这样/.test(ev.text)) {
+          if (allowCorrect) {
+            await impl.stance.correct?.({ topic: cand.topic, at, phrase: ev.text.slice(0, 40) })
+          } else {
+            void audit('reply.correction_denied', { scope: ev.scope, scene: scene4, eventClass: 'decision' })
+          }
         }
       }
     }
@@ -936,16 +1084,6 @@ async function handleInner(raw, opts = {}) {
   } catch {
     /* 承诺入口坏了不影响回话 */
   }
-
-  void audit('reply.out', {
-    scope: ev.scope,
-    len: out.text.length,
-    parts: finishData?.parts?.length ?? out.splitHint ?? 1,
-    duplicate: Boolean(finishData?.duplicate),
-    eventClass: 'decision',
-  })
-
-  return { ok: true, data: out }
 }
 
 /** 健康快照（面板用） */
@@ -969,6 +1107,7 @@ export async function health() {
       people: !impl.people?.oneLine,
       thinking: !impl.thinking?.save,
       values: !impl.values?.noteBehavior,
+      catchphrase: !impl.catchphrase?.observe,
     },
   }
 }

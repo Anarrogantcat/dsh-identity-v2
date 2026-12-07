@@ -28,7 +28,7 @@ function stancePath() {
 }
 
 function fresh() {
-  return { version: 1, items: [], at: Date.now() }
+  return { version: 1, items: [], privateGroups: [], at: Date.now() }
 }
 
 async function load() {
@@ -47,6 +47,11 @@ async function load() {
         lastAt: Number(x.lastAt) || 0,
         challenges: Array.isArray(x.challenges) ? x.challenges.slice(-HISTORY_CAP) : [],
       })),
+    // 私有群白名单（阶段 6 / S6-d，v12 §5.4）：群里也能当「场景」的群号。
+    //   v12 的原话：私有群里可以当场景。默认空 = 群里不纠正。
+    privateGroups: Array.isArray(data.privateGroups)
+      ? data.privateGroups.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 50)
+      : [],
     at: Number(data.at) || Date.now(),
   }
 }
@@ -154,6 +159,56 @@ export async function correct(opts = {}) {
 }
 
 /**
+ * 私有群白名单：这个 scope 是不是「可以当场景」的群（阶段 6 / S6-d）。
+ * c2c/web 由 sceneOf 判，这里只管 group。
+ * @param {string} scope
+ */
+export async function isPrivateGroup(scope) {
+  const groups = await privateGroups()
+  const s = String(scope ?? '')
+  if (!s.startsWith('group:')) return false
+  return groups.includes(s.slice('group:'.length))
+}
+
+async function privateGroups() {
+  const state = await load()
+  return state.privateGroups
+}
+
+/**
+ * 设置私有群白名单（覆盖）。面板/主人用。
+ * @param {string[]} groups
+ */
+// gate:deferred: 设置入口在阶段 9 的面板；接线前只有测试会调
+export async function setPrivateGroups(groups) {
+  const state = await load()
+  state.privateGroups = (Array.isArray(groups) ? groups : [])
+    .map((x) => String(x ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 50)
+  await save(state)
+  return { ok: true, data: { privateGroups: state.privateGroups } }
+}
+
+/** 三类不可逆（花钱/删东西/对外发言）的固定缓兵句（v12 §5.4） */
+const BUFFER_LINE = '这个我不太确定，等下跟你确认。'
+
+/** 固定缓兵句（阶段 6 / S6-d）：不可逆请求不当场答应 */
+export function bufferLine() {
+  return BUFFER_LINE
+}
+
+/**
+ * 这次用户话里是否在要求一类不可逆动作（花钱 / 删东西 / 对外发言）。
+ * 只认词表，不做语义猜测（语义判断留给模型；这里要的是「不许当场答应」的硬边界）。
+ * @param {string} text
+ */
+export function isIrreversible(text) {
+  const t = String(text ?? '')
+  return /(转账|付款|付钱|下单|买下|充值|打款|删掉|删除|清空|注销|发给|发到|发出去|帮我发|对外说|替我发)/.test(t)
+}
+
+/**
  * 人设注入行（1~2 句）。没有立场就返回空串 —— 不硬凑。
  * @param {{limit?:number}} opts
  */
@@ -186,5 +241,7 @@ export function selfTest() {
   c('立场形成阈值 3 次', FORM_AT === 3)
   c('负面 < 0、正面 > 0', deltaValence({ anger: 0.4 }) < 0 && deltaValence({ joy: 0.3 }) > 0 && deltaValence({}) === 0)
   c('强度不越界（读取时钳位）', MIN_STRENGTH === 0.1 && MAX_STRENGTH === 1)
+  c('缓兵句固定且不空', bufferLine() === BUFFER_LINE && BUFFER_LINE.length > 0)
+  c('不可逆词表：花钱/删/对外', isIrreversible('帮我转账 100') && isIrreversible('删掉这个文件') && isIrreversible('帮我发到群里') && !isIrreversible('今天吃什么'))
   return { ok: cases.every((x) => x.pass), cases }
 }

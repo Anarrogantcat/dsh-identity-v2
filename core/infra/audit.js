@@ -70,6 +70,12 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 混在一起时「回复率 = reply.out / 总数」会因为她的立场而下降，看起来像她坏了。
   // 拆开后 回复率 = out/(out+silent)，故障率 = blocked/总数，只有后者该告警。（方案 §7.4）
   'reply.silent': 'decision',
+  // 反八股出口（S6-a）：被机械重写/降级的话要可查，但一次几十条，只进 noise。
+  'reply.rewritten': 'noise',
+  'reply.degraded': 'noise',
+  // 阶段 6 / S6-d：场合判定与不可逆缓兵 —— 是她的选择，不是故障。
+  'reply.correction_denied': 'decision',
+  'reply.buffered': 'decision',
   // 面板自己来拉数据。一次刷新好几条，只进 noise，绝不该进时间轴。
   'panel.summary': 'noise',
   // 审计自身的清理。删日志这件事必须留痕，否则「记录怎么少了」说不清。

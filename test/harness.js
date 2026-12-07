@@ -6274,6 +6274,153 @@ async function stage45Test() {
 }
 
 
+async function stage46Test() {
+  console.log('\n[阶段 6] 会说话（v12 §7）')
+  const t0 = Date.now()
+  const anti8gu = await import('../core/anti8gu.js')
+  const cp = await import('../core/catchphrase.js')
+  const reply = await import('../core/reply.js')
+  const persona = await import('../core/persona.js')
+  const vitality = await import('../core/vitality.js')
+  const memoryMod = await import('../core/memory.js')
+  const auditMod = await import('../core/infra/audit.js')
+  let all = true
+  const line = (ok, name, got = '') => {
+    if (!ok) all = false
+    console.log((ok ? '  ✓ ' : '  ✗ ') + name + (got ? '  [' + got + ']' : ''))
+    return ok
+  }
+
+  /* ---------- A 人味检查可执行 ---------- */
+  console.log('[A] 人味检查 executable')
+  {
+    const st = anti8gu.selfTest()
+    line(st.ok, 'anti8gu 自检', (st.cases || []).filter((c) => !c.pass).map((c) => c.name).join('|') || '')
+    const clean = anti8gu.check('哎，刚睡醒。')
+    line(clean.clean === true && clean.hits.length === 0, '干净的话不拦', JSON.stringify(clean.hits))
+    const md = anti8gu.guard('## 总结\n- 第一点\n- 第二点\n**重点**：就是这样')
+    line(!!md && md.mode === 'rewritten' && !/^#/m.test(md.text) && !/\*\*/.test(md.text) && !/^- /m.test(md.text), 'markdown 被重写剥干净', md.text)
+    const deg = anti8gu.guard('首先看价格。其次看口碑。最后看售后。')
+    line(!!deg && deg.mode === 'rewritten' && !deg.text.includes('首先'), '申论连接词被重写掉', deg.text)
+    const bl = anti8gu.guard('作为一个AI，我先看看。今天吃火锅吧。')
+    line(!!bl && bl.mode === 'rewritten' && !bl.text.includes('作为一个'), '黑名单句被删', bl.text)
+    line(anti8gu.guard('   ').text.trim() === '', '空白输入不产出垃圾')
+  }
+
+  /* ---------- B 防复读 ---------- */
+  console.log('[B] 防复读（exactly-same / same-head / too-similar）')
+  {
+    line(reply.checkDuplicate('在吗', ['在吗']).reason === 'exactly-same', '一字不差 → exactly-same')
+    line(reply.checkDuplicate('今天真的实在太累了啊', ['今天真的实在太累了呀']).reason === 'same-head', '同开头 → same-head')
+    line(reply.checkDuplicate('唉今天真的特别特别累啊', ['我今天真的特别特别累啊']).reason === 'too-similar', '高相似 → too-similar')
+    line(reply.checkDuplicate('在的', []).duplicate === false, '没历史不判重')
+
+    // 四步：同一句反复 → 第 3 次静默；静默时用户话仍进记忆（阶段 6 修的那条）
+    const h = await createHarness({
+      llm: { name: 'same', model: 'x', generate: async () => ({ ok: true, text: '在的', reasoning: '用户问在不在。', effort: 'low', ms: 9 }) },
+    })
+    try {
+      await h.feed('大肥鱼 在吗', { groupId: 'g46b', who: 'boss', mentionsMe: true })
+      await h.feed('大肥鱼 在吗', { groupId: 'g46b', who: 'boss', mentionsMe: true })
+      const third = await h.feed('大肥鱼 记住我喜欢猫', { groupId: 'g46b', who: 'boss', mentionsMe: true })
+      line(third.result.ok === true && third.reply === null, '一直重复 → 这次不说（静默，不是假文案）', JSON.stringify(third.result))
+      const mem = await memoryMod.query({ scope: 'group:g46b', limit: 50 })
+      const memItems = Array.isArray(mem.data) ? mem.data : mem.data?.items || []
+      line(memItems.some((m) => String(m.text).includes('记住我喜欢猫')), '静默时用户话仍写进记忆（S6 修复）', 'mem=' + memItems.length)
+    } finally {
+      await h.cleanup()
+    }
+  }
+
+  /* ---------- C 口癖统计 ---------- */
+  console.log('[C] 口癖统计（各域、1 条最多 1 处、连续 2 条不重样）')
+  {
+    const scope = 'group:g46c'
+    for (let i = 0; i < 9; i++) {
+      await cp.observe({ scope, text: '嘿嘿，睡' + '可' + '啦好啊', at: t0 + i * 1000 })
+    }
+    const cands = await cp.candidates(scope)
+    const heh = (cands.data?.candidates || []).find((c) => c.word === '嘿嘿')
+    line(!!heh && heh.count >= 8, '高频开头被统计出来', JSON.stringify((cands.data?.candidates || []).slice(0, 3)))
+    const s1 = cp.strip('嘿嘿，在的', scope)
+    line(s1.word === '嘿嘿' && s1.stripped === '在的', '口癖剥离只处理开头', JSON.stringify(s1))
+    const s2 = cp.strip('在的嘿嘿', scope)
+    line(s2.stripped === '在的嘿嘿', '句尾口癖不剥离')
+    const tf = await cp.tooFrequent(scope, '嘿嘿')
+    line(tf.ok && tf.data.frequent === true, '频率超限（20 内 >3）', JSON.stringify(tf.data))
+    line((await cp.tooFrequent(scope, '嘿嘿')).data?.count >= 8, '口癖统计从盘读回（重新收仍 ≥8）')
+
+    // 4 字词也要抓（只抓 2~3 字的变异会漏掉「今天真的」这种四字口癖）
+    line(cp.wordsOf('今天真的太好了').includes('今天真的'), '4 字口癖也抓（2~4 字都算）', JSON.stringify(cp.wordsOf('今天真的太好了')))
+  }
+
+  /* ---------- D 沉默四步 ---------- */
+  console.log('[D] 沉默的 4 个来源')
+  {
+    line(reply.finish('').ok === false, '空文本 → 静默路径存在')
+    const hq = await createHarness({
+      llm: { name: 'quota', model: 'x', generate: async () => ({ ok: false, code: 'quota', error: '额度用完' }) },
+    })
+    try {
+      const r = await hq.feed('大肥鱼 在吗', { groupId: 'g46d', who: 'boss', mentionsMe: true })
+      line(r.result.ok === false, 'quota 错误明确失败（不是静默）', r.result.error || r.result.code)
+    } finally {
+      await hq.cleanup()
+    }
+    const hd = await createHarness({
+      llm: { name: 'dup', model: 'x', generate: async () => ({ ok: true, text: '在的', reasoning: '问在不在。', effort: 'low', ms: 9 }) },
+    })
+    try {
+      await hd.feed('大肥鱼 在吗', { groupId: 'g46e', who: 'boss', mentionsMe: true })
+      await hd.feed('大肥鱼 在吗', { groupId: 'g46e', who: 'boss', mentionsMe: true })
+      const ev = (await auditMod.readAudit({ limit: 300 })) || []
+      line(ev.some((e) => e.event === 'reply.silent'), '第三次重复 → 沉默并记 reply.silent', 'audit=' + ev.length)
+    } finally {
+      await hd.cleanup()
+    }
+    // 不可逆动作先给固定缓兵句（S6-d / §5.4：花钱 / 删东西 / 对外发言）
+    const hb = await createHarness({
+      llm: { name: 'buf', model: 'x', generate: async () => ({ ok: true, text: '好呀', reasoning: '答应。', effort: 'low', ms: 9 }) },
+    })
+    try {
+      await hb.feed('大肥鱼 帮我转账 100 块', { groupId: 'g46f', who: 'boss', mentionsMe: true })
+      const out = hb.replies.at(-1)
+      line(String(out?.text || '').includes('这个我不太确定'), '不可逆动作先给缓兵句', String(out?.text))
+      const evs2 = (await auditMod.readAudit({ limit: 300 })) || []
+      line(
+        evs2.some((e) => e.event === 'reply.buffered'),
+        '缓兵句留审计 reply.buffered',
+        'audit=' + evs2.length,
+      )
+    } finally {
+      await hb.cleanup()
+    }
+  }
+
+  /* ---------- E 规则分层 ---------- */
+  console.log('[E] 规则分层（常驻 ≤5 / 场景 3 / 触发层 / 并发 ≤10）')
+  {
+    const ra = persona.rulesAudit()
+    line(ra.ok && ra.core === 5 && ra.active <= 10, '常驻 5 条、并发 ≤10', JSON.stringify(ra))
+    line(persona.ruleCount({ insulted: true }) > persona.ruleCount({}), '触发层按信号生效')
+    const hit = persona.buildPersona({ scope: 'group:g46', signals: { insulted: true } }).data.text
+    line(hit.includes('嘴毒'), '被惹到时拼了「嘴毒」那条')
+    const noHit = persona.buildPersona({ scope: 'group:g46' }).data.text
+    line(!noHit.includes('嘴毒'), '没信号不拼触发层')
+  }
+
+  /* ---------- F 兜底话术 ---------- */
+  console.log('[F] 兜底话术不客服腔（S6-f）')
+  {
+    line(vitality.DEFAULTS.fallback.includes('没接上') && !vitality.DEFAULTS.fallback.includes('没顾上'), 'fallback 换成她的口气', vitality.DEFAULTS.fallback)
+  }
+
+  if (all) console.log('[汇总] 阶段 6 全部通过')
+  else console.log('[汇总] 阶段 6 有不通过项')
+  return all
+}
+
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -6373,6 +6520,8 @@ const mode = process.argv.includes('--smoke')
                                          ? 'stage44'
                                         : process.argv.includes('--stage45')
                                           ? 'stage45'
+                                          : process.argv.includes('--stage46')
+                                            ? 'stage46'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -6420,6 +6569,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage43') ok = (await stage43Test()) && ok
     if (mode === 'stage44') ok = (await stage44Test()) && ok
   if (mode === 'stage45') ok = (await stage45Test()) && ok
+  if (mode === 'stage46') ok = (await stage46Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }

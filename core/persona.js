@@ -54,6 +54,61 @@ export const KERNEL = Object.freeze({
   ],
 })
 
+/**
+ * 常驻核心规则（阶段 6 / S6-e，v12 §7.5「规则分层」）。
+ *
+ * 常驻 ≤5 条、总长 ≤150 字：system 里**每加一条都在挤**对话空间，
+ * 所以习惯/口癖这些「台词」不该常驻，核心只留「怎么说人话」。
+ * 从原 speech 13 条蒸馏；完整 13 条留在 KERNEL.speech 作素材。
+ */
+export const CORE_RULES = Object.freeze([
+  '说话像群友：口语短句，不说助理腔（不「收到/好的/明白」），不表忠心',
+  '先接话或给态度，再补信息；别写成声明、文档或免责说明',
+  '不确定就问一句或直说不太确定，不编、不替人补剧情',
+  '别照抄上一轮；钱、比赛、新闻这类事实先核对再答',
+  '别人带刺先判断是不是说你，不确定就别对号入座',
+])
+
+/**
+ * 触发层规则（阶段 6 / S6-e）：只在对应信号出现时拼进场景段。
+ * 三个信号由 mind 按本轮用户话判定后传进来（signals）。
+ */
+export const TRIGGERED_RULES = Object.freeze({
+  insulted: ['被惹到时可以嘴毒一句顶回去，但不骂脏话、不人身攻击、不追着踩'],
+  praised: ['被夸时接着，只承认具体那件事，不用「比饭还暖」这类奉承腔'],
+  unsure: ['没把握就问一句，别只按字面硬接'],
+})
+
+/**
+ * 本轮真正生效的规则（常驻 + 命中的触发层）。
+ * 并发数必须 ≤10：多了就不是「人格」而是一份规范文档。
+ * @param {{insulted?:boolean, praised?:boolean, unsure?:boolean}} [signals]
+ */
+export function activeRules(signals = {}) {
+  const out = [...CORE_RULES]
+  for (const key of Object.keys(TRIGGERED_RULES)) {
+    if (signals[key]) out.push(...TRIGGERED_RULES[key])
+  }
+  return out
+}
+
+/** 生效条数（gate 与自检用） */
+export function ruleCount(signals = {}) {
+  return activeRules(signals).length
+}
+
+/**
+ * 规则分层的自检结论：常驻 ≤5、并发 ≤10。
+ * @returns {{ok:boolean, core:number, triggered:number, active:number}}
+ */
+// gate:test-only: 只在自检/gate 里用，生产走 activeRules
+export function rulesAudit() {
+  const core = CORE_RULES.length
+  const triggered = Object.keys(TRIGGERED_RULES).reduce((n, k) => n + TRIGGERED_RULES[k].length, 0)
+  const active = ruleCount({ insulted: true, praised: true, unsure: true })
+  return { ok: core <= 5 && active <= 10, core, triggered, active }
+}
+
 /** 三套场景语气（从旧库 SCENE_RULES 搬来，键名不变：group / c2c / web） */
 export const SCENE_RULES = Object.freeze({
   group: '现在是群里。人多、节奏快，能接半句就接，别长篇。不需要每句都回。',
@@ -73,11 +128,13 @@ const VALUES_TITLE = '你信这些：'
  * @returns {{text:string, blocks:object}}
  */
 export function kernelText(kernel = KERNEL) {
+  // S6-e：常驻层只放 CORE_RULES（≤5 条）；自定义内核仍用自带 speech 素材。
+  const speech = kernel === KERNEL ? CORE_RULES : kernel.speech
   const blocks = {
     head: `${kernel.name}，${kernel.species}，${kernel.role}。`,
     appearance: '外形：' + kernel.appearance.join('；') + '。',
     habits: '习惯：' + kernel.habits.join('；') + '。',
-    speech: '说话方式：\n' + kernel.speech.map((s) => '- ' + s).join('\n'),
+    speech: '说话方式：\n' + speech.map((s) => '- ' + s).join('\n'),
     values: VALUES_TITLE + '\n' + kernel.values.map((s) => '- ' + s).join('\n'),
     boundaries: BOTTOM_TITLE + '\n' + kernel.boundaries.map((s) => '- ' + s).join('\n'),
   }
@@ -103,6 +160,7 @@ export function kernelText(kernel = KERNEL) {
  *   budget?:number,         // 总字数预算
  *   baseText?:string,       // config.persona.base 非空则顶掉内置 KERNEL
  *   kernel?:object,
+ *   signals?:{insulted?:boolean, praised?:boolean, unsure?:boolean}, // 阶段 6：触发层信号
  * }} opts
  * @returns {{ok:boolean, data:{text:string, used:number, kept:string[], dropped:string[], boundariesIntact:boolean}}}
  */
@@ -119,8 +177,11 @@ export function buildPersona(opts = {}) {
   const values = k.blocks.values
   const reserve = boundaries.length + values.length + 2
 
-  // 场景段（短，但也要有位置）
-  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}`
+  // 场景段（短，但也要有位置）；阶段 6 S6-e：命中的触发层规则拼在后面
+  const triggered = Object.keys(TRIGGERED_RULES)
+    .filter((key) => opts.signals?.[key])
+    .flatMap((key) => TRIGGERED_RULES[key])
+  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}${triggered.length ? '\n' + triggered.join('\n') : ''}`
 
   // 内核主体：若有 baseText，用 baseText 顶掉内置内核（但底线仍取 baseText 里的）
   const coreBody = base
@@ -391,15 +452,26 @@ function buildGrowth(traits) {
   return sections.join('\n')
 }
 
-/** 自检：预算 400 时底线必须完整 */
+/** 自检：预算 400 时底线必须完整（阶段 6：规则分层 ≤5 常驻 / ≤10 并发） */
 export function selfTest() {
   const cases = [1400, 900, 640, 400, 300, 200]
   const results = cases.map((b) => {
     const r = buildPersona({ scope: 'group:1', budget: b })
     return { budget: b, used: r.data.used, boundariesIntact: r.data.boundariesIntact, valuesIntact: r.data.valuesIntact }
   })
+  const rules = rulesAudit()
+  // 触发层：命中哪种信号就只拼哪种
+  const hit = buildPersona({ scope: 'group:1', signals: { insulted: true } }).data.text
+  const noHit = buildPersona({ scope: 'group:1', signals: {} }).data.text
   return {
-    ok: results.every((r) => r.boundariesIntact && r.valuesIntact),
+    ok:
+      results.every((r) => r.boundariesIntact && r.valuesIntact) &&
+      rules.ok &&
+      CORE_RULES.length === 5 &&
+      hit.includes('嘴毒') &&
+      !noHit.includes('嘴毒') &&
+      !noHit.includes('奉承腔'),
     results,
+    rules,
   }
 }
