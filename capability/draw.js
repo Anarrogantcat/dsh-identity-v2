@@ -33,6 +33,7 @@ import { createClient } from './comfy.js'
 import { createQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { merge as mergeLoras } from './loras.js'
+import { readNotes, checkConflicts } from './lora-catalog.js'
 import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
@@ -310,12 +311,39 @@ async function drawOnce(input = {}) {
     }
   }
 
+  // 叠层冲突检测：叠层不能和默认组/角色/风格 LoRA 同类冲突（身体、角色、
+  // 文本融合是硬冲突；写实 vs 动漫也算）。冲突时丢叠层那一条并记账，
+  // 不能静默把默认组挤掉 —— 用户要的是「叠上去」，不是「换了底子」。
+  let overlay = Array.isArray(d.loras?.overlay) ? d.loras.overlay.filter(Boolean) : []
+  if (overlay.length) {
+    const notes = await readNotes()
+    const entries = notes.map((n) => ({ name: n.name, label: n.label, desc: n.desc, arch: n.arch }))
+    const base = [...charLoras, ...(input.opts?.loras ?? []), ...(input.opts?.styleLoras ?? []), ...panelDefaults]
+    const clash = checkConflicts([...base, ...overlay], entries)
+    if (clash.hard.length) {
+      const drop = new Set()
+      for (const c of clash.hard) {
+        if (overlay.some((x) => x?.name === c.a)) drop.add(c.a)
+        if (overlay.some((x) => x?.name === c.b)) drop.add(c.b)
+      }
+      const dropped = overlay.filter((x) => drop.has(x.name))
+      overlay = overlay.filter((x) => !drop.has(x.name))
+      if (dropped.length) {
+        void audit('draw.loraDrop', {
+          drop: dropped.map((x) => ({ name: x.name, why: '与已有默认/角色 LoRA 同类冲突，自动跳过' })),
+          total: dropped.length,
+          eventClass: 'decision',
+        })
+      }
+    }
+  }
+
   const merged = mergeLoras(
     {
       // 角色最高优先级：画她时必须锁形
       character: charLoras,
       // 用户显式点名（#lora 叠的 + 调用方传的）
-      explicit: [...(input.opts?.loras ?? []), ...(Array.isArray(d.loras?.overlay) ? d.loras.overlay : [])],
+      explicit: [...(input.opts?.loras ?? []), ...overlay],
       // 画风自带
       style: input.opts?.styleLoras ?? [],
       // 面板默认（含皮肤细节那条）

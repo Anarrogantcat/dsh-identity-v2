@@ -11,6 +11,8 @@
 import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.js'
 import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
 import { sceneOf } from './event.js'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 /** 命令前缀。只认这两种，别的当普通聊天 */
 export const PREFIXES = Object.freeze(['#', '＃'])
@@ -37,6 +39,7 @@ export const COMMANDS = Object.freeze([
   { name: '画', alias: ['draw'], usage: '#画 <描述>', desc: '让她画一张' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
+  { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
 
   // ---- 语音 ----
@@ -221,6 +224,20 @@ export async function dispatch(req = {}) {
     case '语音':
     case '说话':
       return runCapability(p.name, p.args, req)
+
+    // ---- 生图帮助：出一张图卡（旧插件行为；token 0，不走模型）----
+    case '画帮助': {
+      const png = fileURLToPath(new URL('../assets/help/draw-help.png', import.meta.url))
+      if (!existsSync(png)) {
+        return { handled: true, ok: true, say: helpText() }
+      }
+      return {
+        handled: true,
+        ok: true,
+        say: '',
+        media: [{ type: 'image', path: png, name: '生图帮助.png' }],
+      }
+    }
 
     // ---- LoRA 清单 / 叠加 ----
     case 'lora':
@@ -513,13 +530,29 @@ async function runLora(args, req) {
     next = [{ name: pickItem.name, strength }]
   }
 
+  // 冲突检测：身体类/角色/文本融合同类只能留一条；写实与动漫互斥。
+  // 叠之前就拦，别等出图走形了才说「好像不太对」。
+  const { checkConflicts: conflictsOf } = await import('../capability/lora-catalog.js')
+  const defaults = Array.isArray(drawLoras.defaults) ? drawLoras.defaults : []
+  const clash = conflictsOf([...defaults, ...next], entries)
+  const labelOf = (n) => entries.find((e) => e.name === n)?.label ?? String(n).replace(/\.safetensors$/, '')
+  if (clash.hard.length) {
+    const c = clash.hard[0]
+    return {
+      handled: true,
+      ok: true,
+      say: `叠不上：「${labelOf(c.a)}」和「${labelOf(c.b)}」${c.reason}。先「#lora 清空」或者换一条。`,
+    }
+  }
+  const softNote = clash.soft.length ? `（提醒：「${labelOf(clash.soft[0].a)}」和「${labelOf(clash.soft[0].b)}」${clash.soft[0].reason}，效果会互相稀释）` : ''
+
   const r = await save({ draw: { loras: { overlay: next } } })
   if (r && r.ok === false) return { handled: true, ok: false, code: 'not_saved', say: '叠上了，但没存进配置：' + (r.error ?? '未知原因') }
   const warn = !pickItem.tracked ? '（这条没登记架构，按 krea2 试）' : ''
   return {
     handled: true,
     ok: true,
-    say: `${append && next.length > 1 ? '再叠上' : '叠上'}「${pickItem.label}」×${strength}${warn}，下一张画就带；想撤发「#lora 清空」。`,
+    say: `${append && next.length > 1 ? '再叠上' : '叠上'}「${pickItem.label}」×${strength}${warn}${softNote}，下一张画就带；想撤发「#lora 清空」。`,
   }
 }
 

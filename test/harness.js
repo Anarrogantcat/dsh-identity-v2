@@ -6877,6 +6877,28 @@ async function stage48Test() {
   const afterClr = await cfgMod.loadConfig({ force: true })
   line(clr.ok && /撤了/.test(clr.say) && !(afterClr?.draw?.loras?.overlay ?? []).length, '#lora 清空 把叠加撤掉')
 
+  // ---- F 冲突检测 + 生图帮助图卡（用户 2026-12-08 02:19 要求） ----
+  {
+    const ents = [
+      { name: 'a.safetensors', label: '背后视角 · 胸部' },
+      { name: 'b.safetensors', label: '体态' },
+      { name: 'c.safetensors', label: 'Detailer' },
+      { name: 'd.safetensors', label: '高清细节' },
+      { name: 'e.safetensors', label: '动漫风格' },
+      { name: 'f.safetensors', label: '写实摄影' },
+    ]
+    const hard = L.checkConflicts([{ name: 'a.safetensors' }, { name: 'b.safetensors' }], ents)
+    line(hard.hard.length === 1 && hard.hard[0].tag === 'body', '冲突检测：胸部+体态 → 硬冲突 body', JSON.stringify(hard.hard))
+    const soft = L.checkConflicts([{ name: 'c.safetensors' }, { name: 'd.safetensors' }], ents)
+    line(soft.soft.length === 1 && soft.soft[0].tag === 'upscale', '冲突检测：两条细节/放大 → 软提醒 upscale')
+    const mix = L.checkConflicts([{ name: 'e.safetensors' }, { name: 'f.safetensors' }], ents)
+    line(mix.hard.some((x) => x.tag === 'style'), '冲突检测：写实 vs 动漫 → 硬冲突')
+    const helped = await commands.dispatch({ ev: { text: '#画帮助' }, cfg: {} })
+    const hp = helped?.media?.[0]?.path ?? ''
+    const hpOk = await (await import('node:fs/promises')).access(hp).then(() => true, () => false);
+    line(helped.ok && /draw-help\.png$/.test(hp) && hpOk, '画帮助 → 返回图片卡（真文件）', hp)
+  }
+
   if (all) console.log('[汇总] 阶段 48 全部通过')
   else console.log('[汇总] 阶段 48 有不通过项')
   return all

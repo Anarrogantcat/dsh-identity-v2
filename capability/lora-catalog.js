@@ -100,3 +100,61 @@ export function pick(entries, arg) {
   if (!key) return null
   return list.find((e) => e.name.toLowerCase().includes(key) || String(e.label).toLowerCase().includes(key)) || null
 }
+
+/* ---------------- 冲突检测 ----------------
+ * 为什么要它：LoRA 不是「越多越好」。胸部/臀线/体态这类同属「身体形状」，
+ * 两条一起挂会互相拉扯；写实和动漫是互斥画风；两档细节/放大同时开也只会
+ * 越叠越糊。用户在 #lora 叠的时候就要拦住，不能等出图才发现走形。
+ *
+ * 分两级：
+ *   hard —— 同一类（身体/画风/角色/文本融合）出现两条以上：拒绝保存；
+ *   soft —— 不同但会互相稀释（细节+超写实、两档放大）：保存但提醒。
+ */
+
+const TAGS = [
+  { tag: 'body', re: /胸|臀|体态|身形|腿|腰|腹|bust|breast|butt|hip|body|thigh|waist/i, label: '身体形状' },
+  { tag: 'real', re: /写实|真实|超写实|real|photoreal|photography|snapshot|hyperreal/i, label: '写实画风' },
+  { tag: 'anime', re: /动漫|二次元|anime|卡通|chibi|画风/i, label: '动漫画风' },
+  { tag: 'upscale', re: /细节|放大|超分|detail|upscal|sharpen|sharp/i, label: '细节/放大' },
+  { tag: 'character', re: /角色|character|aigirls|大肥鱼|鲸鱼|persona|本鱼/i, label: '角色' },
+  { tag: 'text', re: /textfusion|文本融合|t5|文本/i, label: '文本融合' },
+]
+
+const HARD_TAGS = new Set(['body', 'character', 'text'])
+
+/** 给一条 LoRA 打标签（name/label/desc 都看） */
+export function classify(item, entries = null) {
+  const name = String(item?.name ?? '')
+  const e = entries?.find?.((x) => x.name === name) ?? null
+  const text = [name, e?.label ?? item?.label ?? '', e?.desc ?? item?.desc ?? ''].join(' ')
+  return TAGS.filter((t) => t.re.test(text)).map((t) => t.tag)
+}
+
+/**
+ * 查冲突。
+ * @param {Array<{name:string,strength?:number}>} items 当前会一起挂的 LoRA
+ * @param {Array} entries catalog 条目（用于取 label/desc）
+ * @returns {{hard:Array<{a:string,b:string,tag:string,reason:string}>, soft:Array<{a:string,b:string,tag:string,reason:string}>}}
+ */
+export function checkConflicts(items, entries = null) {
+  const list = (Array.isArray(items) ? items : []).filter((x) => x && x.name)
+  const hard = []
+  const soft = []
+  for (let i = 0; i < list.length; i += 1) {
+    for (let j = i + 1; j < list.length; j += 1) {
+      const ta = new Set(classify(list[i], entries))
+      const tb = new Set(classify(list[j], entries))
+      const common = TAGS.filter((t) => ta.has(t.tag) && tb.has(t.tag))
+      for (const t of common) {
+        const pair = { a: list[i].name, b: list[j].name, tag: t.tag, reason: `${t.label}类只能留一条` }
+        if (HARD_TAGS.has(t.tag)) hard.push(pair)
+        else soft.push(pair)
+      }
+      // 写实 vs 动漫：直接互斥，算 hard
+      if ((ta.has('real') && tb.has('anime')) || (ta.has('anime') && tb.has('real'))) {
+        hard.push({ a: list[i].name, b: list[j].name, tag: 'style', reason: '写实和动漫是互斥画风' })
+      }
+    }
+  }
+  return { hard, soft }
+}
