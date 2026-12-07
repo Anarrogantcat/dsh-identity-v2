@@ -124,7 +124,7 @@ export function capabilityEntries() {
     {
       id: '定妆',
       provider: 'comfyui',
-      desc: '把一张图记成「她的脸」：之后画她的句子自动带上这张图走参考图；「#定妆 清空」取消',
+      desc: '锁角色脸：#定妆 林月（带图或取最近一张）→ 之后画林月/画这个角色都带上它；#定妆 列表；#定妆 林月 清空',
       async run({ cfg, params }) {
         const text = String(params?.text ?? '').trim()
         const ev = params?.ev ?? {}
@@ -134,14 +134,65 @@ export function capabilityEntries() {
         const { saveConfig } = await import('../core/infra/config.js')
         const { registerRoot } = await import('../core/privacy.js')
 
-        if (/^(清空|取消|忘了|忘掉)/.test(text)) {
+        const characters = Array.isArray(cfg?.draw?.characters) ? cfg.draw.characters : []
+        const roots = () => (Array.isArray(cfg?.privacy?.fileRoots) ? cfg.privacy.fileRoots : [])
+        const slug = (n) => String(n).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 32)
+
+        // 列表：她 + 角色
+        if (/^(列表|名单|ls)$/i.test(text)) {
+          const lines = []
+          if (cfg?.draw?.character) lines.push('她的脸：已定妆')
+          if (characters.length) lines.push(`角色（${characters.length}）：\n${characters.map((c) => `  ${c.name}`).join('\n')}`)
+          return { ok: true, data: { say: lines.length ? lines.join('\n') : '还没锁过任何脸。' } }
+        }
+
+        // 全部清空
+        if (/^(全部清空|清空全部|都清掉|全都忘了)$/.test(text)) {
+          const r = await saveConfig({ draw: { character: '', characters: [] } })
+          return r?.ok
+            ? { ok: true, data: { say: '好，她的脸和所有角色都忘掉了。' } }
+            : { ok: false, code: 'save_failed', error: '没能清掉定妆图（配置没写进去）' }
+        }
+
+        // 「林月 清空」/「清空 林月」→ 只删这个角色
+        const namedClear =
+          text.match(/^(.{1,12}?)\s*(?:清空|取消|删掉|忘了|忘掉)$/) ||
+          text.match(/^(?:清空|取消|删掉|忘了|忘掉)\s*(.{1,12})$/)
+        if (namedClear) {
+          const name = namedClear[1].trim()
+          const left = characters.filter((c) => c.name !== name)
+          if (left.length === characters.length) {
+            return { ok: false, code: 'not_found', error: `没锁过「${name}」（#定妆 列表 看有哪些）` }
+          }
+          const r = await saveConfig({ draw: { characters: left } })
+          return r?.ok
+            ? { ok: true, data: { say: `好，忘了「${name}」。` } }
+            : { ok: false, code: 'save_failed', error: '角色配置没写进去' }
+        }
+
+        // 光说清空 → 清掉她的脸
+        if (/^(清空|取消|忘了|忘掉)$/.test(text)) {
           const r = await saveConfig({ draw: { character: '' } })
           return r?.ok
             ? { ok: true, data: { say: '好，忘了那张脸：以后按描述画。' } }
             : { ok: false, code: 'save_failed', error: '没能清掉定妆图（配置没写进去）' }
         }
 
-        // 来源：这次带的图优先；没带就取最近画的一张（主人说「锁定第一张图的角色脸」）
+        // 名字：去掉「锁住 / 记住 / 叫」这类口头词
+        let name = text
+          .replace(/^(?:锁住|锁定|记住|记下|保存|存下|把|将)\s*/, '')
+          .replace(/^(?:这个|那个)?(?:角色|人物|脸|图)\s*/, '')
+          .replace(/^(?:叫做|叫|名字是|名为|名)\s*/, '')
+          .replace(/[「」『』"']/g, '')
+          .trim()
+        if (name.length > 12) name = name.slice(0, 12)
+        // 她说的是她自己 → 走 character（她的脸）
+        const isHer = !name || /^(我|我自己|大肥鱼|她的脸|她的样子)$/.test(name)
+        if (!isHer && !/^[\u4e00-\u9fa5A-Za-z0-9_·]+$/.test(name)) {
+          return { ok: false, code: 'bad_name', error: '角色名只支持中英文数字（1-12 字）' }
+        }
+
+        // 来源：这次带的图优先；没带就取最近画的一张（「锁定生成的第一张图」）
         let src = ''
         if (Array.isArray(ev.media)) {
           const img = ev.media.find((m) => m && m.type === 'image' && (m.path || m.file))
@@ -170,20 +221,27 @@ export function capabilityEntries() {
           return { ok: false, code: 'no_image', error: '没找到图：先画一张，或者带上图再 #定妆。' }
         }
 
-        const dir = dataPath('character')
+        const dir = isHer ? dataPath('character') : dataPath('characters')
         await mkdir(dir, { recursive: true })
         const ext = path.extname(src) || '.png'
-        const dst = path.join(dir, `face${ext}`)
+        const file = isHer ? 'face' : slug(name)
+        const dst = path.join(dir, `${file}${ext}`)
         await copyFile(src, dst)
         registerRoot(cfg, dir)
-        const r = await saveConfig({
-          draw: { character: dst },
-          privacy: { fileRoots: Array.isArray(cfg?.privacy?.fileRoots) ? cfg.privacy.fileRoots : [] },
-        })
+
+        if (isHer) {
+          const r = await saveConfig({ draw: { character: dst }, privacy: { fileRoots: roots() } })
+          if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
+          return { ok: true, data: { say: '记住了，这张脸以后「画你 / 画大肥鱼」都会带上它（#定妆 清空 可取消）。' } }
+        }
+
+        const left = characters.filter((c) => c.name !== name)
+        left.push({ name, path: dst, at: Date.now() })
+        const r = await saveConfig({ draw: { characters: left }, privacy: { fileRoots: roots() } })
         if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
         return {
           ok: true,
-          data: { say: `记住了，这张脸以后「画你 / 画她」都会带上它走参考图（#定妆 清空 可取消）。` },
+          data: { say: `记住了「${name}」这张脸：以后说「画${name}」或「画这个角色」都会带上它（#定妆 ${name} 清空 可取消）。` },
         }
       },
     },

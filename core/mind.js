@@ -31,7 +31,7 @@ import * as reply from './reply.js'
 import * as voice from './voice.js'
 import * as commands from './commands.js'
 import * as vitality from './vitality.js'
-import { isDrawRequest } from './intent.js'
+import { isDrawRequest, lockIntent } from './intent.js'
 import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
@@ -693,9 +693,30 @@ async function handleInner(raw, opts = {}) {
         },
       )
     }
+    // 3.4) 锁脸 / 解锁（自然语言）：画完满意的一张，说一句「锁住这个」「记住这个角色，叫林月」。
+    //      只认主人 —— 群友说同样的话不能改她的脸库。命令渠道 #定妆 仍然可用。
+    const li = lockIntent(ev.text)
+    if (li.data.action) {
+      const owners = cfg?.roles?.owners ?? []
+      if (owners.some((o) => String(o) === String(ev.who ?? ''))) {
+        try {
+          const { capabilityEntries } = await import('../capability/builtin.js')
+          const cap = capabilityEntries().find((c) => c.id === '定妆')
+          if (cap) {
+            const r = await cap.run({ cfg, params: { text: li.data.name, ev } })
+            const say = r.ok ? String(r.data?.say ?? '好。') : `没能锁上：${r.error ?? r.code ?? '未知原因'}`
+            const out = makeReply({ text: say })
+            return { ok: true, data: out.ok ? out.data : null }
+          }
+        } catch (err) {
+          const out = makeReply({ text: `锁脸失败：${String(err?.message ?? err)}` })
+          return { ok: true, data: out.ok ? out.data : null }
+        }
+      }
+    }
+
     const d = isDrawRequest(ev.text)
-    if (d.data.draw) {
-      // 没说尺寸/快慢/张数 → 先问，不直接画（主人 2026-12-08 定）
+    if (d.data.draw) {      // 没说尺寸/快慢/张数 → 先问，不直接画（主人 2026-12-08 定）
       if (!spec) {
         drawAsk.set(askKey, { text: ev.text, at: Date.now(), target: d.data.target })
         const asked = makeReply({ text: ASK_LINE })

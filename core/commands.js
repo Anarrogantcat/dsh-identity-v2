@@ -40,7 +40,7 @@ export const COMMANDS = Object.freeze([
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
   { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
-  { name: '定妆', alias: ['定妆图', '记住脸'], usage: '#定妆｜#定妆 清空（带图则以带的那张为准）', desc: '把一张图记成她的脸，画她时自动带上' },
+  { name: '定妆', alias: ['定妆图', '记住脸', '锁脸'], usage: '#定妆 林月｜#定妆 列表｜#定妆 林月 清空｜#定妆 清空（她的脸）', desc: '锁角色脸：之后画这个名字（或「这个角色」）都自动带参考图' },
   { name: '取消', alias: ['cancel'], usage: '#取消｜#取消 全部', desc: '撤掉还排着的出图（全部只给主人）' },
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
 

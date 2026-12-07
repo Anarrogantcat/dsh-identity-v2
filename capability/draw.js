@@ -52,15 +52,42 @@ export const KREA2_VAE_WHITELIST = Object.freeze([
 ])
 
 /**
- * 「画她」的判定词：命中就自动带上 #定妆 记下的那张脸（走参考图出口）。
- * 只认明确的说法，不做「默认带上」—— 参考图会压风格，自由创作时不该被她的脸绑架。
+ * 「画她自己」的叫法：这些词只认 character（她的脸），永远不抢角色库。
+ * 注意不含「画她」——锁过角色之后「画她」指的是角色（见 pickCharacter）。
  */
-const HER_WORDS = /画你|画她|她自己|大肥鱼|自拍|我的样子|她本人/
+const HER_WORDS = /画你|画你自己|大肥鱼|自拍|我的样子/
 
 /**
- * 这句是不是在「画她」。#定妆 的参考图要不要带，就看这个。
+ * 锁脸之后，不用喊名字也能指到「那个角色」的话。
+ */
+const ROLE_PRONOUNS = /这个角色|这个人物|同一个人|还是她|继续画她|画她|她自己|她本人/
+
+/**
+ * 这句要画的是不是某个锁过的角色。名字优先（最长匹配），其次指代最近锁的那个。
  * @param {string} text
- * @returns {boolean}
+ * @param {Array<{name:string,path:string,at?:number}>} characters
+ * @returns {{name:string,path:string}|null}
+ */
+export function pickCharacter(text, characters) {
+  const list = Array.isArray(characters) ? characters.filter((c) => c && c.name && c.path) : []
+  if (!list.length) return null
+  const s = String(text ?? '')
+  const words = s.replace(/\s/g, '')
+  let best = null
+  for (const c of list) {
+    const n = String(c.name).replace(/\s/g, '')
+    if (n && words.includes(n) && (!best || n.length > best.name.length)) best = c
+  }
+  if (best) return { name: String(best.name), path: String(best.path) }
+  if (!ROLE_PRONOUNS.test(s)) return null
+  // 最近锁的那个：at 越大越近，没 at 的按数组顺序（后加的算近）
+  const recent = [...list].sort((a, b) => (Number(b.at ?? 0) - Number(a.at ?? 0)) || 0)[0]
+  return recent ? { name: String(recent.name), path: String(recent.path) } : null
+}
+
+/**
+ * 「画她自己」的叫法：这些词只认 character（她的脸），永远不抢角色库。
+ * 注意不含「画她」——锁过角色之后「画她」指的是角色（见 pickCharacter）。
  */
 export function wantsHerFace(text) {
   return HER_WORDS.test(String(text ?? ''))
@@ -917,22 +944,32 @@ export async function draw(input = {}) {
     }
   }
 
-  // 定妆图：主人 #定妆 记过「她的脸」后，画她的句子自动带上这张图走参考图。
+  // 锁脸：先看角色库（名字 / 指代「这个角色」），再看她的脸（画你 / 大肥鱼）。
   // 带图、或这次明确点了分支（动漫/精修/双人）时让位 —— 用户给了更明确的东西就不猜。
-  if (!input.referenceDir && !input.branch && input.cfg?.draw?.character && HER_WORDS.test(String(input.text ?? ''))) {
-    const ch = String(input.cfg.draw.character)
-    try {
-      const st = await stat(ch)
-      if (st.isFile()) {
-        const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `face-${Date.now()}`)
-        await mkdir(dir, { recursive: true })
-        const ext = path.extname(ch) || '.png'
-        await copyFile(ch, path.join(dir, `ref${ext}`))
-        input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, branch: 'reference' }
+  if (!input.referenceDir && !input.branch) {
+    const text = String(input.text ?? '')
+    const chars = Array.isArray(input.cfg?.draw?.characters) ? input.cfg.draw.characters : []
+    const role = pickCharacter(text, chars)
+    const face = !role && wantsHerFace(text) ? String(input.cfg?.draw?.character ?? '') : ''
+    const anchor = role?.path || face
+    if (anchor) {
+      try {
+        const st = await stat(anchor)
+        if (st.isFile()) {
+          const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `face-${Date.now()}`)
+          await mkdir(dir, { recursive: true })
+          const ext = path.extname(anchor) || '.png'
+          await copyFile(anchor, path.join(dir, `ref${ext}`))
+          input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, branch: 'reference' }
+          void audit('draw.character.use', {
+            name: role?.name ?? '大肥鱼',
+            eventClass: 'decision',
+          })
+        }
+      } catch {
+        // 图被删了就当作没锁过：不该为了一个可选资产把整次出图打断
+        void audit('draw.character.missing', { path: anchor, eventClass: 'decision' })
       }
-    } catch {
-      // 定妆图被删了就当作没设过：不该为了一个可选资产把整次出图打断
-      void audit('draw.character.missing', { path: ch, eventClass: 'decision' })
     }
   }
   const r = await drawOnce(input)
@@ -1371,13 +1408,34 @@ export function selfTest() {
       got: noFileTpl.error,
     })
 
-    const wantFace = ['画你', '画一张她的自拍', '画她自己']
-    const noFace = ['画一只猫', '画窗边的橘猫']
+    const wantFace = ['画你', '画一张你的自拍', '大肥鱼']
+    const noFace = ['画一只猫', '画她自己']
     cases.push({
-      name: '定妆只用词表命中「画她」的句子',
+      name: '她自己的脸只认「画你 / 大肥鱼」，不抢角色',
       pass: wantFace.every((t) => wantsHerFace(t)) && noFace.every((t) => !wantsHerFace(t)),
       got: `${wantFace.map((t) => wantsHerFace(t)).join(',')} / ${noFace.map((t) => wantsHerFace(t)).join(',')}`,
     })
+    {
+      const chars = [
+        { name: '林月', path: 'C:/a.png', at: 1 },
+        { name: '林月如', path: 'C:/b.png', at: 2 },
+      ]
+      cases.push({
+        name: '角色名最长匹配（林月如 不会被 林月 抢）',
+        pass: pickCharacter('画林月如，在雨里回头', chars)?.path === 'C:/b.png',
+        got: pickCharacter('画林月如，在雨里回头', chars)?.path,
+      })
+      cases.push({
+        name: '指代「这个角色 / 画她」锁到最近的那个',
+        pass: pickCharacter('继续画这个角色，换个姿势', chars)?.path === 'C:/b.png' && pickCharacter('画她，在窗边', chars)?.path === 'C:/b.png',
+        got: `${pickCharacter('继续画这个角色', chars)?.name}`,
+      })
+      cases.push({
+        name: '没锁过角色时指代不生效',
+        pass: pickCharacter('画她', []) === null,
+        got: String(pickCharacter('画她', [])),
+      })
+    }
     cases.push({
       name: '说了其他画风时不抢定妆',
       pass: (await (async () => {

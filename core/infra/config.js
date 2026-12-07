@@ -194,10 +194,16 @@ export const DEFAULTS = Object.freeze({
      */
     vaeName: 'qwen_image_vae.safetensors',
     /**
-     * 定妆图（她的脸）：#定妆 会把一张图记到这里，之后「画你 / 画她」自动带上它走参考图。
+     * 定妆图（她的脸）：#定妆 会把一张图记到这里，之后「画你 / 画大肥鱼」自动带上它走参考图。
      * 空 = 没定过妆。路径必须是 privacy.fileRoots 允许的根（#定妆 自己会登记）。
      */
     character: '',
+    /**
+     * 角色脸库：小说/漫画角色锁脸用。[{name, path, prompt?, at}]
+     * 之后句子里出现 name（或指代「这个角色 / 她」）就自动带上这张图走参考图。
+     * 与 character（她的脸）互不影响。
+     */
+    characters: [],
     // 角色 LoRA（aigirls 是合集，靠触发词选人，三个变体随机）
     characterLora: '', // sd15 用
     characterLoraKrea2: 'aigirls_krea2 V1.safetensors',

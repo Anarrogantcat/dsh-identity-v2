@@ -100,6 +100,41 @@ export function isDrawRequest(text) {
 }
 
 /**
+ * 锁脸 / 解锁的自然语言识别（2026-12-08 主人定：画完满意的一张，说一句「锁住这个」就行）。
+ *
+ * 为什么单独一格而不复用 #定妆：
+ *   主人画完一张再回头敲命令是在替系统记事；他要的是「画完 → 说一句 → 以后都认这张脸」。
+ *
+ * 只认明确带「角色 / 人物 / 这张脸」的说法：
+ *   「记住我说过的话」这类不能被当成锁脸 —— 误判会把一张图绑上去，比漏判难删。
+ *
+ * @param {string} text
+ * @returns {{ok:boolean, data:{action:'lock'|'clear'|null, name:string, reason:string}}}
+ */
+export function lockIntent(text) {
+  const s = String(text ?? '').trim()
+  const none = { ok: true, data: { action: null, name: '', reason: '不像锁脸' } }
+  if (!s || s.length > 40) return none
+  // 正在求画图的话，就算带了「记住」也先交给画图链路
+  if (/^(画|帮我画|给我画|来一张|来张)/.test(s)) return none
+  const subject = /(角色|人物|这张脸|那张脸|这个脸|定妆)/
+  const target = /(这个|那个|这张|那张|刚才|上一|一致|同一个)/
+
+  if (/(忘了|忘掉|别再用|取消|删掉|清空)/.test(s) && subject.test(s)) {
+    const m = s.match(/(?:叫|名字是|名为|名)\s*([\u4e00-\u9fa5A-Za-z0-9]{1,12})/) || s.match(/[「『"]([\u4e00-\u9fa5A-Za-z0-9]{1,12})[」』"]/)
+    return { ok: true, data: { action: 'clear', name: m ? m[1] : '', reason: '说忘了这张脸' } }
+  }
+  if (/(锁住|锁定|记住|记下|存下|保存)/.test(s) && (subject.test(s) || target.test(s))) {
+    const m =
+      s.match(/(?:叫|名字是|名为|名)\s*[「『"]?([\u4e00-\u9fa5A-Za-z0-9]{1,12})/) ||
+      s.match(/[「『"]([\u4e00-\u9fa5A-Za-z0-9]{1,12})[」』"]/) ||
+      null
+    return { ok: true, data: { action: 'lock', name: m ? m[1] : '', reason: '说记住这张脸' } }
+  }
+  return none
+}
+
+/**
  * 判画谁。
  *
  * 三种指代都要认，不能只认「你」：
@@ -316,6 +351,33 @@ export function selfTest() {
     }
   }
   cases.push({ name: '句中带「画」的普通话不误判', pass: nOk })
+
+  /* ---- 锁脸 / 解锁（2026-12-08 主人定：自然语言也能锁） ---- */
+  const locks = [
+    ['锁住这个角色', 'lock', ''],
+    ['记住这张脸，叫林月', 'lock', '林月'],
+    ['把这个角色记下来，名字是顾清', 'lock', '顾清'],
+    ['忘了这个角色', 'clear', ''],
+  ]
+  let lOk = true
+  for (const [t, action, name] of locks) {
+    const got = lockIntent(t).data
+    if (got.action !== action || got.name !== name) {
+      lOk = false
+      console.log(`     「${t}」应为 ${action}/${name}，实际 ${got.action}/${got.name}`)
+    }
+  }
+  cases.push({ name: '锁脸/解锁自然语言认得准', pass: lOk })
+
+  const notLocks = ['记住我说的话', '画这个角色', '帮我记住明天交房租', '这张图不错']
+  let nlOk = true
+  for (const t of notLocks) {
+    if (lockIntent(t).data.action) {
+      nlOk = false
+      console.log(`     「${t}」不该当成锁脸`)
+    }
+  }
+  cases.push({ name: '不像锁脸的话不误判', pass: nlOk })
 
   return { ok: cases.every((c) => c.pass), cases }
 }
