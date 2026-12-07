@@ -116,8 +116,15 @@ export async function observe(obs = {}) {
   if (judgment) item.judgment = judgment
   if (confidence != null) item.confidence = confidence
   item.days = noteDay(item.days, at)
+  // S1-d（2026-12-07 拍板）：把「当时的情绪」和「当时的关系」随观测一起存下来。
+  // review 每次重算时情绪窗口不为空、关系口径不丢 —— 否则回看会把情绪里学到的折价。
+  if (obs.seven && typeof obs.seven === 'object') item.seven = { ...obs.seven }
+  if (obs.relation) item.relation = String(obs.relation)
 
-  const days = Math.max(0, (at - item.firstAt) / 86400_000)
+  // 时间系数：观测发生的那一秒，这条观测是「新鲜」的（days=0）。
+  // 衰减只属于回看（review 用 lastAt 算「多久没再出现」）——
+  // 旧实现用 firstAt 算 days，会让长期习惯仅因「第一次听说很久以前」被折价（S1-d 修）。
+  const days = 0
   const { drop, w, raw } = weights.traitWeight({
     source,
     seven: obs.seven ?? {},
@@ -219,7 +226,13 @@ export const SOURCE_LABEL = Object.freeze({
 
 /**
  * 回看：把旧记录重新算一遍权重。
- * 方案要求「回看时时间系数按 0.9^天数」，所以越久远的观测贡献越低。
+ *
+ * S1-d（2026-12-07 拍板）两条口径：
+ *   1) 时间系数按「距最近一次观测」算（lastAt），不再按 firstAt ——
+ *      「久远观测权重低」指的是这条观测旧了，不是这个习惯存在得久。
+ *      所以：昨天还说过 → days≈0 不折价；三周没再出现 → 该退。
+ *   2) 情绪/关系取观测时存下的快照（item.seven / item.relation）；
+ *      opts.seven / opts.relation 显式传入时优先（测试与人工重算用）。
  */
 export async function review(opts = {}) {
   const at = Number(opts.now) || Date.now()
@@ -228,11 +241,12 @@ export async function review(opts = {}) {
 
   for (const item of state.items) {
     report.reviewed++
-    const days = Math.max(0, (at - item.firstAt) / 86400_000)
+    const lastAt = Number.isFinite(item.lastAt) ? item.lastAt : Number(item.firstAt) || at
+    const days = Math.max(0, (at - lastAt) / 86400_000)
     const { drop, w } = weights.traitWeight({
       source: item.source,
-      seven: opts.seven ?? {},
-      relation: opts.relation ?? 'familiar',
+      seven: opts.seven ?? item.seven ?? {},
+      relation: opts.relation ?? item.relation ?? 'familiar',
       count: item.count,
       days,
     })

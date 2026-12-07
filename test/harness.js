@@ -4737,6 +4737,66 @@ export async function stage32Test() {
   return all
 }
 
+/** 阶段 33 验收：回看口径（S1-d）——时间按 lastAt、情绪/关系随观测存快照 */
+export async function stage33Test() {
+  console.log('\n[阶段 33 验收]')
+  const h = await createHarness({ llm: { name: 'gen', async generate() { return { text: '嗯' } } } })
+  let all = true
+
+  try {
+    const t = await import('../core/traits.js')
+    const t0 = Date.now()
+    const DAY = 86400_000
+
+    // 1 长期习惯不被「首次观测很久以前」折价：
+    //   第一次观测在 400 天前，但今天又说了 —— 这条观测新鲜，权重不该掉到 0.3。
+    await t.observe({ source: 'chat', topic: '游戏', relation: 'owner', at: t0 })
+    await t.observe({ source: 'chat', topic: '游戏', relation: 'owner', at: t0 })
+    await t.observe({ source: 'chat', topic: '游戏', relation: 'owner', at: t0 })
+    const t1 = t0 + 400 * DAY
+    const again = await t.observe({ source: 'chat', topic: '游戏', relation: 'owner', at: t1 })
+    all = line(again.data.weight >= 0.99, '今天还在发生 → 观测权重不折价', String(again.data.weight)) && all
+    const rv0 = await t.review({ now: t1 })
+    const game0 = (await t.all()).data.items.find((i) => i.topic === '游戏')
+    all = line(rv0.ok && game0.status === 'primary', '回看后仍是 primary（不因首次久远降级）', `${game0.status} w=${game0.weight}`) && all
+    all = line(game0.weight >= 0.99, '回看：距最近一次观测 0 天 → 时间系数 1', String(game0.weight)) && all
+
+    // 2 回看带观测时的情绪（否则情绪里学到的会被折回 baseline）
+    await t.observe({ source: 'chat', topic: '情绪', relation: 'familiar', seven: { joy: 0.9, anger: 0.1 }, at: t0 })
+    const emoBefore = (await t.all()).data.items.find((i) => i.topic === '情绪').weight
+    await t.review({ now: t0 })
+    const emoAfter = (await t.all()).data.items.find((i) => i.topic === '情绪').weight
+    all = line(Math.abs(emoAfter - emoBefore) < 1e-3, '回看保留情绪放大（权重不变）', `${emoBefore} → ${emoAfter}`) && all
+    all = line(emoAfter > 0.4, '带情绪的 weight 明显高于 baseline 0.4', String(emoAfter)) && all
+
+    // 3 回看带观测时的关系（owner 不退回 familiar）
+    await t.observe({ source: 'chat', topic: '关系', relation: 'owner', at: t0 })
+    await t.review({ now: t0 })
+    const relW = (await t.all()).data.items.find((i) => i.topic === '关系').weight
+    all = line(Math.abs(relW - 0.5) < 1e-3, '回看保留 owner 关系权重 0.5', String(relW)) && all
+
+    // 4 显式 opts 优先（人工重算 / 测试用）
+    await t.review({ now: t0, seven: {}, relation: 'familiar' })
+    const forced = (await t.all()).data.items.find((i) => i.topic === '情绪').weight
+    all = line(Math.abs(forced - 0.4) < 1e-3, '显式传 seven/relation 优先', String(forced)) && all
+
+    // 5 二十天没再出现 → 该退（衰减只属于回看）
+    const rv2 = await t.review({ now: t1 + 20 * DAY })
+    const game2 = (await t.all()).data.items.find((i) => i.topic === '游戏')
+    all = line(rv2.ok && game2.status === 'candidate', '20 天没再出现 → primary 降回 candidate', `${game2.status} w=${game2.weight}`) && all
+    all = line(game2.weight < 0.4, '久未出现的 weight 已低于降级线', String(game2.weight)) && all
+
+    // 6 再出现就立刻回来（计数不清零，重复系数把它顶回去）
+    const back = await t.observe({ source: 'chat', topic: '游戏', relation: 'owner', at: t1 + 21 * DAY })
+    const game3 = (await t.all()).data.items.find((i) => i.topic === '游戏')
+    all = line(back.ok && game3.status === 'primary', '重新出现即重新立住', `${game3.status} w=${game3.weight}`) && all
+  } finally {
+    await h.cleanup()
+  }
+
+  return all
+}
+
 /* ---------------- CLI ---------------- */
 // 只有「直接运行这个文件」才跑 CLI。
 // 早期版本用了 `process.argv.length === 2`，导致任何 import 都会触发整个 CLI，
@@ -4810,6 +4870,8 @@ const mode = process.argv.includes('--smoke')
                                         ? 'stage31'
                                       : process.argv.includes('--stage32')
                                         ? 'stage32'
+                                      : process.argv.includes('--stage33')
+                                        ? 'stage33'
                             : 'unit'
   let ok = await unitSelfTest()
   if (mode === 'smoke') ok = (await smokeTest()) && ok
@@ -4844,6 +4906,7 @@ const mode = process.argv.includes('--smoke')
   if (mode === 'stage30') ok = (await stage30Test()) && ok
   if (mode === 'stage31') ok = (await stage31Test()) && ok
   if (mode === 'stage32') ok = (await stage32Test()) && ok
+  if (mode === 'stage33') ok = (await stage33Test()) && ok
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
