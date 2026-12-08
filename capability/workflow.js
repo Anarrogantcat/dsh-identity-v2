@@ -618,10 +618,11 @@ export function build(template, values = {}) {
   // 传入列表里模板没有的，再插标准节点；空壳 rgthree 仍然不写私有槽位。
   const loras = Array.isArray(values.loras) ? values.loras.filter((l) => l?.name) : []
   const templateLoras = { kept: [], left: [], off: [] }
-  if (loras.length) {
+  {
     const norm = (s) => String(s ?? '').toLowerCase().replace(/\.safetensors$/i, '')
     const pending = loras.map((l) => ({ name: String(l.name), strength: l.strength ?? 1 }))
     const disable = new Set((Array.isArray(values.disableLoras) ? values.disableLoras : []).map((s) => norm(s)))
+    // 禁用条要独立生效：即使 loras 为空也要关（模板槽位烘焙的 Detailer 就在这类里）
     for (const pid of info.roles.powerLora ?? []) {
       for (const [k, v] of Object.entries(wf[pid].inputs ?? {})) {
         if (!/^lora_\d+$/.test(k) || !v || typeof v !== 'object' || v.on !== true || !v.lora) continue
