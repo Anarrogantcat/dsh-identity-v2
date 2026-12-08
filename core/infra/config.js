@@ -220,7 +220,9 @@ export const DEFAULTS = Object.freeze({
     characterStrength: 1.0,
     // 提示词
     maxTokens: 225,
-    quality: ['masterpiece', 'best quality'],
+    // Krea2 不用 SD 时代的画质词（masterpiece/best quality 会把画面往 3D CG/塑料感推）。
+    // 2026-12-08 主人问「为什么会有这种画质词」后默认清空；要加回就在设置里填。
+    quality: [],
     styleWords: [],
     negative: [
       'worst quality',
@@ -293,12 +295,17 @@ export const DEFAULTS = Object.freeze({
     // 提示词/自然语言自动启用（2026-12-08 主人要求：身材类可共存、按描述自动补）。
     // when 是正则；lora 可写文件名或 catalog 里的 label；arch 不符（非 krea2）自动忽略。
     workflowBranches: {},
-loraRules: [
+    loraRules: [
       { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },
       { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
       { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
       { when: '胸围|大胸|胸部尺寸', lora: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.3 },
-      { when: '阿哈|Aha', lora: 'E998BFE59388.57b36071bf33f9e4ab69d897b7f5787e.safetensors', strength: 0.9 },
+      // 角色 / COS 类：说到名字才挂（2026-12-08 主人要「cos lora 不止 aha」）。
+      // 角色族互斥，已有角色（画你/锁脸）时自动补的那条让位，见 draw.js draw.autoLora/draw.loraDrop。
+      { when: '阿哈|\\bAha\\b', lora: '阿哈 COS（崩铁）', strength: 0.9 },
+      { when: '蒂法|\\bTifa\\b', lora: '蒂法', strength: 0.8 },
+      { when: '小希', lora: '小希', strength: 0.7 },
+      { when: 'AI娘|aigirls|本鱼本体', lora: 'AI娘合集（本鱼本体）', strength: 0.8 },
     ],
     // 排队
     queue: {
