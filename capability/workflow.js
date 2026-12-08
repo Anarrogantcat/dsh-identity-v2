@@ -33,13 +33,13 @@ export const NODE_ROLES = Object.freeze({
   /** 文本编码节点 */
   encode: ['CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode', 'Krea2EncodeRebalance', 'PCTextEncode'],
   /** 初始空 latent */
-  latent: ['EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL'],
+  latent: ['EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL', 'EmptyFlux2LatentImage'],
   /** 采样器 */
   sampler: ['KSampler', 'KSamplerAdvanced', 'SamplerCustom', 'KSamplerSelect'],
   /** 存盘 */
   save: ['SaveImage'],
   /** LoRA */
-  lora: ['LoraLoader', 'LoraLoaderModelOnly'],
+  lora: ['LoraLoader', 'LoraLoaderModelOnly', 'LoraLoaderBypassModelOnly', 'LoraLoaderBypass'],
   /** rgthree 的动态 LoRA 加载器 */
   powerLora: ['Power Lora Loader (rgthree)'],
   /** 双人构图：正负提示词、潜在图都从它转交 */
@@ -83,6 +83,13 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'Krea2EncodeRebalance', 'Krea2EditRebalance', 'Krea2EditRebalanceSteering', 'ConditioningKrea2Rebalance',
   'Krea2LoraLoaderBlock', 'PCTextEncode',
   'LoadImage', 'LoadImages', 'DepthAnythingV2Preprocessor', 'VAEEncode',
+  // 2026-12-08 19:1x MOSS-Image 出口（主人要求接入新底模）：flux2 latent + bypass LoRA + SLG
+  'EmptyFlux2LatentImage', 'LoraLoaderBypassModelOnly', 'LoraLoaderBypass',
+  'SkipLayerGuidanceDiTSimple', 'Flux2Scheduler', 'SamplerER_SDE',
+  'MOSSImageLoraLoaderBlock', 'SpectrumMOSSImageManual', 'SpectrumMOSSImageAdaptive', 'TESpeedMoss',
+  'MossImagePromptWeight', 'TextEncodeMOSSImageEdit', 'MOSSImageControl',
+  'ModelMergeMOSSImage', 'SteppeTranslateLatent', 'SteppeTranslateLatentAdvanced',
+  'SteppeLoadTranslator', 'SteppeMeasureHFF',
   // 精修 / 调色类（历史模板里出现过，装了就可能被模板引用）
   'Krea2T-Enhancer-Advanced', 'ModelSamplingAuraFlow', 'ColorMatch', 'UltimateSDUpscale',
 ])

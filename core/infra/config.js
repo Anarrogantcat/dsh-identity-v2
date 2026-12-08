@@ -228,6 +228,38 @@ export const DEFAULTS = Object.freeze({
     twoStage: true,
     twoStageDenoise: 0.15,
     twoStageSteps: 2,
+    /**
+     * 出图引擎：'krea2'（默认）| 'moss'。
+     * MOSS（Moody / Dirty / SFT）是另一套架构：flux2 VAE + qwen3.5 文本编码器，
+     * 走独立模板 assets/comfyui/moss_base.json，不共用 K2 的分支/槽位/二采。
+     * 单次说「用 MOSS 画」也能临时切过去（capability/draw.js 的 mossEngine）。
+     */
+    engine: 'krea2',
+    moss: {
+      model: 'moody',
+      // 快档：8 步 + DMD2 加速条 + 跳过引导层（真机 10s）；精档：25 步 er_sde + 风格条（45s）
+      fast: true,
+      fastSteps: 8,
+      fastCfg: 1.0,
+      fineSteps: 25,
+      fineCfg: 2.5,
+      fastSampler: 'euler',
+      fastScheduler: 'simple',
+      fineSampler: 'er_sde',
+      fineScheduler: 'simple',
+      // DMD2 必须用 bypass 加载器合并（普通 LoraLoader 合进 bf16 会被舍入吃掉，8 步就糊）
+      dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
+      // 精档风格条：主人实测 Mystic 0.7 的质感/氛围最好
+      style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
+      // MOSS 官方模板就带 SkipLayerGuidanceDiTSimple（单层 22 层、0-50%），K2 那边没有
+      slg: true,
+      /**
+       * 额外负向词，只给 MOSS 用（K2 是 CFG=1，负向不参与采样，见 guardWords）。
+       * 注意：**快档 CFG=1.0 时负向同样不生效**，只有精档（2.5）或调高 fastCfg 才吃。
+       */
+      negative: ['bad hands', 'extra fingers', 'fused fingers', 'doll', 'plastic skin'],
+      workflowFile: 'assets/comfyui/moss_base.json',
+    },
     // 提示词。225 token（≈900 字）实测会在 >900 字时裁掉末尾细节；
     // 600 token（≈2400 字）同样 31s 出图、细节全保（2026-12-08 13:05 实测）。
     maxTokens: 600,

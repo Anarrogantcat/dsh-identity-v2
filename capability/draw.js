@@ -32,6 +32,7 @@ import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
+import { buildMoss, mossHint, MOSS_DEFAULTS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lora-catalog.js'
 import { diagnose, qualityHint } from './diagnose.js'
@@ -197,6 +198,30 @@ export function branchFromText(text) {
 export const TWO_STAGE_RE = /(二采|双采|二次采样|补细节|二遍|重绘一遍|两遍)/
 /** 单次关掉二采：「不要二采」「这张单采」。 */
 export const TWO_STAGE_OFF_RE = /(不要二采|别二采|不用二采|取消二采|单采|一次采)/
+
+/**
+ * 这次走哪个出图引擎（2026-12-08 19:30 加 MOSS）：
+ * - 明确说 `input.engine='moss'`，或配置 `draw.engine==='moss'` → moss
+ * - 文本里说「用 MOSS / 用 Moody / 用 Dirty」→ 这一次 moss（mossHint）
+ * - 其余仍是 krea2
+ * K2 的模板/分支/二采/lora 槽位都不适用于 MOSS，必须走独立出口。
+ */
+export function mossEngine(text, d = {}, input = {}) {
+  const want = String(input.engine ?? '').trim().toLowerCase()
+  if (want === 'moss') return 'moss'
+  if (want === 'krea2' || want === 'k2') return 'krea2'
+  if (String(d.engine ?? '').trim().toLowerCase() === 'moss') return 'moss'
+  if (mossHint(String(text ?? ''))) return 'moss'
+  return 'krea2'
+}
+
+/** MOSS 快档/精档：说「精修 / 高清 / 细」走 25 步，其余按配置（默认快档 8 步）。 */
+export function mossFast(text, d = {}, input = {}) {
+  if (input.mossFast !== undefined) return Boolean(input.mossFast)
+  if (/(精修|高清|细修|高质量|慢一点)/.test(String(text ?? ''))) return false
+  return d.moss?.fast !== false
+}
+
 
 export const CANVAS = Object.freeze({
   portrait: { width: 1536, height: 2048, why: '竖图 2K' },
@@ -416,6 +441,29 @@ export async function loadWorkflow(input, cfg) {
 }
 
 /**
+ * 「画两张 / 第一张…第二张…」这种一次点多图的描述，按句拆开：一张图只吃一句。
+ *
+ * 为什么要拆：把「红裙少女站在阳台上。第二张白裙少女坐在窗边看书」整段塞给模型，
+ * 它会把两个主体融进同一张（复现图 draw-1796729606315：一人两张脸、多出两只手）。
+ * 主人 2026-12-08 19:21 就是这么撞上的。
+ *
+ * @param {string} text
+ * @param {number} [total] 这次要画几张（countOf 解析出来的）
+ * @returns {string[]|null} 拆出来的逐张描述；不像「多图」就返回 null 表示整段照旧
+ */
+export function splitMultiDraw(text, total = 1) {
+  const t = String(text ?? '').trim()
+  if (!t) return null
+  const wantsMulti = /(两张|两个|三张|三个|多张|多幅|第[二三四五]张)/.test(t) || Number(total) > 1
+  if (!wantsMulti) return null
+  const parts = String(t)
+    .split(/[。；;\n]+/)
+    .map((s) => s.trim().replace(/^第[一二三四五六七八九\d]+张[，,：:\s]*/, '').replace(/^[，,、\s]+/, ''))
+    .filter(Boolean)
+  return parts.length >= 2 ? parts : null
+}
+
+/**
  * 把配置 + 文本，变成一次完整的生图调用。
  *
  * @param {{
@@ -437,7 +485,13 @@ export async function loadWorkflow(input, cfg) {
  * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:object, stage?:string}>}
  */
 async function drawOnce(input = {}) {
-  const text = String(input.text ?? '').trim()
+  const rawText = String(input.text ?? '').trim()
+  // 一句话里写了两张图（「第一张…第二张…」）时，别把两个主体糊进同一张：
+  // 每张只吃自己那句。主人 2026-12-08 19:21 报「画两张少女，出来的图会崩坏」，
+  // 复现（draw-1796729606315）就是红裙+白裙两人融成一个人、多出一双手。
+  const split = splitMultiDraw(rawText, input.variantTotal)
+  const variantIndex = Number.isFinite(Number(input.variantIndex)) ? Math.max(0, Number(input.variantIndex)) : 0
+  const text = split ? split[Math.min(variantIndex, split.length - 1)] : rawText
   if (!text) return { ok: false, stage: 'input', code: 'not_allowed', error: '没说要画什么' }
 
   const cfg = input.cfg ?? {}
@@ -678,8 +732,12 @@ async function drawOnce(input = {}) {
   // 4 工作流：显式模板 / 配置模板 / 分支文件，三种来源都要过节点白名单。
   // 「手写模板」尤其不能成为绕过校验的后门 —— 那正是别人塞自定义节点的路径。
   const effCfg = d === baseDraw ? cfg : { ...cfg, draw: d }
+  const engine = mossEngine(text, d, input)
   let resolved
-  if (input.workflowTemplate) {
+  if (engine === 'moss') {
+    // MOSS 走独立模板，不参与 K2 的分支/槽位/二采
+    resolved = { ok: true, branch: 'moss', builder: null, moss: true }
+  } else if (input.workflowTemplate) {
     const bad = validateWorkflow(input.workflowTemplate)
     if (!bad.ok) {
       return {
@@ -725,7 +783,7 @@ async function drawOnce(input = {}) {
     input.twoStage !== undefined
       ? Boolean(input.twoStage)
       : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
-  const twoStageBranchOk = !['reference', 'img2img', 'double'].includes(String(resolved.branch || input.branch || ''))
+  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double'].includes(String(resolved.branch || input.branch || ''))
   const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
   if (twoStageAsk) {
@@ -745,23 +803,54 @@ async function drawOnce(input = {}) {
   ]
   let workflow
   try {
-    workflow = resolved.builder({
-      prompt: built.data.prompt,
-      negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
-      loras: loraList,
-      disableLoras,
-      canvas: buildCanvas,
-      arch: input.arch ?? d.arch ?? 'krea2',
-      seed,
-      cfg,
-      twoStage: twoStageAsk
-        ? {
-            denoise: Number(d.twoStageDenoise) || 0.15,
-            steps: Number(d.twoStageSteps) || 2,
-            ...(typeof input.twoStage === 'object' && input.twoStage ? input.twoStage : {}),
-          }
-        : false,
-    })
+    if (resolved.moss) {
+      const mossCfg = d.moss ?? {}
+      const file = String(mossCfg.workflowFile ?? 'assets/comfyui/moss_base.json')
+      const tpl = JSON.parse(await readFile(path.resolve(PKG_ROOT, file), 'utf8'))
+      const fast = mossFast(text, d, input)
+      const m = buildMoss(tpl, {
+        prompt: built.data.prompt,
+        negative: [
+          ...(Array.isArray(d.negative) ? d.negative : built.data.negative ? [built.data.negative] : []),
+          ...(Array.isArray(mossCfg.negative) ? mossCfg.negative : []),
+        ].join(', '),
+        width: buildCanvas.width,
+        height: buildCanvas.height,
+        seed,
+        model: input.mossModel ?? mossCfg.model ?? MOSS_DEFAULTS.model,
+        fast,
+        steps: input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps),
+        cfg: input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg),
+        sampler: mossCfg[fast ? 'fastSampler' : 'fineSampler'],
+        scheduler: mossCfg[fast ? 'fastScheduler' : 'fineScheduler'],
+        dmd2: mossCfg.dmd2 === false ? false : mossCfg.dmd2 ?? MOSS_DEFAULTS.dmd2,
+        style: mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style,
+        slg: mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg,
+      })
+      if (!m.ok) {
+        return { ok: false, stage: 'workflow', code: 'not_configured', error: m.error, data: { prompt: built.data.prompt, canvas } }
+      }
+      workflow = m.workflow
+      workflow.__report = { ...(workflow.__report || {}), inject: { engine: 'moss', ...m.detail } }
+    } else {
+      workflow = resolved.builder({
+        prompt: built.data.prompt,
+        negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
+        loras: loraList,
+        disableLoras,
+        canvas: buildCanvas,
+        arch: input.arch ?? d.arch ?? 'krea2',
+        seed,
+        cfg,
+        twoStage: twoStageAsk
+          ? {
+              denoise: Number(d.twoStageDenoise) || 0.15,
+              steps: Number(d.twoStageSteps) || 2,
+              ...(typeof input.twoStage === 'object' && input.twoStage ? input.twoStage : {}),
+            }
+          : false,
+      })
+    }
   } catch (err) {
     return { ok: false, stage: 'workflow', code: 'error', error: `工作流构造失败：${err?.message ?? err}` }
   }
@@ -2072,6 +2161,41 @@ export function selfTest() {
         })
       }
       await rm(png, { force: true })
+    }
+
+    // MOSS 出口：引擎判定与快慢档（2026-12-08 19:40 加）
+    cases.push({
+      name: 'mossEngine：说「用 MOSS 画」走 moss，说「用 RedMix 画」仍是 krea2',
+      pass: mossEngine('用 MOSS 画一只猫', {}) === 'moss' && mossEngine('用 RedMix 画一只猫', {}) === 'krea2',
+      got: [mossEngine('用 MOSS 画一只猫', {}), mossEngine('用 RedMix 画一只猫', {})].join('/'),
+    })
+    cases.push({
+      name: 'mossEngine：配置 draw.engine=moss 时默认就画 MOSS',
+      pass: mossEngine('画一只猫', { engine: 'moss' }) === 'moss',
+    })
+    cases.push({
+      name: 'mossFast：默认快档，说「精修」这一张走慢档',
+      pass: mossFast('画一只猫', {}) === true && mossFast('用 MOSS 精修画一只猫', {}) === false,
+      got: `${mossFast('画一只猫', {})}/${mossFast('用 MOSS 精修画一只猫', {})}`,
+    })
+
+    // 多图描述按句拆（2026-12-08 19:35 加）：两个主体不许糊进一张
+    {
+      const two = splitMultiDraw('画一张穿红裙的少女，站在阳台上。第二张少女穿白裙，坐在窗边看书。')
+      cases.push({
+        name: 'splitMultiDraw：两张的描述按句拆成两条',
+        pass: Array.isArray(two) && two.length === 2 && two[1].startsWith('少女穿白裙'),
+        got: JSON.stringify(two ?? null),
+      })
+      cases.push({
+        name: 'splitMultiDraw：单张描述不拆',
+        pass: splitMultiDraw('画一只猫坐在窗台上') === null,
+        got: String(splitMultiDraw('画一只猫坐在窗台上')),
+      })
+      cases.push({
+        name: 'splitMultiDraw：count>1 时即使没写「两张」也按句拆',
+        pass: (splitMultiDraw('穿红裙的少女站在阳台。穿白裙的少女坐在窗边', 2) ?? []).length === 2,
+      })
     }
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }

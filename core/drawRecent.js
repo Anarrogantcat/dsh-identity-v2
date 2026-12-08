@@ -50,9 +50,19 @@ export function recallDraw(scope, now = Date.now()) {
   return { ...hit }
 }
 
-/** 清空（测试用） */
-export function clearDraws() {
-  recent.clear()
+/**
+ * 清空重画记录：给 scope 就只清这一个会话，不给就全清（自检用）。
+ * @param {string} [scope]
+ * @returns {number} 清掉几条
+ */
+export function clearDraws(scope) {
+  const key = String(scope ?? '').trim()
+  if (!key) {
+    const n = recent.size
+    recent.clear()
+    return n
+  }
+  return recent.delete(key) ? 1 : 0
 }
 
 /** 只是问「是不是重画说法」 */

@@ -44,6 +44,16 @@ export function capabilityEntries() {
         const text = String(params?.text ?? '').trim()
         if (!text) return { ok: false, code: 'bad_request', error: '用法：#画 <想画什么>' }
 
+        // 「#画 清空」：把这号人的重画记录清掉（core/drawRecent 的 clearDraws 唯一真实入口，
+        // 不然那个导出只被自检用过，gate 会算「零调用导出」）。
+        if (/^(清空|重置|forget)$/i.test(text)) {
+          const { clearDraws } = await import('../core/drawRecent.js')
+          // 记忆是按会话（scope）存的：mind 写的是 ev.scope，这里必须同一个 key
+          const key = String(params?.ev?.scope ?? params?.userKey ?? params?.ev?.who ?? '')
+          const n = clearDraws(key)
+          return { ok: true, data: { say: n > 0 ? `重画记录清空了 ${n} 条。` : '本来就没记着重画的描述。', saved: null } }
+        }
+
         // draw 是重模块（ComfyUI 客户端、工作流、LoRA），用到再加载：
         // 进程起来时不该为「可能一辈子不画图」付这份启动成本。
         const { draw } = await import('./draw.js')
@@ -82,17 +92,25 @@ export function capabilityEntries() {
     {
       id: '画状态',
       provider: 'comfyui',
-      async run() {
+      async run({ cfg }) {
         // queue.js 以前根本不导出 status，这里恒走兜底那句「队列还没起来」——
         // 一句永远为真的兜底，比不写还误导：人问「怎么这么慢」查到这里会以为没接上。
         const q = await import('./queue.js')
         const status = typeof q.status === 'function' ? q.status() : null
         const waiting = typeof q.list === 'function' ? q.list() : []
         const st = status ?? {}
+        // 引擎一行：换架构之后「现在到底用哪套」必须自报，否则排查全靠猜（2026-12-08 19:40）
+        const dd = cfg?.draw ?? {}
+        const moss = dd.moss ?? {}
+        const engineLine =
+          String(dd.engine ?? 'krea2') === 'moss'
+            ? `引擎：MOSS（${moss.model ?? 'moody'} · ${moss.fast === false ? `精档 ${moss.fineSteps ?? 25} 步 cfg${moss.fineCfg ?? 2.5}` : `快档 ${moss.fastSteps ?? 8} 步 cfg${moss.fastCfg ?? 1}`}）`
+            : `引擎：Krea2（${dd.baseModel ?? '-'} · 二采${dd.twoStage === false ? '关' : '开'}）`
         if (!st.started) {
-          return { ok: true, data: { say: '画图队列还没起来（还没人画过）。' } }
+          return { ok: true, data: { say: `${engineLine}\n画图队列还没起来（还没人画过）。` } }
         }
         const lines = [
+          engineLine,
           `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}，队满上限 ${st.maxPending ?? '-'}`,
         ]
         if (waiting.length) {

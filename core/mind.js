@@ -288,6 +288,9 @@ async function replyDrawInBackground(ev, opts = {}) {
         target: opts.target,
         draw: opts.draw,
         onTurn,
+        // 「第一张…第二张…」这种一次多图：第 i 张只画它自己那句（draw.js 的 splitMultiDraw 拆）
+        variantIndex: i,
+        variantTotal: count,
       })
       if (!out?.ok || !out.data) {
         // 失败也要有下文：她刚说完「我去画」，用户不能只等到沉默。
@@ -402,6 +405,9 @@ async function runDraw(ev, opts = {}) {
       groupKey,
       seed,
       media: Array.isArray(ev.media) ? ev.media : undefined,
+      // 一张一批里的第几张：多图描述按句拆，避免两个主体糊进一张
+      variantIndex: Number.isFinite(Number(opts.variantIndex)) ? Number(opts.variantIndex) : 0,
+      variantTotal: Number.isFinite(Number(opts.variantTotal)) ? Number(opts.variantTotal) : 1,
       // 「轮到你了」的通知一路上传：mind 决定说什么，队列决定什么时候说
       onTurn: typeof opts.onTurn === 'function' ? opts.onTurn : undefined,
       // 排上那一刻的确认（ComfyUI 自己忙时）也由 mind 说
