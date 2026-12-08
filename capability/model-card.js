@@ -61,7 +61,7 @@ export function buildHtml(rows = modelRows(), opts = {}) {
 
   return `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>
   <h1><span class="dot"></span>底模表 <span class="count">${rows.length} 个 · 本机实测</span></h1>
-  <p class="sub">左边亮条 = 当前默认（引擎/底模以设置里的为准）；说「用 <b>Dirty / SFT / BASE / MiaoMiao / JibMix / Yogi</b> 画」切换，参数跟着底模走。</p>
+  <p class="sub">左边亮条 = 引擎/底模的当前默认（以设置里的 engine / moss.model 为准）；「当前动漫默认」跟着 animeModel 走。说「用 <b>Dirty / SFT / BASE / MiaoMiao / JibMix / Yogi</b> 画」切换。</p>
   ${rowsHtml}
   <div class="foot"><span>发「#底模 表」出这张图；「#底模 改成 xxx」切当前底模（存进设置 draw.moss.model）</span><span>生成时间 ${esc(opts.stamp ?? '')}</span></div>
   </body></html>`

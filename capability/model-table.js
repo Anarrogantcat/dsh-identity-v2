@@ -19,13 +19,13 @@ export const MODEL_NOTES = Object.freeze([
     key: 'krea2turboanime',
     name: 'Krea2 · Turbo Anime',
     arch: 'K2',
-    role: '动漫画专用（dedicated 分支）',
-    tag: '动漫备选',
+    role: '动漫专用（dedicated）',
+    tag: 'K2 动漫默认',
     file: 'krea2_turbo_anime_fp8_e4m3.safetensors（旧动漫模板 krea2_turbo_anime）',
     params: '8 + 8 步（旧动漫模板），cfg 1',
     speed: '≈100s',
     loras: 'krea2-masterpieces-v51 1.0（走模板槽位）',
-    verdict: '纯二次元、CG 感更强；默认动漫已改走 RedMix（37-41s），这条只在「用动漫底模画」/animeModel=dedicated 时用',
+    verdict: '纯二次元、CG 感更强；你现在的 animeModel=dedicated，动漫默认就走这条（≈100s），想快出半写实再说「用 RedMix 画动漫」',
   },
   {
     key: 'krea2redmix',
@@ -56,12 +56,12 @@ export const MODEL_NOTES = Object.freeze([
     file: '同 RedMix fp8（走 anime 分支 + masterpieces 风格条）',
     name: 'Krea2 · 动漫（半写实）',
     arch: 'K2',
-    role: '动漫 / 国风（默认路线）',
-    tag: 'K2 动漫默认',
+    role: '动漫半写实 / 国风（RedMix fast 分支）',
+    tag: '备选',
     params: '4 步 euler / simple / cfg 1（说「动漫/国风」自动切）',
     speed: '≈30-40s',
     loras: 'krea2-masterpieces-v51 1.0（动漫默认）+ 国风 LoRA 0.8',
-    verdict: '比 MOSS 二次元更"真"、更稳；要纯二次元用 MOSS SFT',
+    verdict: '37-41s 快、半写实；说「用 RedMix 画动漫」才走这条，要纯二次元用 MOSS SFT',
   },
   {
     key: 'dirty',
@@ -164,9 +164,11 @@ export function decorateRows(cfg = {}) {
     if (r.key === 'krea2redmix') tag = engine === 'krea2' ? '当前默认' : '备选'
     else if (r.key === 'dirty') tag = engine === 'moss' && mossModel === 'dirty' ? '当前默认' : 'MOSS 默认'
     else if (r.key === 'sft') tag = engine === 'moss' && mossModel === 'sft' ? '当前默认' : 'MOSS 动漫默认'
+    else if (r.key === 'krea2turboanime') tag = String(d.animeModel ?? 'redmix') === 'dedicated' ? '当前动漫默认' : '动漫备选'
+    else if (r.key === 'krea2anime') tag = String(d.animeModel ?? 'redmix') === 'dedicated' ? '备选' : '当前动漫默认'
     else if (typeof r.tag === 'string' && r.tag.startsWith('熟龄') && engine === 'moss' && mossModel === r.key) tag = '当前默认'
     else if (r.tag === '默认') tag = '备选'
-    return { ...r, tag, active: tag === '当前默认' }
+    return { ...r, tag, active: tag === '当前默认', defaultAnime: tag === '当前动漫默认' }
   })
 }
 
@@ -178,5 +180,6 @@ export function selfTest() {
   cases.push({ name: 'MOSS 别名都能解析到文件名', pass: rows.filter((r) => r.arch === 'MOSS').every((r) => /\.safetensors$/.test(r.file)) })
   cases.push({ name: 'K2 行不误挂 MOSS 文件名', pass: rows.filter((r) => r.arch === 'K2').every((r) => !/\.safetensors$/.test(r.file)) })
   cases.push({ name: '当前默认只有一行', pass: decorateRows({ draw: { engine: 'krea2' } }).filter((r) => r.active).length === 1 && decorateRows({ draw: { engine: 'moss', moss: { model: 'sft' } } }).filter((r) => r.active).length === 1 })
+  cases.push({ name: '动漫默认跟 animeModel 走', pass: decorateRows({ draw: { animeModel: 'dedicated' } }).filter((r) => r.defaultAnime).map((r) => r.key).join() === 'krea2turboanime' && decorateRows({ draw: { animeModel: 'redmix' } }).filter((r) => r.defaultAnime).map((r) => r.key).join() === 'krea2anime' })
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }
