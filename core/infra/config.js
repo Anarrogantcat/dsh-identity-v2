@@ -285,8 +285,11 @@ export const DEFAULTS = Object.freeze({
       // 2026-12-08 06:48 补两条身材优化（主人问「身材 LoRA 怎么没默认启用」）：
       // bodyFIT 体态 0.6（作者建议 0.6-0.8，太高走形）+ breast_size_v2 胸部尺寸 0.45
       //（作者建议 0.4-0.6）；臀线 ass_v2 只侧背构图有用、roundass 未实测，仍只走关键词规则。
+      // 2026-12-08 13:20 主人第三次说「塑料感」：Aha cos 近景同一 prompt 对比
+      // 细节条 1.5（高光像素 1.38% / 细节 215）vs 1.0（0.73% / 150）vs 关掉（0.51% / 91）
+      // → 细节条是油光主因，1.0 皮肤哑光又不掉细节，改默认 1.0。
       defaults: [
-        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.5 },
+        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.0 },
         { name: 'krea2-Cc-天魔-身材.safetensors', strength: 0.7 },
         { name: 'krea2-Cc风情万种-风格.safetensors', strength: 1.0 },
         { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
