@@ -648,7 +648,8 @@ async function drawOnce(input = {}) {
   }
 
   const built = compose({
-    text: char.data.prompt,
+    // 尺寸副词（1K/2560x1440/16:9）只给 pickCanvas 用，不进正向提示词
+    text: stripSizeTokens(char.data.prompt),
     quality: d.quality ?? [],
     styleWords: d.styleWords ?? [],
     guardWords: d.guardWords ?? [],
@@ -1060,6 +1061,25 @@ export async function uploadImageToComfy(d, file) {
   }
 }
 
+/**
+ * 去掉提示词里的"尺寸副词"：1K/2K、2560x1440、16:9。
+ * 这些词 pickCanvas 已经吃掉了，留在正向里只会让 CLIP 分心（2026-12-08 实测：
+ * 用户说「1K 手部特写」，提示词里真的带着 "1K" 进了模型）。
+ */
+export function stripSizeTokens(text) {
+  return String(text ?? '')
+    .replace(/(^|[\s，,。；;、（(])\d{3,5}\s*[x×]\s*\d{3,5}(?=[\s，,。；;、）)]|$)/g, '$1')
+    .replace(/\b\d{1,2}\s*:\s*\d{1,2}\b/g, '')
+    .replace(/\b(1|2|4|8)\s*[Kk]\b/g, '')
+    .replace(/[（(]\s*[）)]/g, '')
+    .replace(/[，,]\s*(?=[，,。])/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/([，,。；;])\s+/g, '$1')
+    .replace(/\s+([，,。；;])/g, '$1')
+    .replace(/^[\s，,]+|[\s，,]+$/g, '')
+    .trim()
+}
+
 export async function draw(input = {}) {
   // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
   // 2026-12-08 06:30：QQ 通道给的是 {type:'image', ref:'https://…'}（只有地址、没有 path），
@@ -1127,6 +1147,16 @@ export async function draw(input = {}) {
 
 export function selfTest() {
   const cases = []
+
+  // 尺寸副词不该进正向提示词
+  cases.push({
+    name: '尺寸词从提示词里剥掉',
+    pass:
+      stripSizeTokens('1K 手部特写，双手交叠') === '手部特写，双手交叠' &&
+      stripSizeTokens('画一张2K电脑壁纸（2560x1440），16:9宽屏比例') === '画一张电脑壁纸，宽屏比例' &&
+      stripSizeTokens('16:9 横构图，8K 画质') === '横构图，画质',
+    got: stripSizeTokens('16:9 横构图，8K 画质'),
+  })
 
   // 画布
   cases.push({
