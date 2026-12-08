@@ -156,6 +156,21 @@ export function capabilityEntries() {
           .toLowerCase()
           .split(/\s+/)[0]
         const k2Only = ['redmix', 'muse', 'krea2', 'k2']
+        // 「#底模 表」：把 7 个底模的定位/参数/耗时/结论渲染成图卡（2026-12-09 主人要）
+        if (['表', '图', '清单', '列表', 'card'].includes(arg)) {
+          const { renderModelCard } = await import('./model-card.js')
+          const card = await renderModelCard()
+          if (card.ok) {
+            return {
+              ok: true,
+              data: {
+                say: '底模表（7 个）：参数是实测能出好图的那组，换底模要连参数一起换。',
+                media: [{ type: 'image', path: card.png, name: '底模表.png' }],
+              },
+            }
+          }
+          return { ok: false, code: 'card_failed', data: { say: `底模表没渲染出来：${card.reason}` } }
+        }
         if (arg && (MOSS_MODELS[arg] || k2Only.includes(arg))) {
           if (k2Only.includes(arg)) {
             const r = await saveConfig({ draw: { engine: 'krea2' } })
@@ -172,13 +187,14 @@ export function capabilityEntries() {
         const mark = (k) => (k === mossKey ? ' ✔' : '')
         const lines = [
           `引擎：${cur === 'moss' ? 'MOSS（默认）' : 'Krea2'}　切引擎：#引擎 moss 或 #引擎 k2`,
-          'MOSS 底模（#底模 <名字> 切换）：',
-          `  dirty${mark('dirty')} 写实、层次好`,
-          `  sft${mark('sft')} 动漫半写实（插画感最好）`,
-          `  base${mark('base')} 纯二次元、线条干净`,
-          `  miao${mark('miao')} 动漫（平涂大眼）`,
-          `  jib${mark('jib')} 写实最强（JibMix fp8）`,
-          `  yogi${mark('yogi')} 二次元干净（偏老）`,
+          'MOSS 底模（#底模 <名字> 切换；发「#底模 表」看参数/耗时/结论图卡）：',
+          `  dirty${mark('dirty')} 写实默认：皮肤/发丝最细`,
+          `  sft${mark('sft')} 动漫默认：纯二次元最稳`,
+          `  base${mark('base')} 自由/风格底：偏写实，动漫要靠 LoRA 拉`,
+          `  miao${mark('miao')} 动漫备选：脸更甜但可能加日式标题字`,
+          `  jib${mark('jib')} 熟龄/御姐（JibMix fp8）：实测 28-30 岁感`,
+          `  jibbf${mark('jibbf')} 同 jib，bf16 画质略好、慢一点`,
+          `  yogi${mark('yogi')} 熟龄写实（SDXL 支线，必须带 dmd2）：30 岁左右`,
           'Krea2（#底模 redmix 切回去）：',
           `  redmix${cur === 'krea2' ? ' ✔' : ''} 写实（模板固定）`,
           'LoRA 不用手挂：说到「柔光/电影感/写实/忧郁/胸/臀」等词会自动挂对应条（#lora 看本机清单）。',

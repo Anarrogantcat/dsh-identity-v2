@@ -174,6 +174,10 @@ export async function dispatch(req = {}) {
 
   switch (p.name) {
     case '帮助': {
+      // 「#帮助 底模」= 底模表（动态渲染，不是静态 png）
+      if (/^(底模|模型|model)$/.test(String(p.args ?? '').trim())) {
+        return runCapability('底模', '表', req)
+      }
       // 有图卡就回图卡（主人 2026-12-08：对应指令也要有帮助图）。
       const card = helpCard(p.args)
       if (card) return { handled: true, ok: true, say: '', media: [card] }
