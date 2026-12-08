@@ -301,6 +301,11 @@ export function singleSubjectOf(text = '') {
 export const K2_STRUCT_RISK_RE = /(双手|手指|手部|交叠|拥抱|抱住|牵|躺|趴|跪|蹲|抬腿|交叉腿|裸|裸露|纠缠|多部位|姿势|动作感)/
 
 /** 命中结构风险时，K2 草稿档升到 6 步、二采补 3 步（没命中就按配置来）。 */
+/** K2 草稿档默认步数：配置 draw.steps，缺省 8（v4 风格条需要的步数） */
+export function k2DefaultSteps() {
+  return 8
+}
+
 export function k2RiskStepsOf(text = '', d = {}) {
   const risk = K2_STRUCT_RISK_RE.test(String(text ?? ''))
   return {
@@ -1125,7 +1130,9 @@ async function drawOnce(input = {}) {
         arch: input.arch ?? d.arch ?? 'krea2',
         seed,
         cfg,
-        ...(riskPlan.steps && String(branch || '') === 'fast' ? { steps: riskPlan.steps } : {}),
+        ...(String(branch || '') === 'fast'
+          ? { steps: Math.max(Number(d.steps) || k2DefaultSteps(), riskPlan.steps || 0) }
+          : {}),
         twoStage: twoStageAsk
           ? {
               denoise: Number(d.twoStageDenoise) || 0.15,
