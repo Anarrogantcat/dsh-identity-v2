@@ -363,6 +363,11 @@ export function createQueue(opts = {}) {
       }
     }
 
+    // 本地队里排在第几（2026-12-09 主人报「根本没告诉我前面还有多少在排队」：
+    // 以前只有 ComfyUI 那边忙才报，本地队列排到后面是静默的）
+    const aheadLocal = pending.length
+    if (aheadLocal > 0) onDefer?.({ reason: 'local-queued', ahead: aheadLocal, at: now() })
+
     // 3 本地忙闲（打游戏/全屏）
     const probe = job.busyProbe ?? (opts.busyProbe ? await opts.busyProbe() : undefined)
     const busy = busyCheck({ cfg: opts.cfg, probe }).data

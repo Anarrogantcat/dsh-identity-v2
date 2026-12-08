@@ -201,7 +201,11 @@ export function countOf(text) {
   const s = String(text ?? '')
   const m = s.match(/(?:抽卡\s*|画\s*)?([1-3])\s*张/)
   if (m) return Number(m[1])
-  if (/抽卡|多张/.test(s)) return 2
+  // 中文数字（2026-12-09 审计发现「画两张」只算 1 张）
+  const cn = s.match(/(?:画\s*)?([一二两三四五])\s*张/)
+  if (cn) return ({ 一: 1, 二: 2, 两: 2, 三: 3, 四: 3, 五: 3 })[cn[1]] ?? 1
+  // 抽卡不归我管（2026-12-09 主人报「抽卡完全不对」：那是另一个 bot 的卡面）
+  if (/多张/.test(s)) return 2
   return 1
 }
 
@@ -337,7 +341,11 @@ async function replyDrawInBackground(ev, opts = {}) {
   // 明确不 await：这就是「转后台」本身
   void task
 
-  const quick = makeReply({ text: count > 1 ? `好，我去画 ${count} 张。` : '好，我去画。' })
+  // 2026-12-09 主人嫌机械：同一句话反复出现像机器人。这里改成小随机
+  const quickPool = count > 1
+    ? [`行，${count} 张，稍等。`, `${count} 张，这就画。`, `好，${count} 张，画着。`]
+    : ['好，我去画。', '行，这就画。', '画着，稍等。']
+  const quick = makeReply({ text: quickPool[Math.floor(Math.random() * quickPool.length)] })
   return { ok: true, data: quick.ok ? quick.data : null }
 }
 
@@ -491,7 +499,8 @@ async function runDraw(ev, opts = {}) {
   // primary.filename 只是 ComfyUI 的输出名（裸文件名，不是本机路径）。
   const localPath = String(d.saved?.path ?? '')
   const replyObj = makeReply({
-    text: `画好了。${tail.join('')}${d.warn ? d.warn : ''}`,
+    // 2026-12-09 主人嫌「画好了。」机械：换着说
+    text: `${['喏，画好了。', '画的来了。', '成了。'][Math.floor(Math.random() * 3)]}${tail.join('')}${d.warn ? d.warn : ''}`,
     media: d.bytes && (localPath || d.primary?.filename)
       ? [{ kind: 'image', path: localPath || d.primary.filename, bytes: d.bytes, meta: { seed: d.seed } }]
       : [],

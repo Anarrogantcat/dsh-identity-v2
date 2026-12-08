@@ -37,7 +37,9 @@ export const COMMANDS = Object.freeze([
   { name: '兑现', alias: ['done'], usage: '#兑现 <序号>', desc: '把一条承诺标成已办' },
 
   // ---- 画图 ----
-  { name: '画', alias: ['draw', '抽卡', '出片', '电影感'], usage: '#画 <描述>｜#抽卡 <描述>（一次 2 张）｜#出片 <描述>（成片档：精档 30 步 + K2 二段）', desc: '让她画一张' },
+  { name: '画', alias: ['draw', '出片', '电影感'], usage: '#画 <描述>｜#出片 <描述>（成片档：精档 30 步 + K2 二段）', desc: '让她画一张' },
+  // 2026-12-09：抽卡不归我（那张「染喵·角色池」卡面是另一个 bot 发的），别再抢成「画 2 张」
+  { name: '抽卡', alias: ['gacha'], usage: '#抽卡', desc: '说明：抽卡不是这个 bot 的功能' },
   { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
@@ -262,6 +264,12 @@ export async function dispatch(req = {}) {
       return runPersona(p.name, p.args, req)
 
     // ---- 画图 / 语音 ----
+    case '抽卡':
+      return {
+        handled: true,
+        ok: true,
+        say: '抽卡不归我管呀——那张卡面是另一个 bot 发的。要图直接说「画 …」，我给你写真图。',
+      }
     case '画':
     case '画状态':
     case '画历史':
