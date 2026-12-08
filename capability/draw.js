@@ -954,28 +954,48 @@ async function drawOnce(input = {}) {
       const tpScale = Number(mossCfg.twoPassScale ?? 1.5)
       const pass1W = mossTwoPass ? Math.round(buildCanvas.width / tpScale / 8) * 8 : buildCanvas.width
       const pass1H = mossTwoPass ? Math.round(buildCanvas.height / tpScale / 8) * 8 : buildCanvas.height
+      // 「一个人就画一个人」（2026-12-09 00:2x 主人问两人以上怎么办）：
+      // 没写「双人/多人」但写了「一位/单人/一个人」时，自动补正向「单人构图」+ 负向反多人词。
+      const multiSay = /(双人|两人|两个人|三个人|多人|一群|合影|她们|她们俩)/.test(text)
+      const singleSay = /(一位|单人|一个人|只有一人|独自|孤身)/.test(text)
+      const singleSubjectGuard = singleSay && !multiSay
+      const singleSubjectNegative = singleSubjectGuard
+        ? ['two people', 'multiple women', 'twin sisters', 'cloned face', 'duplicate person', 'extra person', 'crowd']
+        : []
+      const negList = [
+        ...(Array.isArray(d.negative) ? d.negative : built.data.negative ? [built.data.negative] : []),
+        ...(Array.isArray(mossCfg.negative) ? mossCfg.negative : []),
+      ]
+      const negText = [...negList, ...singleSubjectNegative].join(', ')
+      // 「可吃负向的快档」（2026-12-09 00:1x 主人要）：快档 cfg 1 时负向不参与采样，
+      // 所以带负向词还要快时，自动换 12 步 + cfg 2.5（无 DMD2/SLG）：比 25 步快约一半、负向真的生效。
+      // 只有「显式要负向」才升 12 步快档；默认负向词表常驻，不能因此把「快」变成 12 步（2026-12-09 00:4x 修）
+      // 注意：d 已合并 cfg.draw 的默认负向词表，必须看 input.negative 才算「用户自己给的负向」
+      const userNegExplicit = (Array.isArray(input.negative) && input.negative.length > 0) || /(负向|排除|不要.{0,6}出现在画面|去掉)/.test(text)
+      const negFastOn = fast && userNegExplicit && negText.trim().length > 0
       const m = buildMoss(tpl, {
-        prompt: built.data.prompt,
-        negative: [
-          ...(Array.isArray(d.negative) ? d.negative : built.data.negative ? [built.data.negative] : []),
-          ...(Array.isArray(mossCfg.negative) ? mossCfg.negative : []),
-        ].join(', '),
+        prompt: singleSubjectGuard ? `${built.data.prompt}, 单人构图，画面里只有一个人，居中主体` : built.data.prompt,
+        negative: negText,
         width: pass1W,
         height: pass1H,
         seed,
         model: mossModel,
         fast,
-        steps: mossTwoPass
+        steps: negFastOn
+          ? Number(mossCfg.negFastSteps ?? 12)
+          : mossTwoPass
           ? Number(mossCfg.twoPassSteps ?? 20)
           : cin.on && !fast
             ? cin.steps
             : (input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)),
-        cfg: mossTwoPass
+        cfg: negFastOn
+          ? Number(mossCfg.negFastCfg ?? 2.5)
+          : mossTwoPass
           ? Number(mossCfg.twoPassCfg ?? 2.5)
           : cin.on && !fast
             ? cin.cfg
             : (input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg)),
-        sampler: mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
+        sampler: negFastOn ? (mossCfg.negFastSampler ?? 'er_sde') : mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
         scheduler: mossTwoPass
           ? (mossCfg.twoPassScheduler ?? 'linear_quadratic')
           : cin.on && !fast

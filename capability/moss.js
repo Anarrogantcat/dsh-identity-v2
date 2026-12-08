@@ -34,9 +34,11 @@ export const MOSS_DEFAULTS = Object.freeze({
   slg: true,
   // MOSS 自己的默认 LoRA 组（2026-12-08 23:5x 定位：MOSS 之前误用 K2 那 7 条，
   // RealisticSnapshot/photoreal/bodyFIT 会把动漫底模压成写实照片；这里只留细节条 + 拒绝词削减条）
+  // MOSS 专用 LoRA（2026-12-09 00:05 主人指出：不该拿 K2 的 RealisticSnapshot）：
+  // MOSSRealisticSnapshotV1 = MOSS 自己的写实细节条；moss_pussy_lora_v3.0 = MOSS 质感/细节增强。
   loras: [
-    { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1 },
-    { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1 },
+    { name: 'MOSSRealisticSnapshotV1.safetensors', strength: 1 },
+    { name: 'moss_pussy_lora_v3.0.safetensors', strength: 0.6 },
   ],
   fastSteps: 8,
   fastCfg: 1.0,

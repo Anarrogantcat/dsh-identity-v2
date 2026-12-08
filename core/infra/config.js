@@ -266,8 +266,9 @@ export const DEFAULTS = Object.freeze({
       animeModel: 'sft',
       // 国风/古风/水墨默认 OneObsession-SFT（实测国风海报感最强）。
       guofengModel: 'sft',
-      // 快档：8 步 + DMD2 加速条 + 跳过引导层（真机 10s）；精档：25 步 er_sde + 风格条（45s）
-      fast: true,
+      // 2026-12-09 00:05 主人定：MOSS 默认**不用快档**（8 步 DMD2 快，但肢体/细节最不稳），
+      // 统一 25 步精档；要快就显式说「快」或传 input.mossFast。
+      fast: false,
       fastSteps: 8,
       fastCfg: 1.0,
       fineSteps: 25,
