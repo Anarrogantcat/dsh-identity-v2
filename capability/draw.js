@@ -25,7 +25,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, writeFile, copyFile, stat, rm, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, copyFile, stat, rm, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose } from './prompt.js'
@@ -218,8 +218,97 @@ export function mossEngine(text, d = {}, input = {}) {
 /** MOSS 快档/精档：说「精修 / 高清 / 细」走 25 步，其余按配置（默认快档 8 步）。 */
 export function mossFast(text, d = {}, input = {}) {
   if (input.mossFast !== undefined) return Boolean(input.mossFast)
+  if (CINEMATIC_RE.test(String(text ?? ''))) return false
   if (/(精修|高清|细修|高质量|慢一点)/.test(String(text ?? ''))) return false
   return d.moss?.fast !== false
+}
+
+/**
+ * 「出片 / 电影感 / 海报感 / MJ 风」= 我们自己的成片档（2026-12-08 22:30）。
+ *
+ * 跟 MJ 工作流学的是**结构**，不是抄它的词：一句描述进来，按八段补全用户没说的部分
+ * （构图 / 光 / 质感 / 镜头 / 调色 / 收尾），再配「30 步 + cfg 3.5 + sgm_uniform」精档采样，
+ * 最后按需接 K2 第二段（从第 5 步接着采，8 步，18s，只修细节不改构图）。
+ *
+ * 为什么按段补而不是整句套模板：MOSS/K2 都吃长句，但**重复描述**会让画面变糊；
+ * 用户已经说过的段一律不动（见 CINEMATIC_SECTIONS 的正则）。
+ */
+export const CINEMATIC_RE = /(出片|电影感|海报感|封面感|mj\s*风格|MJ风格|成片)/i
+
+const CINEMATIC_SECTIONS = [
+  { re: /(特写|半身|全身|横屏|竖屏|构图|居中|留白|景别|半身像)/, text: '构图完整、主体居中偏左、背景留出呼吸感' },
+  { re: /(光|逆光|侧光|窗光|灯光|霓虹|阳光|打光|柔光|顶光|脚光)/, text: '柔和侧逆光、明暗过渡自然、皮肤有透光感' },
+  { re: /(胶片|颗粒|质感|皮肤|毛孔|纹理|磨皮)/, text: '真实皮肤纹理与毛孔、胶片颗粒、不过度磨皮' },
+  { re: /(mm|镜头|焦段|景深|虚化|光圈|广角|长焦)/i, text: '85mm 人像镜头、f/2.0 浅景深、背景自然虚化' },
+  { re: /(调色|色调|冷调|暖调|低饱和|高对比|莫兰迪|青橙)/, text: '电影级调色、肤色自然、暗部保留层次' },
+]
+
+/** 反塑料负向：只有 MOSS 精档（cfg 3.5）真的吃负向，K2 快档 cfg=1 会忽略 */
+export const CINEMATIC_NEGATIVE = [
+  '塑料皮肤',
+  '蜡像质感',
+  '过度磨皮',
+  '油光反光',
+  '纯二维平涂',
+  '动漫大眼',
+]
+
+/**
+ * @returns {{on:boolean, extra:string[], negative:string[], steps?:number, cfg?:number, scheduler?:string, refine?:boolean}}
+ */
+export function cinematicPlan(text, d = {}) {
+  const s = String(text ?? '')
+  const cin = d.cinematic ?? {}
+  if (cin.enabled === false) return { on: false, extra: [], negative: [] }
+  if (!CINEMATIC_RE.test(s)) return { on: false, extra: [], negative: [] }
+  const extra = CINEMATIC_SECTIONS.filter((x) => !x.re.test(s)).map((x) => x.text)
+  extra.push('画面干净、构图完整、手指自然、无文字水印')
+  // 「出片快 / 急 / 草稿」：MOSS 一采走快档（8 步 cfg1），K2 二段照旧 —— 全流程 ~60s
+  const quick = /(出片快|快出片|急|草稿|先看)/.test(s)
+  return {
+    on: true,
+    extra,
+    negative: CINEMATIC_NEGATIVE,
+    steps: quick ? 8 : Number(cin.steps) || 30,
+    cfg: quick ? 1 : Number(cin.cfg) || 3.5,
+    scheduler: quick ? 'simple' : String(cin.scheduler || 'sgm_uniform'),
+    quick,
+    refine: cin.refineK2 !== false,
+  }
+}
+
+/**
+ * K2 第二段：拿一采的图当输入，从第 5 步接着采（8 步 er_sde/beta）。
+ * 只修细节不改构图 —— MJ 工作流里最值钱的一条（实测 18s，发丝/织物/镜框立刻清楚）。
+ */
+export function k2RefineGraph(d = {}, o = {}) {
+  const rc = d.refine ?? {}
+  const lora = String(rc.lora || 'RealisticSnapshotKrea2V2.safetensors')
+  const steps = Number(rc.steps) || 8
+  const start = Number(rc.startAtStep) || 5
+  const g = {
+    1: { class_type: 'UNETLoader', inputs: { unet_name: String(rc.model || 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors'), weight_dtype: 'default' } },
+    2: { class_type: 'CLIPLoader', inputs: { clip_name: String(rc.clip || 'qwen3vl_4b_fp8_scaled.safetensors'), type: 'krea2' } },
+    3: { class_type: 'VAELoader', inputs: { vae_name: String(rc.vae || 'qwen_image_vae.safetensors') } },
+    4: { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: String(o.prompt || '') } },
+    5: { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: '' } },
+    6: { class_type: 'LoadImage', inputs: { image: String(o.imageName || '') } },
+    7: { class_type: 'VAEEncode', inputs: { pixels: ['6', 0], vae: ['3', 0] } },
+    20: { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: lora, strength_model: 1 } },
+    8: {
+      class_type: 'KSamplerAdvanced',
+      inputs: {
+        model: ['20', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['7', 0],
+        add_noise: 'disable', noise_seed: Number(o.seed) || 0,
+        steps, cfg: Number(rc.cfg) || 1,
+        sampler_name: String(rc.sampler || 'er_sde'), scheduler: String(rc.scheduler || 'beta'),
+        start_at_step: start, end_at_step: 99, return_with_leftover_noise: 'disable',
+      },
+    },
+    9: { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+    10: { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: String(rc.prefix || 'dsh-refine') } },
+  }
+  return g
 }
 
 
@@ -706,9 +795,15 @@ async function drawOnce(input = {}) {
     })
   }
 
+  // 「出片 / 电影感」：一句描述进来，按八段补全没说过的部分（构图/光/质感/镜头/调色/收尾）
+  const cin = cinematicPlan(text, d)
+  const posText = cin.on
+    ? `${stripSizeTokens(char.data.prompt)}，${cin.extra.join('，')}`
+    : stripSizeTokens(char.data.prompt)
+
   const built = compose({
     // 尺寸副词（1K/2560x1440/16:9）只给 pickCanvas 用，不进正向提示词
-    text: stripSizeTokens(char.data.prompt),
+    text: posText,
     quality: d.quality ?? [],
     styleWords: d.styleWords ?? [],
     // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）；
@@ -719,7 +814,7 @@ async function drawOnce(input = {}) {
     ),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
-    negative: d.negative ?? [],
+    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : [])],
     maxTokens: Number(d.maxTokens) || undefined,
   })
   if (!built.ok) {
@@ -819,10 +914,10 @@ async function drawOnce(input = {}) {
         seed,
         model: input.mossModel ?? mossCfg.model ?? MOSS_DEFAULTS.model,
         fast,
-        steps: input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps),
-        cfg: input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg),
+        steps: cin.on && !fast ? cin.steps : (input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)),
+        cfg: cin.on && !fast ? cin.cfg : (input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg)),
         sampler: mossCfg[fast ? 'fastSampler' : 'fineSampler'],
-        scheduler: mossCfg[fast ? 'fastScheduler' : 'fineScheduler'],
+        scheduler: cin.on && !fast ? cin.scheduler : mossCfg[fast ? 'fastScheduler' : 'fineScheduler'],
         dmd2: mossCfg.dmd2 === false ? false : mossCfg.dmd2 ?? MOSS_DEFAULTS.dmd2,
         style: mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style,
         slg: mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg,
@@ -945,6 +1040,38 @@ async function drawOnce(input = {}) {
     fileError = String(err?.message ?? err)
   }
 
+  // 7.2 成片档二段：MOSS 一采（30 步 cfg3.5）出来后，用 K2 从第 5 步接着采。
+  //     只修细节、不改构图（实测 18s；发丝/织物/镜框明显变清楚，见 .tmp/probe-out/mj/）。
+  //     二段失败不拦整体 —— 一采的图已经能交付，只把原因记进 inject 供排查。
+  let refineInfo = null
+  if (cin.on && cin.refine && engine === 'moss' && bytes) {
+    try {
+      const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'dsh-refine-'))
+      const inFile = path.join(tmpdir, 'in.png')
+      await writeFile(inFile, bytes)
+      const imageName = await uploadImageToComfy(effCfg, inFile)
+      if (!imageName) throw new Error('二段：上传一采图失败')
+      const r = await client.run({ workflow: k2RefineGraph(d, { imageName, prompt: built.data.prompt, seed }) })
+      if (!r.ok) throw new Error(r.error?.message ?? '二段：执行失败')
+      const f = await client.fetchFile(r.data.primary, r.data.promptId)
+      if (f.ok && f.data?.bytes?.length) {
+        bytes = f.data.bytes
+        refineInfo = {
+          on: true,
+          from: 'moss',
+          to: 'krea2',
+          startAtStep: Number(d.refine?.startAtStep) || 5,
+          ms: r.data.ms,
+        }
+      } else {
+        refineInfo = { on: false, error: '二段：取图失败，保留一采图' }
+      }
+      await rm(tmpdir, { recursive: true, force: true }).catch(() => {})
+    } catch (err) {
+      refineInfo = { on: false, error: String(err?.message ?? err) }
+    }
+  }
+
   // 7.5 落盘：通道发图只认本地文件（qq-link 的 sendFile 要路径），
   // 所以「图出来了但没落盘」等于「没发出去」—— 必须算失败，不能拿 bytes 糊过去。
   let saved = null
@@ -1018,6 +1145,9 @@ async function drawOnce(input = {}) {
       inject,
       // 二采（Steppe 2× + 小重绘）开了没有、参数是什么
       twoStage: inject?.twoStage ?? null,
+      // 成片档（#出片/电影感）：补了几段、精档参数；以及 K2 二段跑没跑、为什么没跑
+      cinematic: cin.on ? { extra: cin.extra.length, steps: cin.steps, cfg: cin.cfg } : null,
+      refine: refineInfo,
     },
   }
 }
@@ -2197,6 +2327,46 @@ export function selfTest() {
         pass: (splitMultiDraw('穿红裙的少女站在阳台。穿白裙的少女坐在窗边', 2) ?? []).length === 2,
       })
     }
+
+    // 成片档（#出片 / 电影感）：只补用户没说的段，说了的不重复
+    cases.push({
+      name: 'cinematicPlan：普通请求不触发',
+      pass: cinematicPlan('画一位银发少女在窗边看书', {})?.on === false,
+    })
+    const cpl = cinematicPlan('出片：一位穿白裙的少女坐在窗边，逆光', {})
+    cases.push({
+      name: 'cinematicPlan：说「出片」触发，且不重复用户已说的光/构图',
+      pass:
+        cpl.on === true &&
+        cpl.steps === 30 &&
+        cpl.cfg === 3.5 &&
+        cpl.scheduler === 'sgm_uniform' &&
+        cpl.extra.some((x) => x.includes('85mm')) &&
+        !cpl.extra.some((x) => x.includes('柔和侧逆光')),
+      got: JSON.stringify(cpl.extra),
+    })
+    cases.push({
+      name: 'cinematicPlan：负向带反塑料词（只有精档 cfg3.5 才吃）',
+      pass: cpl.negative.includes('塑料皮肤') && cpl.negative.includes('蜡像质感'),
+    })
+    cases.push({
+      name: 'cinematicPlan：draw.cinematic.enabled=false 可整体关掉',
+      pass: cinematicPlan('出片 一位少女', { cinematic: { enabled: false } }).on === false,
+    })
+    const rg = k2RefineGraph({}, { imageName: 'in.png', prompt: 'p', seed: 7 })
+    const ks = rg['8'].inputs
+    cases.push({
+      name: 'k2RefineGraph：第 5 步起采、8 步、不加噪（只修细节不改构图）',
+      pass: ks.start_at_step === 5 && ks.steps === 8 && ks.add_noise === 'disable' && ks.cfg === 1,
+      got: JSON.stringify(ks),
+    })
+    cases.push({
+      name: 'k2RefineGraph：输入图走 LoadImage，VAE 与 Lora 都是 K2 系',
+      pass:
+        rg['6'].inputs.image === 'in.png' &&
+        /qwen_image_vae/.test(rg['3'].inputs.vae_name) &&
+        /RealisticSnapshotKrea2V2/.test(rg['20'].inputs.lora_name),
+    })
 
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()

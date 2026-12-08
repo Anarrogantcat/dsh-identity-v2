@@ -37,7 +37,7 @@ export const COMMANDS = Object.freeze([
   { name: '兑现', alias: ['done'], usage: '#兑现 <序号>', desc: '把一条承诺标成已办' },
 
   // ---- 画图 ----
-  { name: '画', alias: ['draw'], usage: '#画 <描述>', desc: '让她画一张' },
+  { name: '画', alias: ['draw', '抽卡', '出片', '电影感'], usage: '#画 <描述>｜#抽卡 <描述>（一次 2 张）｜#出片 <描述>（成片档：精档 30 步 + K2 二段）', desc: '让她画一张' },
   { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },

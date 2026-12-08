@@ -228,6 +228,27 @@ export const DEFAULTS = Object.freeze({
     twoStage: true,
     twoStageDenoise: 0.15,
     twoStageSteps: 2,
+    // 「出片 / 电影感 / 海报感 / #出片」= 成片档（2026-12-08）：按八段补全提示词 +
+    // MOSS 精档 30 步 cfg3.5 sgm_uniform + 可选 K2 第二段（从第 5 步接着采 8 步）。
+    cinematic: {
+      enabled: true,
+      steps: 30,
+      cfg: 3.5,
+      scheduler: 'sgm_uniform',
+      refineK2: true,
+    },
+    // K2 第二段（成片档专用）：只修细节不改构图。实测 18s。
+    refine: {
+      model: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors',
+      clip: 'qwen3vl_4b_fp8_scaled.safetensors',
+      vae: 'qwen_image_vae.safetensors',
+      lora: 'RealisticSnapshotKrea2V2.safetensors',
+      steps: 8,
+      cfg: 1,
+      sampler: 'er_sde',
+      scheduler: 'beta',
+      startAtStep: 5,
+    },
     /**
      * 出图引擎：'krea2'（默认）| 'moss'。
      * MOSS（Moody / Dirty / SFT）是另一套架构：flux2 VAE + qwen3.5 文本编码器，
