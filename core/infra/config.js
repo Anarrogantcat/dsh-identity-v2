@@ -234,7 +234,9 @@ export const DEFAULTS = Object.freeze({
      * 走独立模板 assets/comfyui/moss_base.json，不共用 K2 的分支/槽位/二采。
      * 单次说「用 MOSS 画」也能临时切过去（capability/draw.js 的 mossEngine）。
      */
-    engine: 'krea2',
+    // 默认引擎：MOSS（2026-12-08 19:50 主人定「moss 出图效果比较好」）。
+    // K2 不删——说「用 RedMix 画」或把这里改回 'krea2' 就切回去。
+    engine: 'moss',
     moss: {
       model: 'moody',
       // 快档：8 步 + DMD2 加速条 + 跳过引导层（真机 10s）；精档：25 步 er_sde + 风格条（45s）
