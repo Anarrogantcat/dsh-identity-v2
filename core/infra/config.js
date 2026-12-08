@@ -218,8 +218,9 @@ export const DEFAULTS = Object.freeze({
     characterLoraZimage: '',
     characterTrigger: 'deepseek',
     characterStrength: 1.0,
-    // 提示词
-    maxTokens: 225,
+    // 提示词。225 token（≈900 字）实测会在 >900 字时裁掉末尾细节；
+    // 600 token（≈2400 字）同样 31s 出图、细节全保（2026-12-08 13:05 实测）。
+    maxTokens: 600,
     // Krea2 不用 SD 时代的画质词（masterpiece/best quality 会把画面往 3D CG/塑料感推）。
     // 2026-12-08 主人问「为什么会有这种画质词」后默认清空；要加回就在设置里填。
     quality: [],

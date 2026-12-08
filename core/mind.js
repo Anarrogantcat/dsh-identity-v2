@@ -312,6 +312,17 @@ async function replyDrawInBackground(ev, opts = {}) {
         } catch {
           /* 发送失败由 deliver 自己记账 */
         }
+        // 提示词超预算时如实告诉用户「末尾哪几段没塞进去」，
+        // 别让她画出来跟你说的不一样还一声不吭（2026-12-08 13:05 主人问「超预算了怎么保证」）。
+        const warn = String(out.data?.warn ?? '').trim()
+        if (warn) {
+          try {
+            const r = opts.deliver({ text: `注：${warn}`, media: [] }, ev)
+            if (r && typeof r.then === 'function') r.catch(() => {})
+          } catch {
+            /* 同上 */
+          }
+        }
       } else {
         void audit('draw.dropped', { scope: ev.scope, reason: 'no-deliver', eventClass: 'decision' })
         break

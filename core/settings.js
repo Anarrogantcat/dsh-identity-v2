@@ -228,6 +228,16 @@ export const SCHEMA = Object.freeze([
     maxItems: 20,
   },
   {
+    id: 'draw.maxTokens',
+    group: 'draw',
+    type: 'number',
+    label: '提示词预算（token）',
+    hint: '预算 = 该值 × 4 字符，默认 600 ≈ 2400 字；超了先裁末尾并回一句说明',
+    min: 80,
+    max: 4000,
+    int: true,
+  },
+  {
     id: 'draw.negative',
     group: 'draw',
     type: 'list',
