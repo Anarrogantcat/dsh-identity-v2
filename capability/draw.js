@@ -652,7 +652,8 @@ async function drawOnce(input = {}) {
     text: stripSizeTokens(char.data.prompt),
     quality: d.quality ?? [],
     styleWords: d.styleWords ?? [],
-    guardWords: d.guardWords ?? [],
+    // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）
+    guardWords: [...(d.guardWords ?? []), ...detailBoostWords(String(input.text ?? ''))],
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
     negative: d.negative ?? [],
@@ -1066,6 +1067,26 @@ export async function uploadImageToComfy(d, file) {
  * 这些词 pickCanvas 已经吃掉了，留在正向里只会让 CLIP 分心（2026-12-08 实测：
  * 用户说「1K 手部特写」，提示词里真的带着 "1K" 进了模型）。
  */
+/**
+ * 用户指令里带质量/细节诉求时，自动补对应的正向约束（Krea2 CFG=1，负向不参与采样）。
+ * 用户说「高清 / 细节 / 质感 / 哑光」→ 分别补一条，不覆盖设置里的 draw.guardWords。
+ */
+const DETAIL_BOOST = [
+  { re: /(高清|超清|清晰|锐利|4k|8k)/i, words: ['画面清晰、对焦锐利'] },
+  { re: /(细节|画细|精致|细腻|纹理)/, words: ['细节丰富、纹理清晰'] },
+  { re: /(质感|材质)/, words: ['材质质感真实'] },
+  { re: /(哑光|无高光|平涂|赛璐璐)/, words: ['无高光、哑光材质'] },
+]
+
+export function detailBoostWords(text) {
+  const s = String(text ?? '')
+  const out = []
+  for (const { re, words } of DETAIL_BOOST) {
+    if (re.test(s)) out.push(...words)
+  }
+  return out
+}
+
 export function stripSizeTokens(text) {
   return String(text ?? '')
     .replace(/(^|[\s，,。；;、（(])\d{3,5}\s*[x×]\s*\d{3,5}(?=[\s，,。；;、）)]|$)/g, '$1')
@@ -1156,6 +1177,17 @@ export function selfTest() {
       stripSizeTokens('画一张2K电脑壁纸（2560x1440），16:9宽屏比例') === '画一张电脑壁纸，宽屏比例' &&
       stripSizeTokens('16:9 横构图，8K 画质') === '横构图，画质',
     got: stripSizeTokens('16:9 横构图，8K 画质'),
+  })
+
+  // 质量指令 → 自动补约束词
+  cases.push({
+    name: '质量指令补正向约束',
+    pass:
+      detailBoostWords('画细点，质感要真实').join('|') === '细节丰富、纹理清晰|材质质感真实' &&
+      detailBoostWords('高清无水印').join('|') === '画面清晰、对焦锐利' &&
+      detailBoostWords('哑光皮肤').join('|') === '无高光、哑光材质' &&
+      detailBoostWords('画个妹子').length === 0,
+    got: JSON.stringify(detailBoostWords('高清，画细点')),
   })
 
   // 画布
