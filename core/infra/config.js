@@ -283,8 +283,8 @@ export const DEFAULTS = Object.freeze({
       // K2 那 7 条里 photoreal/bodyFIT/breast_size 对 MOSS 没什么用、还会加"塑料"，
       // MOSS 只留细节条 + 拒绝词削减条；提示词规则命中的（电影感/柔光/写实…）照常叠加。
       loras: [
-        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1 },
-        { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1 },
+        { name: 'MOSSRealisticSnapshotV1.safetensors', strength: 1 },
+        { name: 'moss_pussy_lora_v3.0.safetensors', strength: 0.6 },
       ],
       /**
        * 风格 → 底模 自动路由（2026-12-08 23:2x 主人要）。
@@ -311,6 +311,10 @@ export const DEFAULTS = Object.freeze({
         sampler: 'er_sde',
         scheduler: 'beta',
       },
+      // 明确要负向（给负向词/说「负向/排除」）又要快时的档：12 步 + cfg 2.5，负向才生效
+      negFastSteps: 12,
+      negFastCfg: 2.5,
+      negFastSampler: 'er_sde',
       twoPass: false,
       twoPassScale: 1.5,
       twoPassStart: 8,
