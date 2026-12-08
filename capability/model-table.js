@@ -23,9 +23,9 @@ export const MODEL_NOTES = Object.freeze([
     tag: 'K2 动漫默认',
     file: 'krea2_turbo_anime_fp8_e4m3.safetensors（旧动漫模板 krea2_turbo_anime）',
     params: '8 + 8 步（旧动漫模板），cfg 1',
-    speed: '≈100s',
+    speed: '≈60s（1536x2048 实测 2026-12-09）',
     loras: 'krea2-masterpieces-v51 1.0（走模板槽位）',
-    verdict: '纯二次元、CG 感更强；你现在的 animeModel=dedicated，动漫默认就走这条（≈100s），想快出半写实再说「用 RedMix 画动漫」',
+    verdict: '纯二次元线条干净、无 3D 感；你现在的 animeModel=dedicated，动漫默认就走这条（实测 60s），想快出半写实再说「用 RedMix 画动漫」',
   },
   {
     key: 'krea2redmix',
