@@ -156,6 +156,7 @@ export function capabilityEntries() {
           .toLowerCase()
           .split(/\s+/)[0]
         const k2Only = ['redmix', 'muse', 'krea2', 'k2']
+        const animeAlias = ['anime', 'turbo', 'turboanime', '动漫底模']
         // 「#底模 表」：把 7 个底模的定位/参数/耗时/结论渲染成图卡（2026-12-09 主人要）
         if (['表', '图', '清单', '列表', 'card'].includes(arg)) {
           const { renderModelCard } = await import('./model-card.js')
@@ -171,6 +172,10 @@ export function capabilityEntries() {
             }
           }
           return { ok: false, code: 'card_failed', data: { say: `底模表没渲染出来：${card.reason}` } }
+        }
+        if (animeAlias.includes(arg)) {
+          await saveConfig({ draw: { engine: 'krea2', animeModel: 'dedicated' } })
+          return { ok: true, data: { say: '好，动漫改走专用底模 krea2_turbo_anime（8+8 步 ≈100s，纯二次元/CG 感）。说「用 RedMix 画」可以切回半写实。' } }
         }
         if (arg && (MOSS_MODELS[arg] || k2Only.includes(arg))) {
           if (k2Only.includes(arg)) {
@@ -198,6 +203,7 @@ export function capabilityEntries() {
           `  yogi${mark('yogi')} 熟龄写实（SDXL 支线，必须带 dmd2）：30 岁左右`,
           'Krea2（#底模 redmix 切回去）：',
           `  redmix${cur === 'krea2' ? ' ✔' : ''} 写实（模板固定）`,
+          '  anime / turbo  动漫专用底模 krea2_turbo_anime（说「用动漫底模画」也行；≈100s）',
           'LoRA 不用手挂：说到「柔光/电影感/写实/忧郁/胸/臀」等词会自动挂对应条（#lora 看本机清单）。',
         ]
         return { ok: true, data: { say: lines.join('\n') } }

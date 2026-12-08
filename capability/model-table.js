@@ -16,6 +16,18 @@ export const MODEL_NOTES = Object.freeze([
 
   // ---- Krea2（插件默认引擎就是这个，不能漏）----
   {
+    key: 'krea2turboanime',
+    name: 'Krea2 · Turbo Anime',
+    arch: 'K2',
+    role: '动漫画专用（dedicated 分支）',
+    tag: '动漫备选',
+    file: 'krea2_turbo_anime_fp8_e4m3.safetensors（旧动漫模板 krea2_turbo_anime）',
+    params: '8 + 8 步（旧动漫模板），cfg 1',
+    speed: '≈100s',
+    loras: 'krea2-masterpieces-v51 1.0（走模板槽位）',
+    verdict: '纯二次元、CG 感更强；默认动漫已改走 RedMix（37-41s），这条只在「用动漫底模画」/animeModel=dedicated 时用',
+  },
+  {
     key: 'krea2redmix',
     file: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors（模板 krea2_master_fast/fine）',
     name: 'Krea2 · RedMix 3.0 (fp8)',
@@ -44,8 +56,8 @@ export const MODEL_NOTES = Object.freeze([
     file: '同 RedMix fp8（走 anime 分支 + masterpieces 风格条）',
     name: 'Krea2 · 动漫（半写实）',
     arch: 'K2',
-    role: '动漫半写实 / 国风',
-    tag: '备选',
+    role: '动漫 / 国风（默认路线）',
+    tag: 'K2 动漫默认',
     params: '4 步 euler / simple / cfg 1（说「动漫/国风」自动切）',
     speed: '≈30-40s',
     loras: 'krea2-masterpieces-v51 1.0（动漫默认）+ 国风 LoRA 0.8',
@@ -67,7 +79,7 @@ export const MODEL_NOTES = Object.freeze([
     name: 'OneObsession-MOSS-SFT',
     arch: 'MOSS',
     role: '动漫 / 二次元',
-    tag: '动漫默认',
+    tag: 'MOSS 动漫默认',
     params: '30 步 er_sde / beta / cfg 3（官方推荐，12 步会出颗粒）',
     speed: '≈100-150s',
     loras: 'RDA base 1.0 + krea2-masterpieces 1.0 + moss_pussy 0.6',
@@ -151,7 +163,7 @@ export function decorateRows(cfg = {}) {
     let tag = r.tag
     if (r.key === 'krea2redmix') tag = engine === 'krea2' ? '当前默认' : '备选'
     else if (r.key === 'dirty') tag = engine === 'moss' && mossModel === 'dirty' ? '当前默认' : 'MOSS 默认'
-    else if (r.key === 'sft') tag = engine === 'moss' && mossModel === 'sft' ? '当前默认' : '动漫默认'
+    else if (r.key === 'sft') tag = engine === 'moss' && mossModel === 'sft' ? '当前默认' : 'MOSS 动漫默认'
     else if (typeof r.tag === 'string' && r.tag.startsWith('熟龄') && engine === 'moss' && mossModel === r.key) tag = '当前默认'
     else if (r.tag === '默认') tag = '备选'
     return { ...r, tag, active: tag === '当前默认' }
