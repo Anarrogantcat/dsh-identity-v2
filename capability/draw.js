@@ -107,6 +107,8 @@ export const BRANCH_FILES = Object.freeze({
   fast: 'assets/comfyui/krea2_master_fast.json',
   fine: 'assets/comfyui/krea2_master_fine.json',
   anime: 'assets/comfyui/krea2_master_anime.json',
+  // Turbo Anime 快档（2026-12-09 03:0x 主人要）：8 步 1024 骨架 + latent 1.5× 放大 → 1536x2048，实测 34s
+  animeFast: 'assets/comfyui/krea2_anime_fast.json',
   duo: 'assets/comfyui/krea2_master_duo.json',
   scene: 'assets/comfyui/krea2_master_scene.json',
 })
@@ -186,7 +188,11 @@ export function branchFromText(text) {
   const s = String(text ?? '')
   if (!s) return null
   if (/(nvfp4|加速)/i.test(s)) return 'fast_nvfp4'
-  if (/(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)) return 'anime'
+  if (/(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)) {
+    // 「动漫快出/快动漫/动漫加速」→ Turbo Anime 快档（8 步 + 1.5× 放大）
+    if (/(快出|快画|快点|加速|快档|quick|fast|几秒|秒出)/i.test(s)) return 'animeFast'
+    return 'anime'
+  }
   if (/(双人|两个人|两人|情侣)/.test(s)) return 'duo'
   if (/(分镜|文字场景|场景图|镜头脚本)/.test(s)) return 'scene'
   if (/(精修|高清|两段|细修|高质量)/.test(s)) return 'fine'
@@ -899,7 +905,9 @@ async function drawOnce(input = {}) {
 
   const built = compose({
     // 尺寸副词（1K/2560x1440/16:9）只给 pickCanvas 用，不进正向提示词
-    text: posText,
+    // 动漫快档（Turbo Anime）：模板是写实口径的 fast，正向必须显式给二次元收尾词，
+    // 否则 turbo_anime 会被「照片/写实」的默认约束带成半写实（2026-12-09 03:1x 实测）。
+    text: branch === 'animeFast' ? `${posText}，二次元插画，干净线稿，平涂上色，色彩明快` : posText,
     quality: d.quality ?? [],
     styleWords: d.styleWords ?? [],
     // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）；
@@ -2234,7 +2242,12 @@ export function selfTest() {
     })
     cases.push({
       name: '显式配了 workflowBranches.anime 时尊重配置（不被改写）',
-      pass: branchFromText('画一张动漫') === 'anime',
+      name: '动漫+快出 → animeFast（Turbo Anime 快档）',
+    pass: branchFromText('画个动漫少女，快出') === 'animeFast' && branchFromText('动漫，一位少女') === 'anime' && Boolean(BRANCH_FILES.animeFast),
+    got: `${branchFromText('画个动漫少女，快出')}/${branchFromText('动漫，一位少女')}/${BRANCH_FILES.animeFast}`,
+  }, {
+    name: '画一张动漫（默认 anime）',
+    pass: branchFromText('画一张动漫') === 'anime',
       got: String(branchFromText('画一张动漫')),
     })
     // animeModel='dedicated'：允许切回旧动漫底模模板（主人 12-08 要求「效果不好能切」）

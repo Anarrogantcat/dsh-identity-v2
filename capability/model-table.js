@@ -6,7 +6,7 @@
  *   主人要的是「什么时候用哪个、参数怎么给、跑多久」，这属于经验，不是代码常量。
  *   数据放这里，渲染复用 `capability/lora-card.js` 的 HTML/截图/裁剪管线。
  *
- * 口径：参数是**实测能出好图**的那组；耗时是实测区间（本机 4060 8G + 1536x2048 档）。
+ * 口径：参数是**实测能出好图**的那组；耗时是实测区间（本机 5060 Ti 16G + 1536x2048 档）。
  * 新增底模：在 MOSS_MODELS 加别名，再在这里补一行；`#底模 表` 自动带上。
  */
 import { MOSS_MODELS } from './moss.js'
@@ -22,8 +22,8 @@ export const MODEL_NOTES = Object.freeze([
     role: '动漫专用（dedicated）',
     tag: 'K2 动漫默认',
     file: 'krea2_turbo_anime_fp8_e4m3.safetensors（旧动漫模板 krea2_turbo_anime）',
-    params: '8 + 8 步（旧动漫模板），cfg 1',
-    speed: '≈60s（1536x2048 实测 2026-12-09）',
+    params: '默认：8 + 8 步 cfg 1；快出：8 步 + 1.5× 放大（animeFast 模板）',
+    speed: '≈60s；快出「动漫快出」≈37s（1536x2048 实测 2026-12-09）',
     loras: 'krea2-masterpieces-v51 1.0（走模板槽位）',
     verdict: '纯二次元线条干净、无 3D 感；你现在的 animeModel=dedicated，动漫默认就走这条（实测 60s），想快出半写实再说「用 RedMix 画动漫」',
   },
