@@ -227,13 +227,44 @@ export function trimByBudget(segs, opts = {}) {
  * @returns {{ok:boolean, data?:{prompt:string, negative:string, segments:string[],
  *           dropped:string[], tokens:number, truncated:boolean, warn:string}}}
  */
+/* ---------------- 姿势写作规则（2026-12-09，依据 krea2-pose-tool 的实测） ---------------- */
+
+// 规则 1：方位词放句首。放句中的「右手抬起…」会被模型左右镜像；
+// 「画面右侧，右手…」这种句首方位才稳。
+export function leadDirectionFix(text) {
+  const m = String(text).match(/^([^，,。；;]{0,8}?)(?:的)?(右|左)(手|臂|腿|脚|肩|眼|脸)/)
+  if (!m) return text
+  if (/画面\s*(左|右)|镜头\s*(左|右)/.test(String(text).slice(0, 16))) return text
+  return `画面${m[2]}侧，${m[2]}${m[3]}${String(text).slice(m[0].length)}`
+}
+
+const POSE_RE = /(坐|站|躺|跪|趴|蹲|靠|倚|抱|搂|扶|托|抬|举|伸|屈|曲|交叉|交叠|翘|二郎腿|侧身|背影|回眸|弯腰|俯身|仰头|低头)/
+const COMPO_RE = /(全身|半身|特写|全景|远景|中景|近景|留白|构图|占画面|画面里)/
+const MULTI_RE = /(双人|两人|两个人|三人|多人|一群|合影|她们|我们俩)/
+
+// 规则 2/3/5/6：只写姿势会把人物画满画面；K2 全模板 CFG=1、负面词无效，
+// 所以单人、留白、双腿等长这几条只能补进正向。返回要追加的段落。
+export function poseGuides(text) {
+  const t = String(text)
+  if (!POSE_RE.test(t)) return []
+  const out = []
+  if (!/画面\s*(左|右)|镜头\s*(左|右)/.test(t)) out.push('方位以画面左右为准')
+  if (!COMPO_RE.test(t)) out.push('人物完整可见，头顶与脚下留白')
+  if (!MULTI_RE.test(t)) out.push('画面里只有一个人')
+  if (/(腿|脚|膝|鞋)/.test(t)) out.push('双腿等长，脚掌朝向自然')
+  return out
+}
+
 export function compose(input = {}) {
   const text = String(input.text ?? '').trim()
   if (!text) {
     return { ok: false, code: 'not_allowed', error: '提示词是空的' }
   }
 
-  const main = segments(text)
+  // 姿势写作规则：句首方位修正（可用 draw.poseRules=false 关掉，默认开）
+  const posedText = input.poseRules === false ? text : leadDirectionFix(text)
+  const posGuards = input.poseRules === false ? [] : poseGuides(posedText)
+  const main = segments(posedText)
   const quality = (input.quality ?? []).filter(Boolean)
   const styleWords = (input.styleWords ?? []).filter(Boolean)
   const triggers = (input.triggers ?? []).filter(Boolean)
@@ -254,7 +285,7 @@ export function compose(input = {}) {
   }
 
   // 主段落最先登记，避免后面的画质词把用户写的词挤掉
-  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords)]
+  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards)]
 
   const trimmed = trimByBudget(merged, {
     maxTokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
@@ -468,6 +499,19 @@ export function selfTest() {
       got: touched ? '被摸到了' : '没碰',
     })
   }
+
+  // 姿势写作规则（2026-12-09）
+  cases.push({ name: '方位词移到句首', pass: leadDirectionFix('右手抬起，坐着') === '画面右侧，右手抬起，坐着' })
+  cases.push({ name: '已经有画面左右就不再改', pass: leadDirectionFix('画面左侧，左手扶着栏杆') === '画面左侧，左手扶着栏杆' })
+  cases.push({
+    name: '只写姿势 → 自动补留白与单人',
+    pass: (() => {
+      const g = poseGuides('坐在沙发上')
+      return g.includes('人物完整可见，头顶与脚下留白') && g.includes('画面里只有一个人')
+    })(),
+  })
+  cases.push({ name: '非姿势描述不补', pass: poseGuides('一只白猫，窗台').length === 0 })
+  cases.push({ name: 'poseRules=false 时整组关掉', pass: compose({ text: '坐在沙发上', poseRules: false }).data.prompt === '坐在沙发上' })
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
