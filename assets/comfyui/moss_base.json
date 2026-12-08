@@ -1,49 +1,101 @@
 {
   "1": {
     "class_type": "UNETLoader",
-    "inputs": { "unet_name": "Moody-Moss-Mix-V7.1_00001__clean-fp8.safetensors", "weight_dtype": "default" }
+    "inputs": {
+      "unet_name": "Dirty-MossV2.safetensors",
+      "weight_dtype": "default"
+    }
   },
   "5": {
     "class_type": "CLIPLoader",
-    "inputs": { "clip_name": "qwen3.5_9b_int8_convrot.safetensors", "type": "moss_image", "device": "default" }
+    "inputs": {
+      "clip_name": "qwen3.5_9b_int8_convrot.safetensors",
+      "type": "moss_image",
+      "device": "default"
+    }
   },
   "6": {
     "class_type": "CLIPTextEncode",
-    "inputs": { "clip": ["5", 0], "text": "" }
+    "inputs": {
+      "clip": [
+        "5",
+        0
+      ],
+      "text": ""
+    }
   },
   "7": {
     "class_type": "CLIPTextEncode",
-    "inputs": { "clip": ["5", 0], "text": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact" }
+    "inputs": {
+      "clip": [
+        "5",
+        0
+      ],
+      "text": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact"
+    }
   },
   "8": {
     "class_type": "VAELoader",
-    "inputs": { "vae_name": "flux2-vae_small.safetensors" }
+    "inputs": {
+      "vae_name": "flux2-vae_small.safetensors"
+    }
   },
   "9": {
     "class_type": "EmptyFlux2LatentImage",
-    "inputs": { "width": 832, "height": 1216, "batch_size": 1 }
+    "inputs": {
+      "width": 832,
+      "height": 1216,
+      "batch_size": 1
+    }
   },
   "10": {
     "class_type": "KSampler",
     "inputs": {
-      "model": ["1", 0],
+      "model": [
+        "1",
+        0
+      ],
       "seed": 0,
       "steps": 25,
       "cfg": 2.5,
       "sampler_name": "er_sde",
       "scheduler": "simple",
       "denoise": 1,
-      "positive": ["6", 0],
-      "negative": ["7", 0],
-      "latent_image": ["9", 0]
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "latent_image": [
+        "9",
+        0
+      ]
     }
   },
   "11": {
     "class_type": "VAEDecode",
-    "inputs": { "samples": ["10", 0], "vae": ["8", 0] }
+    "inputs": {
+      "samples": [
+        "10",
+        0
+      ],
+      "vae": [
+        "8",
+        0
+      ]
+    }
   },
   "12": {
     "class_type": "SaveImage",
-    "inputs": { "images": ["11", 0], "filename_prefix": "moss" }
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "moss"
+    }
   }
 }

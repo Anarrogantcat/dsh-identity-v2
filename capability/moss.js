@@ -16,13 +16,13 @@ const isLink = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'str
 
 /** 底模别名 → 服务器上的文件名。主人装了新的动漫特化 MOSS 就加在这里。 */
 export const MOSS_MODELS = Object.freeze({
-  moody: 'Moody-Moss-Mix-V7.1_00001__clean-fp8.safetensors',
   dirty: 'Dirty-MossV2.safetensors',
   sft: 'OneObsession_MOSS_SFT_v1-BF16.safetensors',
+  miao: 'MiaoMiao Harem _MOSS_1.1_FP16.safetensors',
 })
 
 export const MOSS_DEFAULTS = Object.freeze({
-  model: 'moody',
+  model: 'dirty',
   fast: true,
   dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
   style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
@@ -36,13 +36,14 @@ export const MOSS_DEFAULTS = Object.freeze({
   negative: 'nsfw, worst quality, bad anatomy, watermark, jpeg artifact',
 })
 
-/** 文本里的 MOSS 意图：'moody' / 'dirty' / 'sft' / 'moss' 泛称，其余返回 null。 */
+/** 文本里的 MOSS 意图：'dirty' / 'sft' / 'miao' / 'moss' 泛称，其余返回 null。 */
 export function mossHint(text = '') {
   const s = String(text || '')
   if (/用?\s*moss\s*画|moss\s*底模|moss\s*工作流/i.test(s)) return 'moss'
-  if (/用?\s*moody\s*画|moody\s*底模/i.test(s)) return 'moody'
+  if (/用?\s*moody\s*画|moody\s*底模/i.test(s)) return 'dirty'
   if (/用?\s*dirty\s*画|dirty\s*底模/i.test(s)) return 'dirty'
   if (/用?\s*sft\s*画/i.test(s)) return 'sft'
+  if (/用?\s*miao\s*画|秒秒|喵喵/i.test(s)) return 'miao'
   return null
 }
 
