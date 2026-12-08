@@ -255,6 +255,21 @@ export function poseGuides(text) {
   return out
 }
 
+// 规则（2026-12-09）：材质词的自动正向守卫。
+// 客户只写「黑丝」不写「哑光」时，4/8 步下容易出塑料反光；K2 负面词无效，
+// 所以当出现了材质词、却没写哑光/无塑料时，补一句正向材质句。
+const MATERIAL_RE = /(丝袜|连裤袜|黑丝|肉丝|尼龙|皮革|皮衣|皮裙|漆皮)/
+const MATTE_RE = /(哑光|无反光|无塑料|雾面|磨砂|绒面)/
+
+export function materialGuides(text) {
+  const t = String(text)
+  if (!MATERIAL_RE.test(t)) return []
+  if (MATTE_RE.test(t)) return []
+  if (/(漆皮|亮面|亮皮)/.test(t)) return ['材质哑光自然，避免塑料反光']
+  if (/(丝袜|连裤袜|黑丝|肉丝|尼龙)/.test(t)) return ['丝袜呈哑光尼龙质感，透出自然肤色，没有塑料反光']
+  return ['材质哑光自然，没有塑料反光']
+}
+
 export function compose(input = {}) {
   const text = String(input.text ?? '').trim()
   if (!text) {
@@ -264,6 +279,7 @@ export function compose(input = {}) {
   // 姿势写作规则：句首方位修正（可用 draw.poseRules=false 关掉，默认开）
   const posedText = input.poseRules === false ? text : leadDirectionFix(text)
   const posGuards = input.poseRules === false ? [] : poseGuides(posedText)
+  const matGuards = input.materialRules === false ? [] : materialGuides(posedText)
   const main = segments(posedText)
   const quality = (input.quality ?? []).filter(Boolean)
   const styleWords = (input.styleWords ?? []).filter(Boolean)
@@ -285,7 +301,7 @@ export function compose(input = {}) {
   }
 
   // 主段落最先登记，避免后面的画质词把用户写的词挤掉
-  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards)]
+  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards)]
 
   const trimmed = trimByBudget(merged, {
     maxTokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
@@ -512,6 +528,12 @@ export function selfTest() {
   })
   cases.push({ name: '非姿势描述不补', pass: poseGuides('一只白猫，窗台').length === 0 })
   cases.push({ name: 'poseRules=false 时整组关掉', pass: compose({ text: '坐在沙发上', poseRules: false }).data.prompt === '坐在沙发上' })
+
+  // 材质守卫（2026-12-09）
+  cases.push({ name: '只写黑丝 → 补哑光材质句', pass: materialGuides('黑丝').join() === '丝袜呈哑光尼龙质感，透出自然肤色，没有塑料反光' })
+  cases.push({ name: '已经写了哑光就不补', pass: materialGuides('黑丝，哑光尼龙').length === 0 })
+  cases.push({ name: '非材质描述不补', pass: materialGuides('白色衬衫').length === 0 })
+  cases.push({ name: 'materialRules=false 不补', pass: compose({ text: '黑丝', materialRules: false }).data.prompt === '黑丝' })
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }

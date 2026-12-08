@@ -922,6 +922,7 @@ async function drawOnce(input = {}) {
     maxTokens: Number(d.maxTokens) || undefined,
     // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开
     poseRules: d.poseRules !== false,
+    materialRules: d.materialRules !== false,
   })
   if (!built.ok) {
     return { ok: false, stage: 'prompt', code: built.code, error: built.error }

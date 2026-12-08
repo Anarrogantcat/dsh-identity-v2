@@ -367,6 +367,7 @@ export const DEFAULTS = Object.freeze({
     // 所以"别画成什么样"只能改写成"要画成什么样"。
     // 2026-12-08 主人拍板设为默认（写实/动漫/轻小说都吃这一套；动漫要平涂再加「赛璐璐上色」）。
     poseRules: true,
+    materialRules: true,
     guardWords: [
       '肢体结构正确',
       '双手自然、五指分明',
