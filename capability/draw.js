@@ -652,8 +652,12 @@ async function drawOnce(input = {}) {
     text: stripSizeTokens(char.data.prompt),
     quality: d.quality ?? [],
     styleWords: d.styleWords ?? [],
-    // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）
-    guardWords: [...(d.guardWords ?? []), ...detailBoostWords(String(input.text ?? ''))],
+    // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）；
+    // 用户自己写了相反诉求（油光/虚化）时以用户为准，那一句「不加约束」则整组关掉
+    guardWords: filterGuardWords(
+      [...(d.guardWords ?? []), ...detailBoostWords(String(input.text ?? ''))],
+      String(input.text ?? ''),
+    ),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
     negative: d.negative ?? [],
@@ -1063,11 +1067,6 @@ export async function uploadImageToComfy(d, file) {
 }
 
 /**
- * 去掉提示词里的"尺寸副词"：1K/2K、2560x1440、16:9。
- * 这些词 pickCanvas 已经吃掉了，留在正向里只会让 CLIP 分心（2026-12-08 实测：
- * 用户说「1K 手部特写」，提示词里真的带着 "1K" 进了模型）。
- */
-/**
  * 用户指令里带质量/细节诉求时，自动补对应的正向约束（Krea2 CFG=1，负向不参与采样）。
  * 用户说「高清 / 细节 / 质感 / 哑光」→ 分别补一条，不覆盖设置里的 draw.guardWords。
  */
@@ -1087,6 +1086,32 @@ export function detailBoostWords(text) {
   return out
 }
 
+/**
+ * 用户自己说的话和默认约束冲突时，以用户为准（2026-12-08 主人问「会不会和用户一句话冲突」）。
+ *  - 要"油光/水光/汗湿/高光/光泽" → 不塞"哑光皮肤"
+ *  - 要"虚化/柔焦/朦胧/景深/柔光" → 不塞"画面干净锐利"
+ *  - 一句话想关掉这一张的全部约束：「不加约束 / 不要约束」
+ */
+const GUARD_CONFLICTS = [
+  { re: /(油光|水光|汗|湿润|湿身|高光|光泽|润泽|亮泽|水润)/, drop: ['皮肤质感细腻、哑光皮肤'] },
+  { re: /(虚化|柔焦|朦胧|模糊|散景|景深|柔光|梦幻)/, drop: ['画面干净锐利'] },
+]
+
+export function filterGuardWords(words, text) {
+  const s = String(text ?? '')
+  if (/(不要约束|关掉约束|不加约束|别加约束)/.test(s)) return []
+  const drop = new Set()
+  for (const { re, drop: d } of GUARD_CONFLICTS) {
+    if (re.test(s)) for (const w of d) drop.add(w)
+  }
+  return (Array.isArray(words) ? words : []).filter((w) => !drop.has(String(w)))
+}
+
+/**
+ * 去掉提示词里的"尺寸副词"：1K/2K、2560x1440、16:9。
+ * 这些词 pickCanvas 已经吃掉了，留在正向里只会让 CLIP 分心（2026-12-08 实测：
+ * 用户说「1K 手部特写」，提示词里真的带着 "1K" 进了模型）。
+ */
 export function stripSizeTokens(text) {
   return String(text ?? '')
     .replace(/(^|[\s，,。；;、（(])\d{3,5}\s*[x×]\s*\d{3,5}(?=[\s，,。；;、）)]|$)/g, '$1')
@@ -1188,6 +1213,20 @@ export function selfTest() {
       detailBoostWords('哑光皮肤').join('|') === '无高光、哑光材质' &&
       detailBoostWords('画个妹子').length === 0,
     got: JSON.stringify(detailBoostWords('高清，画细点')),
+  })
+
+  // 用户一句话与默认约束冲突时，以用户为准
+  const guards = ['肢体结构正确', '画面干净锐利', '皮肤质感细腻、哑光皮肤']
+  cases.push({
+    name: '用户要油光/虚化时不硬塞默认约束',
+    pass:
+      filterGuardWords(guards, '皮肤带汗珠、油光泽，背景虚化').join('|') === '肢体结构正确' &&
+      filterGuardWords(guards, '哑光皮肤，画面干净').join('|') === '肢体结构正确|画面干净锐利|皮肤质感细腻、哑光皮肤',
+    got: JSON.stringify(filterGuardWords(guards, '皮肤带汗珠、油光泽，背景虚化')),
+  })
+  cases.push({
+    name: '说「不加约束」可整组关掉',
+    pass: filterGuardWords(guards, '这张不加约束').length === 0,
   })
 
   // 画布
