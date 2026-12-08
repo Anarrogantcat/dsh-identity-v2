@@ -935,7 +935,15 @@ async function drawOnce(input = {}) {
       const mossTwoPass = mossCfg.twoPass === true || MOSS_TWO_PASS_RE.test(text) || Boolean(cin && cin.on)
       const route = input.mossModel ? null : routeMossModel(text, mossCfg)
       const mossModel = input.mossModel ?? route?.model ?? mossCfg.model ?? MOSS_DEFAULTS.model
-      const mossLoras = Array.isArray(mossCfg.loras) && mossCfg.loras.length ? [...mossCfg.loras, ...autoLoras] : loraList
+      // 写实细节条只在「写实底模」上挂：BASE/SFT/MiaoMiao 是动漫底模，挂 RealisticSnapshot 会把二次元压成照片（2026-12-08 23:4x 实测）
+      const isRealMoss = String(mossModel) === String(mossCfg.model ?? MOSS_DEFAULTS.model)
+      // mossCfg.loras 没配置时**不要**退回 loraList（那是 K2 的 7 条写实组，会把动漫底模压成照片）
+      const baseMossLoras = Array.isArray(mossCfg.loras) && mossCfg.loras.length ? mossCfg.loras : MOSS_DEFAULTS.loras
+      const mossLoras = (Array.isArray(baseMossLoras) && baseMossLoras.length ? [...baseMossLoras, ...autoLoras] : []).filter(
+        (l) => isRealMoss || !/RealisticSnapshot|photoreal/i.test(String(l?.name ?? '')),
+      )
+      // 风格条对动漫底模也有效（实测 Mystic 0.7 能把 OneObsession 拉回插画感），不再按底模屏蔽
+      const mossStyle = undefined
       // DMD2 加速条只对训练过的底模有效（实测：挂在 OneObsession 上 8 步会退回写实/糊）→ 只对 fastModels 里的底模开快档
       const fastModels = Array.isArray(mossCfg.fastModels) ? mossCfg.fastModels : []
       const fastOk = !fastModels.length || fastModels.includes(String(mossModel))
@@ -2496,6 +2504,10 @@ export function selfTest() {
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
 }
+
+
+
+
 
 
 

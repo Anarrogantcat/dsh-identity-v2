@@ -263,7 +263,7 @@ export const DEFAULTS = Object.freeze({
       // JibMix-FP8 留作 #底模 jib（写实照更"照片"，但默认 prompt 下人物偏成熟）。
       model: 'dirty',
       // 动漫/二次元默认 OneObsession-BASE（纯二次元、无排版字；MiaoMiao 会自带日式标题文字）。
-      animeModel: 'base',
+      animeModel: 'sft',
       // 国风/古风/水墨默认 OneObsession-SFT（实测国风海报感最强）。
       guofengModel: 'sft',
       // 快档：8 步 + DMD2 加速条 + 跳过引导层（真机 10s）；精档：25 步 er_sde + 风格条（45s）
@@ -633,3 +633,4 @@ export function resetConfigCache() {
   cachedMtime = -1
   loadErrors = 0
 }
+

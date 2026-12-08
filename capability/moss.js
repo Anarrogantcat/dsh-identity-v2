@@ -32,6 +32,12 @@ export const MOSS_DEFAULTS = Object.freeze({
   dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
   style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
   slg: true,
+  // MOSS 自己的默认 LoRA 组（2026-12-08 23:5x 定位：MOSS 之前误用 K2 那 7 条，
+  // RealisticSnapshot/photoreal/bodyFIT 会把动漫底模压成写实照片；这里只留细节条 + 拒绝词削减条）
+  loras: [
+    { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1 },
+    { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1 },
+  ],
   fastSteps: 8,
   fastCfg: 1.0,
   fineSteps: 25,
