@@ -255,9 +255,9 @@ export const DEFAULTS = Object.freeze({
      * 走独立模板 assets/comfyui/moss_base.json，不共用 K2 的分支/槽位/二采。
      * 单次说「用 MOSS 画」也能临时切过去（capability/draw.js 的 mossEngine）。
      */
-    // 默认引擎：MOSS（2026-12-08 19:50 主人定「moss 出图效果比较好」）。
-    // K2 不删——说「用 RedMix 画」或把这里改回 'krea2' 就切回去。
-    engine: 'moss',
+    // 默认引擎：Krea2（2026-12-09 01:32 主人定「不默认使用 moss，改回 K2」）。
+    // MOSS 不删——说「用 MOSS 画」或把这里改成 'moss' 就切回去。
+    engine: 'krea2',
     moss: {
       // 2026-12-08 23:1x 主人定：写实默认 Dirty-MossV2（出人更年轻、中文审美稳）；
       // JibMix-FP8 留作 #底模 jib（写实照更"照片"，但默认 prompt 下人物偏成熟）。
