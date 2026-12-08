@@ -102,6 +102,25 @@ export function wantsHerFace(text) {
 }
 
 /**
+ * 「画我 / 画我自己」——群友说这句时，应该用他自己锁的脸，而不是按描述瞎画。
+ * 主人说「画我」不锁脸（他锁的是她那张脸，语义容易打架），保持按描述画。
+ */
+export function wantsOwnFace(text) {
+  return /(画我|画我自己|我本人|把我画进|画一下我)/.test(String(text ?? ''))
+}
+
+/**
+ * 脸库里的 owner 键：默认就是 QQ 号，跨群共享；开了 characterPerScope 才带上会话维度。
+ * @param {object} cfg @param {string} who @param {string} [scope]
+ */
+export function characterKeyOf(cfg, who, scope = '') {
+  const w = String(who ?? '')
+  if (!w) return ''
+  const perScope = cfg?.draw?.characterPerScope === true && String(scope ?? '')
+  return perScope ? `${String(scope)}::${w}` : w
+}
+
+/**
  * 五个生图分支 → master 工作流文件。
  *
  * 为什么是文件而不是内存里拼：diagram 改一版就得重跑一遍五条线，
@@ -1614,7 +1633,23 @@ export async function draw(input = {}) {
   if (!input.referenceDir && !input.branch) {
     const text = String(input.text ?? '')
     const chars = Array.isArray(input.cfg?.draw?.characters) ? input.cfg.draw.characters : []
-    const role = pickCharacter(text, chars, String(input.who ?? input.userKey ?? ''))
+    const whoRaw = String(input.who ?? input.userKey ?? '')
+    const owners = Array.isArray(input.cfg?.roles?.owners) ? input.cfg.roles.owners.map(String) : []
+    const isOwner = owners.length > 0 && owners.includes(whoRaw)
+    const whoKey = characterKeyOf(input.cfg, whoRaw, input.scope)
+    let role = pickCharacter(text, chars, whoKey)
+    // 群友说「画我」→ 用他自己最近锁的那张脸；没有就明确要他去锁，别按描述瞎画
+    if (!role && !isOwner && wantsOwnFace(text)) role = pickCharacter('画这个角色', chars, whoKey)
+    if (!role && !isOwner && wantsOwnFace(text)) {
+      return {
+        ok: false,
+        stage: 'input',
+        code: 'need_character',
+        data: {
+          say: '你还没锁过自己的脸：先发张图 + 「#定妆 你的名字」，之后说「画我」就用它。',
+        },
+      }
+    }
     const face = !role && wantsHerFace(text) ? String(input.cfg?.draw?.character ?? '') : ''
     const anchor = role?.path || face
     if (anchor) {
@@ -2677,6 +2712,18 @@ export function selfTest() {
         return pickCharacter('画这个角色', list, '10001')?.name === '小南' &&
           pickCharacter('画这个角色', list, '10002')?.name === '林月'
       })(),
+    })
+    // 脸库 owner 键 + “画我”回落（2026-12-09）
+    cases.push({
+      name: 'characterKeyOf：默认跨群共享，开开关才按会话隔离',
+      pass:
+        characterKeyOf({ draw: {} }, '10001', 'group:1') === '10001' &&
+        characterKeyOf({ draw: { characterPerScope: true } }, '10001', 'group:1') === 'group:1::10001' &&
+        characterKeyOf({ draw: { characterPerScope: true } }, '10001', '') === '10001',
+    })
+    cases.push({
+      name: '「画我」识别（主人/群友同一句）',
+      pass: wantsOwnFace('画我') && wantsOwnFace('画我自己，站在窗前') && !wantsOwnFace('画一只猫'),
     })
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()

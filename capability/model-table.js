@@ -14,52 +14,70 @@ import { MOSS_MODELS } from './moss.js'
 /** 每个底模的经验条目。key 与 MOSS_MODELS 的别名一致，另有 sdxl 独立项。 */
 export const MODEL_NOTES = Object.freeze([
 
-  // ---- Krea2（插件默认引擎就是这个，不能漏）----
+  // ---- Krea2（插件默认引擎；2026-12-09 全压测实测，832x1216/8 步）----
   {
-    key: 'krea2turboanime',
-    name: 'Krea2 · Turbo Anime',
-    arch: 'K2',
-    role: '动漫专用（dedicated）',
-    tag: 'K2 动漫默认',
-    file: 'krea2_turbo_anime_fp8_e4m3.safetensors（旧动漫模板 krea2_turbo_anime）',
-    params: '默认：8 + 8 步 cfg 1；快出：8 步 + 1.5× 放大（animeFast 模板）',
-    speed: '≈60s；快出「动漫快出」≈37s（1536x2048 实测 2026-12-09）',
-    loras: 'krea2-masterpieces-v51 1.0（走模板槽位）',
-    verdict: '纯二次元线条干净、无 3D 感；你现在的 animeModel=dedicated，动漫默认就走这条（实测 60s），想快出半写实再说「用 RedMix 画动漫」',
-  },
-  {
-    key: 'krea2redmix',
-    file: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors（模板 krea2_master_fast/fine）',
+    key: 'krea2redmixfp8',
     name: 'Krea2 · RedMix 3.0 (fp8)',
     arch: 'K2',
     role: '写实默认（当前引擎）',
     tag: '默认',
-    params: '8 步 euler / beta / cfg 1 + MysticXXX_KREA2_v4@0.7（默认组）',
-    speed: '≈35-55s（1536x2048）',
+    params: '8 步 euler / beta / cfg 1 + MysticXXX_KREA2_v4@0.7 + 默认 LoRA 组',
+    speed: '48s（832x1216）· 2K ≈55-70s',
     loras: 'MysticXXX_KREA2_v4 0.7 + 写实细节条 1.0（模板锁）',
-    verdict: '皮肤/发丝质感最好的一档，日常出图默认就走它',
+    verdict: '细节最"实"、肤色偏暖；日常出图默认用它',
   },
   {
-    key: 'krea2nvfp4',
-    file: 'Krea2RedMix3.0-nvfp4.safetensors（模板同 K2）',
+    key: 'krea2redmixnvfp4',
     name: 'Krea2 · RedMix 3.0 (nvfp4)',
     arch: 'K2',
     role: '显存友好 / 快速档',
     tag: '备选',
-    params: '4 步 euler / simple / cfg 1',
-    speed: '≈22-30s',
+    params: '同上（4 步更省时间）',
+    speed: '29s（832x1216）',
     loras: '同 fp8（少量 lora 在 nvfp4 上拉不动）',
-    verdict: '快、省显存，整体略暗略软；赶时间用',
+    verdict: '比 fp8 略软、略平，显存省一半；批量/赶时间用',
+  },
+  {
+    key: 'krea2musev4fp8',
+    name: 'Krea2 · Muse V4 (fp8)',
+    arch: 'K2',
+    role: '观感/皮肤更好',
+    tag: '备选',
+    params: '8 步 euler / beta / cfg 1 + MysticXXX_KREA2_v4@0.7',
+    speed: '32s（832x1216）',
+    loras: '同默认组',
+    verdict: '同一提示词下皮肤更干净、塑料感更少、脸更"贵"；质感优先选它',
+  },
+  {
+    key: 'krea2musev4nvfp4',
+    name: 'Krea2 · Muse V4 (nvfp4)',
+    arch: 'K2',
+    role: '观感 + 省显存',
+    tag: '备选',
+    params: '同上',
+    speed: '27s（832x1216）',
+    loras: '同默认组',
+    verdict: 'Muse 观感的省显存版，性价比最高的一档',
+  },
+  {
+    key: 'krea2turboanime',
+    name: 'Krea2 · Turbo Anime',
+    arch: 'K2',
+    role: '动漫专用（dedicated 分支）',
+    tag: '动漫备选',
+    params: '默认：8 + 8 步 cfg 1；快出：8 步 + 1.5× 放大（animeFast 模板）',
+    speed: '≈60s；快出「动漫快出」≈37s（1536x2048 实测 2026-12-09）',
+    loras: 'krea2-masterpieces-v51 1.0（走模板槽位）',
+    verdict: '动漫默认就走这条（60s）；要快就说「动漫快出」→ 37s 平涂版（手掌细节略糙，出图后检查手）',
   },
   {
     key: 'krea2anime',
-    file: '同 RedMix fp8（走 anime 分支 + masterpieces 风格条）',
     name: 'Krea2 · 动漫（半写实）',
     arch: 'K2',
-    role: '动漫半写实 / 国风（RedMix fast 分支）',
+    role: '动漫 / 国风（默认路线）',
     tag: '备选',
     params: '4 步 euler / simple / cfg 1（说「动漫/国风」自动切）',
-    speed: '≈30-40s',
+    speed: '37-41s',
     loras: 'krea2-masterpieces-v51 1.0（动漫默认）+ 国风 LoRA 0.8',
     verdict: '37-41s 快、半写实；说「用 RedMix 画动漫」才走这条，要纯二次元用 MOSS SFT',
   },
@@ -161,7 +179,7 @@ export function decorateRows(cfg = {}) {
   const mossModel = String(d.moss?.model ?? 'dirty')
   return modelRows().map((r) => {
     let tag = r.tag
-    if (r.key === 'krea2redmix') tag = engine === 'krea2' ? '当前默认' : '备选'
+    if (r.key === 'krea2redmixfp8') tag = engine === 'krea2' ? '当前默认' : '备选'
     else if (r.key === 'dirty') tag = engine === 'moss' && mossModel === 'dirty' ? '当前默认' : 'MOSS 默认'
     else if (r.key === 'sft') tag = engine === 'moss' && mossModel === 'sft' ? '当前默认' : 'MOSS 动漫默认'
     else if (r.key === 'krea2turboanime') tag = String(d.animeModel ?? 'redmix') === 'dedicated' ? '当前动漫默认' : '动漫备选'
