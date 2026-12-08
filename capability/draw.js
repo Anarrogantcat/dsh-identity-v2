@@ -194,7 +194,9 @@ export function branchFromText(text) {
 
 /** 画布预设：长边 2K（2048），按构图猜；说 1K/小图 降档 */
 // 「二采」触发词：说这几个词这一张就加 Steppe latent 2× + 小重绘（头发/织物纹理明显好，但慢 3 倍）
-export const TWO_STAGE_RE = /(二采|双采|二次采样|补细节|二遍|重绘一遍)/
+export const TWO_STAGE_RE = /(二采|双采|二次采样|补细节|二遍|重绘一遍|两遍)/
+/** 单次关掉二采：「不要二采」「这张单采」。 */
+export const TWO_STAGE_OFF_RE = /(不要二采|别二采|不用二采|取消二采|单采|一次采)/
 
 export const CANVAS = Object.freeze({
   portrait: { width: 1536, height: 2048, why: '竖图 2K' },
@@ -717,10 +719,14 @@ async function drawOnce(input = {}) {
   const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
   // 画布：二采会先在"一半画布"上采、再由 Steppe 2× 放大回来（减半由
   // capability/workflow.js 的 applyTwoStage 做，只在一处减半，避免叠两次）。
-  const twoStageAsk =
+  // 2026-12-08 18:35：默认打开（31s 反而比单采 43s 快，发丝锐度 +79%）；
+  // 参考图 / 图生图 / 双人不走二采（重绘会晃脸、双人模板不是单路潜伏）。
+  const twoStageWanted =
     input.twoStage !== undefined
       ? Boolean(input.twoStage)
       : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
+  const twoStageBranchOk = !['reference', 'img2img', 'double'].includes(String(resolved.branch || input.branch || ''))
+  const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
   if (twoStageAsk) {
     buildCanvas = { ...buildCanvas, why: `${canvas.why}（二采：半数画布 2× 放大回来）` }
@@ -1314,6 +1320,8 @@ export function selfTest() {
         characterStrength: 0.85,
         // 自检不写进仓库：落在系统临时目录，避免污染 storages/
         outDir: tmp,
+        // 默认开二采（2026-12-08 18:35 主人拍板）：自检按"默认就是开着"来验
+        twoStage: true,
       },
       privacy: { fileRoots: [tmp] },
     }
@@ -1591,15 +1599,38 @@ export function selfTest() {
       seed: 4242,
     })
     cases.push({ name: '给了模板就能直接出图', pass: tplDraw.ok === true, got: tplDraw.error })
+    // 单独再跑一次"单采"，验模板里的尺寸确实被画布盖掉（不受二采减半干扰）
+    let tplWf2 = null
+    await draw({
+      text: '画你唱歌',
+      cfg,
+      workflowTemplate: tpl,
+      client: {
+        baseUrl: 'http://fake',
+        run: async ({ workflow }) => {
+          tplWf2 = workflow
+          return { ok: true, data: { promptId: 'p8', files: [{ filename: 'u.png' }], primary: { filename: 'u.png' }, ms: 1 } }
+        },
+        fetchFile: async () => ({ ok: true, data: { filename: 'u.png', bytes: Buffer.from('png') } }),
+        queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+      },
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 4242,
+      twoStage: false,
+    })
+    const tplDraw2 = tplWf2
     cases.push({
       name: '模板提示词被换成用户那句',
       pass: submitted?.['4']?.inputs?.text?.includes('画你唱歌'),
       got: submitted?.['4']?.inputs?.text,
     })
     cases.push({
+      // 默认开二采时潜伏会减半（由 applyTwoStage 负责），这里只验"画布盖过模板"，
+      // 所以显式关掉二采看模板里写的尺寸被画布覆盖成目标画布。
       name: '模板尺寸被画布覆盖',
-      pass: submitted?.['6']?.inputs?.width === 1536 && submitted?.['6']?.inputs?.height === 2048,
-      got: `${submitted?.['6']?.inputs?.width}x${submitted?.['6']?.inputs?.height}`,
+      pass: tplDraw2?.['6']?.inputs?.width === 1536 && tplDraw2?.['6']?.inputs?.height === 2048,
+      got: `${tplDraw2?.['6']?.inputs?.width}x${tplDraw2?.['6']?.inputs?.height}`,
     })
     cases.push({ name: '种子按传入值写进采样器', pass: submitted?.['7']?.inputs?.seed === 4242, got: String(submitted?.['7']?.inputs?.seed) })
     cases.push({ name: '结果里带 seed 方便复现', pass: tplDraw.data?.seed === 4242 })
@@ -1656,11 +1687,62 @@ export function selfTest() {
       seed: 78,
     })
     cases.push({
-      name: '不说「二采」就保持单采原生画布',
+      name: '默认（twoStage=true）就自动二采',
       pass: plainDraw.ok === true &&
-        !Object.values(plainSubmit ?? {}).some((n) => n.class_type === 'SteppeUpscaleLatent') &&
-        plainSubmit?.['6']?.inputs?.width === 1536,
+        Object.values(plainSubmit ?? {}).some((n) => n.class_type === 'SteppeUpscaleLatent') &&
+        plainSubmit?.['6']?.inputs?.width === 768,
       got: `${plainSubmit?.['6']?.inputs?.width}x${plainSubmit?.['6']?.inputs?.height} twoStage=${JSON.stringify(plainDraw.data?.twoStage)}`,
+    })
+
+    let offSubmit = null
+    const offDraw = await draw({
+      text: '画个猫坐在窗台上，不要二采',
+      cfg,
+      workflowTemplate: tpl,
+      client: {
+        baseUrl: 'http://fake',
+        run: async ({ workflow }) => {
+          offSubmit = workflow
+          return { ok: true, data: { promptId: 'p6', files: [{ filename: 's.png' }], primary: { filename: 's.png' }, ms: 1 } }
+        },
+        fetchFile: async () => ({ ok: true, data: { filename: 's.png', bytes: Buffer.from('png') } }),
+        queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+      },
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 79,
+    })
+    cases.push({
+      name: '说「不要二采」这一张就单采',
+      pass: offDraw.ok === true &&
+        !Object.values(offSubmit ?? {}).some((n) => n.class_type === 'SteppeUpscaleLatent') &&
+        offSubmit?.['6']?.inputs?.width === 1536,
+      got: `${offSubmit?.['6']?.inputs?.width}x${offSubmit?.['6']?.inputs?.height}`,
+    })
+
+    const cfgOff = { ...cfg, draw: { ...cfg.draw, twoStage: false } }
+    let cfgOffSubmit = null
+    await draw({
+      text: '画个猫坐在窗台上',
+      cfg: cfgOff,
+      workflowTemplate: tpl,
+      client: {
+        baseUrl: 'http://fake',
+        run: async ({ workflow }) => {
+          cfgOffSubmit = workflow
+          return { ok: true, data: { promptId: 'p7', files: [{ filename: 't.png' }], primary: { filename: 't.png' }, ms: 1 } }
+        },
+        fetchFile: async () => ({ ok: true, data: { filename: 't.png', bytes: Buffer.from('png') } }),
+        queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+      },
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 80,
+    })
+    cases.push({
+      name: '关掉设置里的二采 → 单采原生画布',
+      pass: !Object.values(cfgOffSubmit ?? {}).some((n) => n.class_type === 'SteppeUpscaleLatent') && cfgOffSubmit?.['6']?.inputs?.width === 1536,
+      got: `${cfgOffSubmit?.['6']?.inputs?.width}x${cfgOffSubmit?.['6']?.inputs?.height}`,
     })
     cases.push({
       name: '注入报告带出来给审计',
