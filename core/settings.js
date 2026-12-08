@@ -220,6 +220,14 @@ export const SCHEMA = Object.freeze([
     maxItems: 20,
   },
   {
+    id: 'draw.guardWords',
+    group: 'draw',
+    type: 'list',
+    label: '正向约束词（替负向）',
+    hint: 'Krea2 CFG=1 时负向不起作用；把「要什么」写在这里，每张拼在提示词末尾。例：结构正确、双手自然、画面干净锐利',
+    maxItems: 20,
+  },
+  {
     id: 'draw.negative',
     group: 'draw',
     type: 'list',

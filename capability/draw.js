@@ -651,6 +651,7 @@ async function drawOnce(input = {}) {
     text: char.data.prompt,
     quality: d.quality ?? [],
     styleWords: d.styleWords ?? [],
+    guardWords: d.guardWords ?? [],
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
     negative: d.negative ?? [],

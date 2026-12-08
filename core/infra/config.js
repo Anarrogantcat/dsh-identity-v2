@@ -223,6 +223,10 @@ export const DEFAULTS = Object.freeze({
     // Krea2 不用 SD 时代的画质词（masterpiece/best quality 会把画面往 3D CG/塑料感推）。
     // 2026-12-08 主人问「为什么会有这种画质词」后默认清空；要加回就在设置里填。
     quality: [],
+    // 正向约束词：Krea2 三套模板都是 CFG=1，负向提示词不参与采样，
+    // 所以"别画成什么样"只能改写成"要画成什么样"。空=不加；例：
+    // ['肢体结构正确', '双手自然、五指分明', '画面干净锐利']
+    guardWords: [],
     styleWords: [],
     negative: [
       'worst quality',

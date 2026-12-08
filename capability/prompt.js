@@ -237,6 +237,8 @@ export function compose(input = {}) {
   const quality = (input.quality ?? []).filter(Boolean)
   const styleWords = (input.styleWords ?? []).filter(Boolean)
   const triggers = (input.triggers ?? []).filter(Boolean)
+  // 正向约束词：Krea2 全模板 CFG=1，负向提示词不生效，只能把"要什么"写进正向
+  const guardWords = (input.guardWords ?? []).filter(Boolean)
 
   // 去重（保留先出现的；权重高的位置不动）
   const seen = new Set()
@@ -252,7 +254,7 @@ export function compose(input = {}) {
   }
 
   // 主段落最先登记，避免后面的画质词把用户写的词挤掉
-  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers)]
+  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords)]
 
   const trimmed = trimByBudget(merged, {
     maxTokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
@@ -359,6 +361,27 @@ export function selfTest() {
   const c3 = compose({ text: '画你', negative: ['nsfw', 'lowres'] })
   cases.push({ name: 'negative 单独给', pass: c3.data.negative === 'nsfw, lowres' })
   cases.push({ name: 'negative 不混进正向', pass: !c3.data.prompt.includes('lowres') })
+
+  // 正向约束词（Krea2 CFG=1 时负向无效，只能把"要什么"写进正向）
+  const g1 = compose({
+    text: '画你，白衬衫',
+    styleWords: ['photo'],
+    guardWords: ['肢体结构正确', '双手自然'],
+  })
+  cases.push({
+    name: '约束词拼在正向末尾',
+    pass:
+      g1.data.prompt.endsWith('肢体结构正确, 双手自然') &&
+      g1.data.segments[0] === '画你' &&
+      g1.data.segments.indexOf('photo') < g1.data.segments.indexOf('肢体结构正确'),
+    got: g1.data.prompt,
+  })
+  const g2 = compose({ text: '画你', guardWords: ['肢体结构正确', '肢体结构正确'] })
+  cases.push({
+    name: '约束词去重',
+    pass: g2.data.segments.filter((s) => s === '肢体结构正确').length === 1,
+    got: g2.data.prompt,
+  })
 
   // 裁了必须警告（旧库静默截断）
   const longText = Array.from({ length: 200 }, (_, i) => `很长的一段描述${i}`).join(', ')
