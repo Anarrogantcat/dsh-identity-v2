@@ -269,6 +269,43 @@ export const CINEMATIC_NEGATIVE = [
  * 只在没指定底模（`input.mossModel` 没有、也没说 `#底模`）时生效，返回 `{model, why}`；
  * 规则里的 `model` 字段是「配置里哪一项」，支持 `animeModel` / `guofengModel` / `model` 三种引用。
  */
+/**
+ * 「一个人就画一个人」（2026-12-09 00:2x 主人问「两个人以上有没有办法」）：
+ * 没写双人/多人、但写了「一位/单人/一个人」时，给正向「单人构图」+ 反多人负向。
+ */
+export function singleSubjectOf(text = '') {
+  const s = String(text ?? '')
+  const multi = /(双人|两人|两个人|三个人|多人|一群|合影|她们|她们俩)/.test(s)
+  const single = /(一位|单人|一个人|只有一人|独自|孤身)/.test(s)
+  const on = single && !multi
+  return {
+    on,
+    positive: on ? '单人构图，画面里只有一个人，居中主体' : '',
+    negative: on
+      ? ['two people', 'multiple women', 'twin sisters', 'cloned face', 'duplicate person', 'extra person', 'crowd']
+      : [],
+  }
+}
+
+/**
+ * K2 分支推导（2026-12-09 01:5x 主人问「自动切换到底正常吗」后补齐）：
+ * - 动漫词 → anime（RedMix + masterpieces）
+ * - 国风词 → 也走 anime（K2 没有国风专用底模，插画出口最接近）
+ * - 出片/电影感 → fine（8 步 + 放大 + 4 步），别用 4 步草稿
+ * 返回 { branch, why }，branch 为空表示走配置默认。
+ */
+export function k2BranchOf(text = '') {
+  const s = String(text ?? '')
+  const base = branchFromText(s)
+  if (base) {
+    if (base === 'anime' && /(出片|电影感|海报感|封面感|MJ风格)/i.test(s)) return { branch: 'fast', why: '动漫+出片：仍走 fast 模板，风格条 + 成片提示词' }
+    return { branch: base, why: '关键词' }
+  }
+  if (/(出片|电影感|海报感|封面感|MJ风格|mj\s*风格|成片)/i.test(s)) return { branch: 'fine', why: '出片/电影感：升到 fine（8 步+放大+4 步）' }
+  if (/国风|古风|水墨|汉服|山水|国潮|宋制|唐制/.test(s)) return { branch: 'anime', why: '国风词：K2 无专用底模，走动漫插画出口' }
+  return { branch: '', why: '' }
+}
+
 export function routeMossModel(text, mossCfg = {}) {
   const s = String(text ?? '')
   const routes = Array.isArray(mossCfg.styleRoute) ? mossCfg.styleRoute : []
@@ -640,6 +677,7 @@ async function drawOnce(input = {}) {
           : (baseDraw.animeModel ?? 'redmix')),
   )
   if (branch === 'anime' && !baseDraw.workflowBranches?.anime && animeMode !== 'dedicated') branch = 'fast'
+
   const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
 
@@ -822,11 +860,19 @@ async function drawOnce(input = {}) {
     })
   }
 
+  // 「一个人就画一个人」（2026-12-09 00:2x）：没写双人/多人、但写了「一位/单人/一个人」时，
+  // K2 与 MOSS 共用同一套正向约束 + 反多人负向。
+  const single = singleSubjectOf(text)
+  const singleSubjectGuard = single.on
+  const singleSubjectNegative = single.negative
+
   // 「出片 / 电影感」：一句描述进来，按八段补全没说过的部分（构图/光/质感/镜头/调色/收尾）
   const cin = cinematicPlan(text, d)
-  const posText = cin.on
-    ? `${stripSizeTokens(char.data.prompt)}，${cin.extra.join('，')}`
-    : stripSizeTokens(char.data.prompt)
+  const posBase = stripSizeTokens(char.data.prompt)
+  const posText = [
+    cin.on ? `${posBase}，${cin.extra.join('，')}` : posBase,
+    single.positive,
+  ].filter(Boolean).join('，')
 
   const built = compose({
     // 尺寸副词（1K/2560x1440/16:9）只给 pickCanvas 用，不进正向提示词
@@ -841,7 +887,7 @@ async function drawOnce(input = {}) {
     ),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
-    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : [])],
+    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative],
     maxTokens: Number(d.maxTokens) || undefined,
   })
   if (!built.ok) {
@@ -897,6 +943,7 @@ async function drawOnce(input = {}) {
   }
 
   const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
+
   // 画布：二采会先在"一半画布"上采、再由 Steppe 2× 放大回来（减半由
   // capability/workflow.js 的 applyTwoStage 做，只在一处减半，避免叠两次）。
   // 2026-12-08 18:35：默认打开（31s 反而比单采 43s 快，发丝锐度 +79%）；
@@ -1597,6 +1644,30 @@ export function selfTest() {
     pass: filterGuardWords(guards, '这张不加约束').length === 0,
   })
 
+  // K2 分支推导（2026-12-09 01:5x 补齐：国风/出片/单人）
+  cases.push({
+    name: 'K2 分支：国风词走动漫出口、出片升 fine、双人和动漫不被抢',
+    pass:
+      k2BranchOf('国风水墨侠女').branch === 'anime' &&
+      k2BranchOf('出片，电影感').branch === 'fine' &&
+      k2BranchOf('双人拥抱').branch === 'duo' &&
+      k2BranchOf('画个动漫少女').branch === 'anime',
+    got: JSON.stringify([
+      k2BranchOf('国风水墨侠女').branch,
+      k2BranchOf('出片，电影感').branch,
+      k2BranchOf('双人拥抱').branch,
+      k2BranchOf('画个动漫少女').branch,
+    ]),
+  })
+  cases.push({
+    name: '单人约束：一位/单人 开，双人/两位 关',
+    pass:
+      singleSubjectOf('一位少女躺在床上').on === true &&
+      singleSubjectOf('单人照').on === true &&
+      singleSubjectOf('双人拥抱').on === false &&
+      singleSubjectOf('两位少女').on === false,
+    got: JSON.stringify([singleSubjectOf('一位少女躺在床上').on, singleSubjectOf('双人拥抱').on]),
+  })
   // 画布
   cases.push({
     name: '风景判横图',
