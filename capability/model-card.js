@@ -24,6 +24,7 @@ const CSS = `
   h1 .dot { width: 8px; height: 8px; border-radius: 50%; background: #f2c078; box-shadow: 0 0 0 3px #3a2f1e; }
   h1 .count { font-size: 12.5px; color: #f2c078; font-weight: 600; }
   .sub { font-size: 11.5px; color: #8fa3bf; margin: 0 0 14px; }
+  .card.active { border-color: #4a6a8a; box-shadow: inset 3px 0 0 #f2c078; }
   .card { background: #121a27; border: 1px solid #1e2a3c; border-radius: 12px; padding: 12px 15px; margin-bottom: 10px; }
   .head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
   .name { font-size: 13.5px; font-weight: 700; color: #e8eef7; }
@@ -42,7 +43,7 @@ const CSS = `
 
 export function buildHtml(rows = modelRows(), opts = {}) {
   const rowsHtml = rows.map((r) => `
-    <div class="card">
+    <div class="card${r.active ? ' active' : ''}">
       <div class="head">
         <span class="name">${esc(r.name)}</span>
         <span class="badge ${r.arch === 'SDXL' ? 'sdxl' : 'moss'}">${esc(r.arch)}</span>
@@ -60,7 +61,7 @@ export function buildHtml(rows = modelRows(), opts = {}) {
 
   return `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>
   <h1><span class="dot"></span>底模表 <span class="count">${rows.length} 个 · 本机实测</span></h1>
-  <p class="sub">说「用 <b>Dirty / SFT / BASE / MiaoMiao / JibMix / Yogi</b> 画」切换；参数是实测能出好图的那组，换底模要连参数一起换。</p>
+  <p class="sub">左边亮条 = 当前默认（引擎/底模以设置里的为准）；说「用 <b>Dirty / SFT / BASE / MiaoMiao / JibMix / Yogi</b> 画」切换，参数跟着底模走。</p>
   ${rowsHtml}
   <div class="foot"><span>发「#底模 表」出这张图；「#底模 改成 xxx」切当前底模（存进设置 draw.moss.model）</span><span>生成时间 ${esc(opts.stamp ?? '')}</span></div>
   </body></html>`

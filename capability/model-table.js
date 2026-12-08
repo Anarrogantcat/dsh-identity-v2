@@ -119,6 +119,7 @@ export const MODEL_NOTES = Object.freeze([
   },
   {
     key: 'yogi',
+    file: 'Realism By Stable Yogi Moss V2.0 INT8-ConvRot C92.safetensors（SDXL 模板）',
     name: 'Realism-By-Stable-Yogi V2.0',
     arch: 'SDXL',
     role: '熟龄 / 写实（另一支线）',
@@ -138,6 +139,25 @@ export function modelRows() {
   }))
 }
 
+/**
+ * 按当前配置给每行打「当前默认」标记。
+ * 为什么不能写死 tag：主人会在 K2/MOSS 之间切，表里两行都写「默认」会自相矛盾。
+ */
+export function decorateRows(cfg = {}) {
+  const d = cfg.draw ?? {}
+  const engine = String(d.engine ?? 'krea2')
+  const mossModel = String(d.moss?.model ?? 'dirty')
+  return modelRows().map((r) => {
+    let tag = r.tag
+    if (r.key === 'krea2redmix') tag = engine === 'krea2' ? '当前默认' : '备选'
+    else if (r.key === 'dirty') tag = engine === 'moss' && mossModel === 'dirty' ? '当前默认' : 'MOSS 默认'
+    else if (r.key === 'sft') tag = engine === 'moss' && mossModel === 'sft' ? '当前默认' : '动漫默认'
+    else if (typeof r.tag === 'string' && r.tag.startsWith('熟龄') && engine === 'moss' && mossModel === r.key) tag = '当前默认'
+    else if (r.tag === '默认') tag = '备选'
+    return { ...r, tag, active: tag === '当前默认' }
+  })
+}
+
 export function selfTest() {
   const cases = []
   const rows = modelRows()
@@ -145,5 +165,6 @@ export function selfTest() {
   cases.push({ name: '每个都有参数/耗时/结论', pass: rows.every((r) => r.params && r.speed && r.verdict && r.role) })
   cases.push({ name: 'MOSS 别名都能解析到文件名', pass: rows.filter((r) => r.arch === 'MOSS').every((r) => /\.safetensors$/.test(r.file)) })
   cases.push({ name: 'K2 行不误挂 MOSS 文件名', pass: rows.filter((r) => r.arch === 'K2').every((r) => !/\.safetensors$/.test(r.file)) })
+  cases.push({ name: '当前默认只有一行', pass: decorateRows({ draw: { engine: 'krea2' } }).filter((r) => r.active).length === 1 && decorateRows({ draw: { engine: 'moss', moss: { model: 'sft' } } }).filter((r) => r.active).length === 1 })
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

@@ -159,7 +159,8 @@ export function capabilityEntries() {
         // 「#底模 表」：把 7 个底模的定位/参数/耗时/结论渲染成图卡（2026-12-09 主人要）
         if (['表', '图', '清单', '列表', 'card'].includes(arg)) {
           const { renderModelCard } = await import('./model-card.js')
-          const card = await renderModelCard()
+          const { decorateRows } = await import('./model-table.js')
+          const card = await renderModelCard(decorateRows(cfg))
           if (card.ok) {
             return {
               ok: true,
