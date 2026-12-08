@@ -294,6 +294,22 @@ export function singleSubjectOf(text = '') {
  * - 出片/电影感 → fine（8 步 + 放大 + 4 步），别用 4 步草稿
  * 返回 { branch, why }，branch 为空表示走配置默认。
  */
+/**
+ * 结构风险：手部/肢体/遮挡/复杂姿势这类在 4 步草稿档里最容易糊成"多手多腿"。
+ * 2026-12-09 02:1x 主人报「K2 也出肢体异常」后加：命中就自动升档。
+ */
+export const K2_STRUCT_RISK_RE = /(双手|手指|手部|交叠|拥抱|抱住|牵|躺|趴|跪|蹲|抬腿|交叉腿|裸|裸露|纠缠|多部位|姿势|动作感)/
+
+/** 命中结构风险时，K2 草稿档升到 6 步、二采补 3 步（没命中就按配置来）。 */
+export function k2RiskStepsOf(text = '', d = {}) {
+  const risk = K2_STRUCT_RISK_RE.test(String(text ?? ''))
+  return {
+    risk,
+    steps: risk ? Math.max(Number(d.fastSteps ?? 4) || 4, 6) : undefined,
+    twoStageSteps: risk ? Math.max(Number(d.twoStageSteps ?? 2) || 2, 3) : Number(d.twoStageSteps) || 2,
+  }
+}
+
 export function k2BranchOf(text = '') {
   const s = String(text ?? '')
   const base = branchFromText(s)
@@ -1099,6 +1115,7 @@ async function drawOnce(input = {}) {
       }
       workflow.__report = { ...(workflow.__report || {}), inject: mossDetail }
     } else {
+      const riskPlan = k2RiskStepsOf(text, d)
       workflow = resolved.builder({
         prompt: built.data.prompt,
         negative: built.data.negative || (Array.isArray(d.negative) ? d.negative.join(', ') : d.negative),
@@ -1108,10 +1125,11 @@ async function drawOnce(input = {}) {
         arch: input.arch ?? d.arch ?? 'krea2',
         seed,
         cfg,
+        ...(riskPlan.steps && String(branch || '') === 'fast' ? { steps: riskPlan.steps } : {}),
         twoStage: twoStageAsk
           ? {
               denoise: Number(d.twoStageDenoise) || 0.15,
-              steps: Number(d.twoStageSteps) || 2,
+              steps: riskPlan.twoStageSteps,
               ...(typeof input.twoStage === 'object' && input.twoStage ? input.twoStage : {}),
             }
           : false,
@@ -1644,6 +1662,18 @@ export function selfTest() {
   cases.push({
     name: '说「不加约束」可整组关掉',
     pass: filterGuardWords(guards, '这张不加约束').length === 0,
+  })
+
+  // 结构风险自动升档（2026-12-09 02:1x）
+  cases.push({
+    name: '结构风险自动升档：手部/裸/躺 命中，普通风景不命中',
+    pass:
+      k2RiskStepsOf('双手交叠，手指修长').risk === true &&
+      k2RiskStepsOf('裸体躺在床上').risk === true &&
+      k2RiskStepsOf('雪山日出风景').risk === false &&
+      k2RiskStepsOf('双手交叠', { fastSteps: 4, twoStageSteps: 2 }).steps === 6 &&
+      k2RiskStepsOf('双手交叠', { fastSteps: 4, twoStageSteps: 2 }).twoStageSteps === 3,
+    got: JSON.stringify([k2RiskStepsOf('双手交叠').risk, k2RiskStepsOf('雪山日出风景').risk]),
   })
 
   // K2 分支推导（2026-12-09 01:5x 补齐：国风/出片/单人）
