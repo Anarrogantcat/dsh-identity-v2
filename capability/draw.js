@@ -32,7 +32,7 @@ import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
-import { buildMoss, mossHint, MOSS_DEFAULTS } from './moss.js'
+import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lora-catalog.js'
 import { diagnose, qualityHint } from './diagnose.js'
@@ -198,6 +198,14 @@ export function branchFromText(text) {
 export const TWO_STAGE_RE = /(二采|双采|二次采样|补细节|二遍|重绘一遍|两遍)/
 /** 单次关掉二采：「不要二采」「这张单采」。 */
 export const TWO_STAGE_OFF_RE = /(不要二采|别二采|不用二采|取消二采|单采|一次采)/
+/**
+ * MOSS 原生双采（2026-12-08 22:4x，抄主人给的 bili_poster 工作流）：
+ * 一采 latent → bicubic 1.5× → 从第 8 步接着采到 25 步 → 可选锐化。
+ * 与 K2 的 Steppe 二采是两条路：MOSS 是 flux2 latent，跨模型 translator 换不动，
+ * 只能在自己的 latent 空间里放大 + 二次采样。
+ */
+export const MULTI_RISK_RE = /(双人|多人|两个人|三个人|两人|拥抱|趴着|跪着|抬腿|翘腿|交叉腿|趴|跪|纠缠)/
+const MOSS_TWO_PASS_RE = /(moss\s*双采|moss\s*二采|双采一?张?|两遍采|二次采样)/
 
 /**
  * 这次走哪个出图引擎（2026-12-08 19:30 加 MOSS）：
@@ -256,6 +264,25 @@ export const CINEMATIC_NEGATIVE = [
 /**
  * @returns {{on:boolean, extra:string[], negative:string[], steps?:number, cfg?:number, scheduler?:string, refine?:boolean}}
  */
+/**
+ * 风格 → MOSS 底模 自动路由（2026-12-08 23:2x 主人要）。
+ * 只在没指定底模（`input.mossModel` 没有、也没说 `#底模`）时生效，返回 `{model, why}`；
+ * 规则里的 `model` 字段是「配置里哪一项」，支持 `animeModel` / `guofengModel` / `model` 三种引用。
+ */
+export function routeMossModel(text, mossCfg = {}) {
+  const s = String(text ?? '')
+  const routes = Array.isArray(mossCfg.styleRoute) ? mossCfg.styleRoute : []
+  for (const r of routes) {
+    const when = String(r?.when ?? '')
+    if (!when) continue
+    if (!new RegExp(when, 'i').test(s)) continue
+    const key = String(r.model ?? 'model')
+    const model = key === 'animeModel' ? mossCfg.animeModel : key === 'guofengModel' ? mossCfg.guofengModel : mossCfg.model
+    if (model) return { model: String(model), why: when }
+  }
+  return null
+}
+
 export function cinematicPlan(text, d = {}) {
   const s = String(text ?? '')
   const cin = d.cinematic ?? {}
@@ -902,23 +929,58 @@ async function drawOnce(input = {}) {
       const mossCfg = d.moss ?? {}
       const file = String(mossCfg.workflowFile ?? 'assets/comfyui/moss_base.json')
       const tpl = JSON.parse(await readFile(path.resolve(PKG_ROOT, file), 'utf8'))
-      const fast = mossFast(text, d, input)
+      const fastWanted = mossFast(text, d, input)
+      // MOSS 双采：说「双采/二采」或配置打开；双采必然走精档参数（8 步没有第 8 步可接）
+      // 成片档（cinematic）也自动走双采：主人 23:1x 定「成片档 188s 可接受」
+      const mossTwoPass = mossCfg.twoPass === true || MOSS_TWO_PASS_RE.test(text) || Boolean(cin && cin.on)
+      const route = input.mossModel ? null : routeMossModel(text, mossCfg)
+      const mossModel = input.mossModel ?? route?.model ?? mossCfg.model ?? MOSS_DEFAULTS.model
+      const mossLoras = Array.isArray(mossCfg.loras) && mossCfg.loras.length ? [...mossCfg.loras, ...autoLoras] : loraList
+      // DMD2 加速条只对训练过的底模有效（实测：挂在 OneObsession 上 8 步会退回写实/糊）→ 只对 fastModels 里的底模开快档
+      const fastModels = Array.isArray(mossCfg.fastModels) ? mossCfg.fastModels : []
+      const fastOk = !fastModels.length || fastModels.includes(String(mossModel))
+      // 多人/复杂动作/肢体纠缠在 8 步快档下最容易出多头多腿（2026-12-08 23:3x 主人反馈）→ 自动升精档
+      const riskMulti = MULTI_RISK_RE.test(text)
+      const fast = (mossTwoPass ? false : fastWanted) && fastOk && !riskMulti
+      // 双采：一采按目标尺寸 ÷ 放大倍率 起步（1536×2048 目标 → 一采 1024×1365，二段 1.5× 正好落回目标）
+      const tpScale = Number(mossCfg.twoPassScale ?? 1.5)
+      const pass1W = mossTwoPass ? Math.round(buildCanvas.width / tpScale / 8) * 8 : buildCanvas.width
+      const pass1H = mossTwoPass ? Math.round(buildCanvas.height / tpScale / 8) * 8 : buildCanvas.height
       const m = buildMoss(tpl, {
         prompt: built.data.prompt,
         negative: [
           ...(Array.isArray(d.negative) ? d.negative : built.data.negative ? [built.data.negative] : []),
           ...(Array.isArray(mossCfg.negative) ? mossCfg.negative : []),
         ].join(', '),
-        width: buildCanvas.width,
-        height: buildCanvas.height,
+        width: pass1W,
+        height: pass1H,
         seed,
-        model: input.mossModel ?? mossCfg.model ?? MOSS_DEFAULTS.model,
+        model: mossModel,
         fast,
-        steps: cin.on && !fast ? cin.steps : (input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)),
-        cfg: cin.on && !fast ? cin.cfg : (input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg)),
-        sampler: mossCfg[fast ? 'fastSampler' : 'fineSampler'],
-        scheduler: cin.on && !fast ? cin.scheduler : mossCfg[fast ? 'fastScheduler' : 'fineScheduler'],
+        steps: mossTwoPass
+          ? Number(mossCfg.twoPassSteps ?? 20)
+          : cin.on && !fast
+            ? cin.steps
+            : (input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)),
+        cfg: mossTwoPass
+          ? Number(mossCfg.twoPassCfg ?? 2.5)
+          : cin.on && !fast
+            ? cin.cfg
+            : (input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg)),
+        sampler: mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
+        scheduler: mossTwoPass
+          ? (mossCfg.twoPassScheduler ?? 'linear_quadratic')
+          : cin.on && !fast
+            ? cin.scheduler
+            : mossCfg[fast ? 'fastScheduler' : 'fineScheduler'],
         dmd2: mossCfg.dmd2 === false ? false : mossCfg.dmd2 ?? MOSS_DEFAULTS.dmd2,
+        // MOSS 也吃设置里的默认组 + 提示词规则命中的条（flux2 架构）：
+        // 只滤掉明确不是 flux2/未知的（SD1.5 那类挂了会崩），DMD2 由链尾单独接。
+        loras: mossLoras.filter((l) => {
+          const e = catEntries.find((x) => x?.name === l.name) ?? {}
+          const arch = String(e.arch ?? '').toLowerCase()
+          return !arch || arch === 'krea2' || arch === 'flux2' || arch === 'moss'
+        }),
         style: mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style,
         slg: mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg,
       })
@@ -926,7 +988,24 @@ async function drawOnce(input = {}) {
         return { ok: false, stage: 'workflow', code: 'not_configured', error: m.error, data: { prompt: built.data.prompt, canvas } }
       }
       workflow = m.workflow
-      workflow.__report = { ...(workflow.__report || {}), inject: { engine: 'moss', ...m.detail } }
+      const mossDetail = { engine: 'moss', ...m.detail }
+      if (mossTwoPass) {
+        const sp = applyMossSecondPass(workflow, {
+          scale: tpScale,
+          startAtStep: Number(mossCfg.twoPassStart ?? 8),
+          steps: Number(mossCfg.twoPassSteps ?? 20),
+          cfg: Number(mossCfg.twoPassCfg ?? 2.5),
+          sampler: mossCfg.twoPassSampler ?? 'euler',
+          scheduler: mossCfg.twoPassScheduler ?? 'linear_quadratic',
+          sharpen: mossCfg.sharpen ?? false,
+          seed: randomSeed(),
+        })
+        if (!sp.ok) {
+          return { ok: false, stage: 'workflow', code: 'not_configured', error: `MOSS 双采接不上：${sp.reason}`, data: { prompt: built.data.prompt, canvas } }
+        }
+        mossDetail.twoPass = { scale: sp.scale, startAtStep: sp.startAt, steps: sp.steps, sharpen: Boolean(sp.sharpenId), firstPass: `${pass1W}x${pass1H}` }
+      }
+      workflow.__report = { ...(workflow.__report || {}), inject: mossDetail }
     } else {
       workflow = resolved.builder({
         prompt: built.data.prompt,
@@ -990,7 +1069,7 @@ async function drawOnce(input = {}) {
       onDefer: input.onDefer,
       // 把 client 交给排队层，让它先问一句 /queue 再决定收不收
       client,
-      run: () => client.run({ workflow, timeoutMs: Number(d.timeoutMs) || undefined }),
+      run: () => client.run({ workflow, timeoutMs: workflow.__report?.inject?.twoPass ? 900_000 : Number(d.timeoutMs) || undefined }),
     })
   } catch (err) {
     return { ok: false, stage: 'run', code: 'error', error: `出图失败：${err?.message ?? err}` }
@@ -2368,7 +2447,62 @@ export function selfTest() {
         /RealisticSnapshotKrea2V2/.test(rg['20'].inputs.lora_name),
     })
 
+    // MOSS 原生双采：一采 latent → bicubic 1.5× → 从第 8 步接回 25 步
+    const mTpl = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'm.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'c.safetensors', type: 'moss_image' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'v.safetensors' } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { text: 'p', clip: ['2', 0] } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: 'n', clip: ['2', 0] } },
+      '6': { class_type: 'EmptyFlux2LatentImage', inputs: { width: 832, height: 1216, batch_size: 1 } },
+      '7': {
+        class_type: 'KSampler',
+        inputs: { seed: 1, steps: 25, cfg: 2.5, sampler_name: 'heunpp2', scheduler: 'linear_quadratic', denoise: 1, model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0] },
+      },
+      '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+      '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'x' } },
+    }
+    const mwf = structuredClone(mTpl)
+    const tp = applyMossSecondPass(mwf, { startAtStep: 8, steps: 25, scale: 1.5, seed: 3 })
+    const wf2 = tp.ok ? mwf : null
+    const pass2 = wf2 ? Object.values(wf2).find((n) => n.class_type === 'KSamplerAdvanced') : null
+    cases.push({
+      name: 'MOSS 双采：latent 1.5× bicubic + 从第 8 步接到 25 步（同模型链、不加噪改构图）',
+      pass: Boolean(
+        pass2 &&
+          pass2.inputs.start_at_step === 8 &&
+          pass2.inputs.end_at_step === 25 &&
+          pass2.inputs.model[0] === '1' &&
+          Object.values(wf2).some((n) => n.class_type === 'LatentUpscaleBy' && n.inputs.scale_by === 1.5 && n.inputs.upscale_method === 'bicubic'),
+      ),
+      got: JSON.stringify(pass2?.inputs ?? {}).slice(0, 160),
+    })
+    cases.push({
+      name: 'MOSS 双采：解码节点改接二采，SaveImage 仍指同一个解码（可选锐化时才插节点）',
+      pass: Boolean(wf2 && wf2['8'].inputs.samples[0] === tp.pass2Id && !tp.sharpenId),
+    })
+
+    // 风格 → 底模 自动路由（2026-12-08 23:2x 主人要「自动切换」）
+    const routeCfg = { model: 'dirty', animeModel: 'base', guofengModel: 'sft', styleRoute: [
+      { when: '动漫|二次元|动画|插图|轻小说|漫画', model: 'animeModel' },
+      { when: '国风|古风|水墨|汉服|山水|国潮|宋制|唐制', model: 'guofengModel' },
+      { when: '写实|照片|真人|实拍|摄影|cos|COS', model: 'model' },
+    ] }
+    cases.push({ name: 'routeMossModel：说动漫 → OneObsession-BASE', pass: routeMossModel('画个动漫少女', routeCfg)?.model === 'base' })
+    cases.push({ name: 'routeMossModel：说国风水墨 → OneObsession-SFT', pass: routeMossModel('国风水墨山水', routeCfg)?.model === 'sft' })
+    cases.push({ name: 'routeMossModel：说写实照片 → Dirty（默认写实档）', pass: routeMossModel('写实照片 一位少女', routeCfg)?.model === 'dirty' })
+    cases.push({ name: 'routeMossModel：没风格词就不乱猜（返回 null，用 moss.model）', pass: routeMossModel('一只白猫坐在窗台', routeCfg) === null })
+
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
 }
+
+
+
+
+
+
+
+
+
 

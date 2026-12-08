@@ -45,6 +45,8 @@ export const COMMANDS = Object.freeze([
   { name: '定妆', alias: ['定妆图', '记住脸', '锁脸'], usage: '#定妆 林月｜#定妆 列表｜#定妆 林月 清空｜#定妆 清空（她的脸）', desc: '锁角色脸：之后画这个名字（或「这个角色」）都自动带参考图' },
   { name: '取消', alias: ['cancel'], usage: '#取消｜#取消 全部', desc: '撤掉还排着的出图（全部只给主人）' },
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
+  { name: '底模', alias: ['model'], usage: '#底模｜#底模 jib ｜#底模 redmix', desc: '看/切底模（MOSS: dirty/sft/base/miao/jib/yogi；K2: redmix）' },
+  { name: '引擎', alias: ['engine'], usage: '#引擎 moss｜#引擎 k2', desc: '切换生图引擎（也可以一次请求里说「用 MOSS 画」）' },
 
   // ---- 语音 ----
   { name: '语音', alias: ['voice'], usage: '#语音 <内容>', desc: '把一句话用语音发出来' },
@@ -299,6 +301,11 @@ export async function dispatch(req = {}) {
     // ---- LoRA 清单 / 叠加 ----
     case 'lora':
       return runLora(p.args, req)
+
+    // ---- 引擎 / 底模（只给主人改，问了才给看）----
+    case '底模':
+    case '引擎':
+      return runCapability(p.name, p.args, req)
 
     // ---- 群管理 / 互动 / 名册 ----
     case '撤回':

@@ -142,6 +142,69 @@ export function capabilityEntries() {
       },
     },
     {
+      id: '底模',
+      provider: 'comfyui',
+      desc: '看/切底模：#底模 列出引擎与底模；#底模 jib|sft|base|miao|dirty|yogi 切 MOSS 底模；#引擎 moss|k2 切引擎',
+      async run({ cfg, params }) {
+        const { MOSS_MODELS } = await import('./moss.js')
+        const { saveConfig } = await import('../core/infra/config.js')
+        const d = cfg.draw ?? {}
+        const cur = String(d.engine ?? 'krea2')
+        const mossKey = String(d.moss?.model ?? 'dirty')
+        const arg = String(params?.text ?? '')
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)[0]
+        const k2Only = ['redmix', 'muse', 'krea2', 'k2']
+        if (arg && (MOSS_MODELS[arg] || k2Only.includes(arg))) {
+          if (k2Only.includes(arg)) {
+            const r = await saveConfig({ draw: { engine: 'krea2' } })
+            return {
+              ok: r?.ok !== false,
+              data: {
+                say: `好，引擎切到 Krea2（模板固定 RedMix fp8；想换 K2 底模要改模板，跟我说具体哪条）。`,
+              },
+            }
+          }
+          await saveConfig({ draw: { engine: 'moss', moss: { model: arg } } })
+          return { ok: true, data: { say: `好，MOSS 底模换成「${arg}」：${MOSS_MODELS[arg]}` } }
+        }
+        const mark = (k) => (k === mossKey ? ' ✔' : '')
+        const lines = [
+          `引擎：${cur === 'moss' ? 'MOSS（默认）' : 'Krea2'}　切引擎：#引擎 moss 或 #引擎 k2`,
+          'MOSS 底模（#底模 <名字> 切换）：',
+          `  dirty${mark('dirty')} 写实、层次好`,
+          `  sft${mark('sft')} 动漫半写实（插画感最好）`,
+          `  base${mark('base')} 纯二次元、线条干净`,
+          `  miao${mark('miao')} 动漫（平涂大眼）`,
+          `  jib${mark('jib')} 写实最强（JibMix fp8）`,
+          `  yogi${mark('yogi')} 二次元干净（偏老）`,
+          'Krea2（#底模 redmix 切回去）：',
+          `  redmix${cur === 'krea2' ? ' ✔' : ''} 写实（模板固定）`,
+          'LoRA 不用手挂：说到「柔光/电影感/写实/忧郁/胸/臀」等词会自动挂对应条（#lora 看本机清单）。',
+        ]
+        return { ok: true, data: { say: lines.join('\n') } }
+      },
+    },
+    {
+      id: '引擎',
+      provider: 'comfyui',
+      desc: '切换生图引擎：#引擎 moss / #引擎 k2（也可以在一次请求里说「用 MOSS 画」）',
+      async run({ params }) {
+        const { saveConfig } = await import('../core/infra/config.js')
+        const a = String(params?.text ?? '')
+          .trim()
+          .toLowerCase()
+        if (!a) return { ok: true, data: { say: '用法：#引擎 moss 或 #引擎 k2' } }
+        const moss = /^moss|蘑菇|^m$/.test(a)
+        const k2 = /^k2|krea|^k$/.test(a)
+        if (!moss && !k2) return { ok: false, error: '只认 moss / k2（#引擎 moss / #引擎 k2）' }
+        await saveConfig({ draw: { engine: moss ? 'moss' : 'krea2' } })
+        return { ok: true, data: { say: moss ? '好，默认引擎切到 MOSS。' : '好，默认引擎切到 Krea2。' } }
+      },
+    },
+
+    {
       id: '定妆',
       provider: 'comfyui',
       desc: '锁角色脸（每人一个脸库）：#定妆 林月（带图或取最近一张）→ 之后画林月/画这个角色都带上它；#定妆 列表；#定妆 林月 清空',

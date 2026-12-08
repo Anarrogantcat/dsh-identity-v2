@@ -9,7 +9,7 @@
  * - 快档 8 步 + DMD2 LoRA（必须 LoraLoaderBypassModelOnly，合并进 bf16 会被舍入吃掉）：22s
  * - 精档 25 步 er_sde + Mystic 风格条：47s
  */
-import { build, analyze } from './workflow.js'
+import { build, analyze, randomSeed } from './workflow.js'
 
 /** 连线引用长什么样：["4", 0]（workflow.js 里同名函数没有导出，这里按同口径判断）。 */
 const isLink = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
@@ -18,7 +18,12 @@ const isLink = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'str
 export const MOSS_MODELS = Object.freeze({
   dirty: 'Dirty-MossV2.safetensors',
   sft: 'OneObsession_MOSS_SFT_v1-BF16.safetensors',
+  base: 'OneObsession_MOSS_BASE_v1-BF16.safetensors',
   miao: 'MiaoMiao Harem _MOSS_1.1_FP16.safetensors',
+  // 2026-12-08 22:00 主人新装的三个：JibMix（写实最强）、Yogi（二次元干净但偏老）
+  jib: 'Jib_Mix_Moss_V3_B_00001-fp8.safetensors',
+  jibbf: 'Jib_Mix_Moss_V3_B_00001_.safetensors',
+  yogi: 'Realism By Stable Yogi Moss V2.0 INT8-ConvRot C92.safetensors',
 })
 
 export const MOSS_DEFAULTS = Object.freeze({
@@ -43,6 +48,9 @@ export function mossHint(text = '') {
   if (/用?\s*moody\s*画|moody\s*底模/i.test(s)) return 'dirty'
   if (/用?\s*dirty\s*画|dirty\s*底模/i.test(s)) return 'dirty'
   if (/用?\s*sft\s*画/i.test(s)) return 'sft'
+  if (/用?\s*base\s*画|oneobsession\s*base/i.test(s)) return 'base'
+  if (/用?\s*jib\s*画|jibmix|jib\s*mix/i.test(s)) return 'jib'
+  if (/用?\s*yogi\s*画|写实\s*蘑菇?|yogi\s*蘑菇?/i.test(s)) return 'yogi'
   if (/用?\s*miao\s*画|秒秒|喵喵/i.test(s)) return 'miao'
   return null
 }
@@ -79,6 +87,19 @@ export function applyModelChain(wf, opts = {}) {
   let model = ins.model
   const added = []
 
+  // 提示词/设置里带来的额外 LoRA（draw.loras.defaults + loraRules 命中的）：
+  // MOSS 也是 flux2 架构，K2 系条能混挂；但 DMD2 必须最后落，否则 8 步会被打散。
+  const extras = Array.isArray(opts.loras) ? opts.loras : []
+  for (const l of extras) {
+    if (!l?.name) continue
+    const id = idOf('lx')
+    wf[id] = {
+      class_type: 'LoraLoaderBypassModelOnly',
+      inputs: { model, lora_name: String(l.name), strength_model: Number(l.strength ?? 0.6) },
+    }
+    model = [id, 0]
+    added.push(`lora:${l.name}`)
+  }
   if (opts.dmd2) {
     const id = idOf('ml')
     wf[id] = {
@@ -115,6 +136,93 @@ export function applyModelChain(wf, opts = {}) {
 }
 
 /**
+ * MOSS 原生双采：一采的 latent 用 bicubic 放大 scale 倍，再从第 startAtStep 步
+ * 接着采到 steps（同一个 MOSS 模型链，不加噪改构图，只补细节）。
+ *
+ * 抄的是 bili_poster 那张工作流（2026-12-08 主人给的 1796727260276.json）：
+ * 一采 25 步 cfg2.5 heunpp2/linear_quadratic → LatentUpscaleBy 1.5 → 二采
+ * KSamplerAdvanced start_at_step 8 → ImageSmartSharpen+ → SaveImage。
+ * 好处：不用 latent translator（MOSS 是 flux2 latent，跨模型换不动），
+ * 放大和细化都在 MOSS 自己的 latent 空间里做。
+ */
+export function applyMossSecondPass(wf, opts = {}) {
+  const info = analyze(wf)
+  const samplerId = (info.samplers ?? [])[0]
+  if (!samplerId) return { ok: false, reason: '没有采样器' }
+  const ins = wf[samplerId].inputs
+  const keys = Object.keys(wf)
+  const decodeId = keys.find(
+    (k) => wf[k].class_type === 'VAEDecode' && String(wf[k].inputs?.samples?.[0] ?? '') === String(samplerId),
+  )
+  if (!decodeId) return { ok: false, reason: '找不到主解码节点' }
+  const saveId = keys.find(
+    (k) => wf[k].class_type === 'SaveImage' && String(wf[k].inputs?.images?.[0] ?? '') === String(decodeId),
+  )
+
+  const steps = Math.max(2, Math.round(Number(opts.steps ?? ins.steps ?? 25) || 25))
+  const startAt = Math.min(steps - 1, Math.max(0, Math.round(Number(opts.startAtStep ?? 8) || 8)))
+  const used = new Set(keys)
+  const idOf = (prefix) => {
+    for (let n = 1; ; n++) {
+      const id = `${prefix}${n}`
+      if (!used.has(id)) {
+        used.add(id)
+        return id
+      }
+    }
+  }
+  const upId = idOf('mu')
+  const pass2Id = idOf('mp')
+
+  wf[upId] = {
+    class_type: 'LatentUpscaleBy',
+    inputs: {
+      samples: [samplerId, 0],
+      upscale_method: String(opts.upscaleMethod ?? 'bicubic'),
+      scale_by: Number(opts.scale ?? 1.5),
+    },
+  }
+  wf[pass2Id] = {
+    class_type: 'KSamplerAdvanced',
+    inputs: {
+      add_noise: 'enable',
+      noise_seed: Number.isFinite(Number(opts.seed)) ? Number(opts.seed) : randomSeed(),
+      steps,
+      cfg: Number(opts.cfg ?? ins.cfg ?? 2.5),
+      sampler_name: String(opts.sampler ?? ins.sampler_name ?? 'euler'),
+      scheduler: String(opts.scheduler ?? ins.scheduler ?? 'simple'),
+      start_at_step: startAt,
+      end_at_step: steps,
+      return_with_leftover_noise: 'disable',
+      model: ins.model,
+      positive: ins.positive,
+      negative: ins.negative,
+      latent_image: [upId, 0],
+    },
+  }
+  wf[decodeId].inputs.samples = [pass2Id, 0]
+
+  // 可选锐化：ImageSmartSharpen+（主人那张工作流 sharpen 5 / noise_radius 7 / preserve_edges 0.75）
+  let sharpenId = null
+  if (opts.sharpen) {
+    const s = typeof opts.sharpen === 'object' ? opts.sharpen : {}
+    sharpenId = idOf('ms')
+    wf[sharpenId] = {
+      class_type: 'ImageSmartSharpen+',
+      inputs: {
+        image: [decodeId, 0],
+        sharpen: Number(s.sharpen ?? 5),
+        noise_radius: Number(s.noise_radius ?? 7),
+        preserve_edges: Number(s.preserve_edges ?? 0.75),
+        ratio: Number(s.ratio ?? 0.5),
+      },
+    }
+    if (saveId) wf[saveId].inputs.images = [sharpenId, 0]
+  }
+  return { ok: true, upId, pass2Id, sharpenId, steps, startAt, scale: Number(opts.scale ?? 1.5) }
+}
+
+/**
  * 造一张 MOSS 工作流。
  * @param {object} template assets/comfyui/moss_base.json
  * @param {object} o {prompt,negative,width,height,seed,model,fast,style,slg,steps,cfg,sampler,scheduler}
@@ -147,6 +255,7 @@ export function buildMoss(template, o = {}) {
   wf[samplerId].inputs.scheduler = scheduler
 
   const chain = applyModelChain(wf, {
+    loras: Array.isArray(o.loras) ? o.loras : [],
     dmd2: fast ? o.dmd2 ?? MOSS_DEFAULTS.dmd2 : null,
     style,
     slg: o.slg !== false && MOSS_DEFAULTS.slg !== false,

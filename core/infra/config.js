@@ -259,7 +259,13 @@ export const DEFAULTS = Object.freeze({
     // K2 不删——说「用 RedMix 画」或把这里改回 'krea2' 就切回去。
     engine: 'moss',
     moss: {
-      model: 'moody',
+      // 2026-12-08 23:1x 主人定：写实默认 Dirty-MossV2（出人更年轻、中文审美稳）；
+      // JibMix-FP8 留作 #底模 jib（写实照更"照片"，但默认 prompt 下人物偏成熟）。
+      model: 'dirty',
+      // 动漫/二次元默认 OneObsession-BASE（纯二次元、无排版字；MiaoMiao 会自带日式标题文字）。
+      animeModel: 'base',
+      // 国风/古风/水墨默认 OneObsession-SFT（实测国风海报感最强）。
+      guofengModel: 'sft',
       // 快档：8 步 + DMD2 加速条 + 跳过引导层（真机 10s）；精档：25 步 er_sde + 风格条（45s）
       fast: true,
       fastSteps: 8,
@@ -272,7 +278,37 @@ export const DEFAULTS = Object.freeze({
       fineScheduler: 'simple',
       // DMD2 必须用 bypass 加载器合并（普通 LoraLoader 合进 bf16 会被舍入吃掉，8 步就糊）
       dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
-      // 精档风格条：主人实测 Mystic 0.7 的质感/氛围最好
+      // MOSS 自己的默认 LoRA 组：2026-12-08 23:2x 主人问「默认启用了哪些」后精简。
+      // K2 那 7 条里 photoreal/bodyFIT/breast_size 对 MOSS 没什么用、还会加"塑料"，
+      // MOSS 只留细节条 + 拒绝词削减条；提示词规则命中的（电影感/柔光/写实…）照常叠加。
+      loras: [
+        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1 },
+        { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1 },
+      ],
+      /**
+       * 风格 → 底模 自动路由（2026-12-08 23:2x 主人要）。
+       * 只在「没说 #底模 / 没传 mossModel」时生效；`#画状态` 会写本次为什么选了它。
+       */
+      styleRoute: [
+        { when: '动漫|二次元|动画|插图|轻小说|漫画', model: 'animeModel' },
+        { when: '国风|古风|水墨|汉服|汉服|山水|国潮|宋制|唐制', model: 'guofengModel' },
+        { when: '写实|照片|真人|实拍|摄影|cos|COS', model: 'model' },
+      ],
+      /**
+       * DMD2 加速条只对训练过的底模有效：`Dirty-MossV2` 挂它 8 步就是成片，
+       * 挂在 OneObsession / JibMix 上会退回写实甚至发糊（2026-12-08 23:2x 实测）。
+       * 所以只有在这张名单里的底模才走快档，其余自动用精档 25 步。
+       */
+      fastModels: ['Dirty-MossV2.safetensors'],
+      // 成片档：latent 1.5× 二采（1536×2048 目标 → 一采 1024×1366）。188s 实测。
+      twoPass: false,
+      twoPassScale: 1.5,
+      twoPassStart: 8,
+      twoPassSteps: 20,
+      twoPassCfg: 2.5,
+      twoPassSampler: 'euler',
+      twoPassScheduler: 'linear_quadratic',
+      // 精档风格条：主人实测 Mystic 0.7 的质感/氛围最好（快档会自动跳过风格条）
       style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
       // MOSS 官方模板就带 SkipLayerGuidanceDiTSimple（单层 22 层、0-50%），K2 那边没有
       slg: true,
@@ -280,7 +316,31 @@ export const DEFAULTS = Object.freeze({
        * 额外负向词，只给 MOSS 用（K2 是 CFG=1，负向不参与采样，见 guardWords）。
        * 注意：**快档 CFG=1.0 时负向同样不生效**，只有精档（2.5）或调高 fastCfg 才吃。
        */
-      negative: ['bad hands', 'extra fingers', 'fused fingers', 'doll', 'plastic skin'],
+      negative: [
+        'bad hands',
+        'extra fingers',
+        'fused fingers',
+        'doll',
+        'plastic skin',
+        // 多长肢体/结构崩坏（2026-12-08 23:3x 主人看测试说"多出肢体有点多"后补）。
+        // 只在精档/成片档（cfg 2.5）生效；快档 cfg 1 时负向不参与采样。
+        'extra limbs',
+        'extra arms',
+        'extra legs',
+        'three legs',
+        'three arms',
+        'missing limbs',
+        'deformed limbs',
+        'fused limbs',
+        'bad anatomy',
+        'bad proportions',
+        'multiple heads',
+        'extra feet',
+        'extra hands',
+        'mutated hands',
+        'long neck',
+        'duplicate body parts',
+      ],
       workflowFile: 'assets/comfyui/moss_base.json',
     },
     // 提示词。225 token（≈900 字）实测会在 >900 字时裁掉末尾细节；
@@ -379,6 +439,12 @@ export const DEFAULTS = Object.freeze({
       { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
       { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
       { when: '胸围|大胸|胸部尺寸', lora: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.3 },
+      // 风格类（2026-12-08 晚补）：说到才挂，不进默认组 —— 默认组只留写实那几条。
+      { when: '电影感|胶片|film|柯达|富士', lora: '电影胶片-TJFilmStyleKrea2_V2.safetensors', strength: 0.9 },
+      { when: '柔光|通透|海报|广告', lora: 'krea2-Cc-MJ-影视柔光.safetensors', strength: 0.6 },
+      { when: '写实|真实|照片|实拍|真人感', lora: 'realism_engine_krea2_v3.1.safetensors', strength: 0.5 },
+      { when: '忧郁|冷调|清冷|氛围', lora: 'Krea_2_zidiusArt_Melancholy.safetensors', strength: 0.5 },
+      { when: '深色|反差|质感|暗调', lora: 'moss_image_color_depth_control.safetensors', strength: 0.6 },
       // 角色 / COS 类：说到名字才挂（2026-12-08 主人要「cos lora 不止 aha」）。
       // 角色族互斥，已有角色（画你/锁脸）时自动补的那条让位，见 draw.js draw.autoLora/draw.loraDrop。
       { when: '阿哈|\\bAha\\b', lora: '阿哈 COS（崩铁）', strength: 0.9 },
