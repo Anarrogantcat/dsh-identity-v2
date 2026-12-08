@@ -221,6 +221,10 @@ export async function unitSelfTest() {
   const tight = p.results.find((x) => x.budget === 400)
   all = line(p.ok, 'persona 底线在各档预算下都完整', `400 字时 used=${tight?.used}`) && all
 
+  const { selfTest: drawRecentSelfTest } = await import('../core/drawRecent.js')
+  const dr = drawRecentSelfTest()
+  all = line(dr.ok, `重画记忆 ${dr.count} 条（会话隔离/6 小时过期/空描述不覆盖）`) && all
+
   const f = createFakeChannel({ channel: 'probe' })
   const ev = f.feed('你好', { groupId: '123', who: 'u1' })
   all = line(Boolean(ev?.scope === 'group:123'), '假通道能算 scope', ev?.scope)

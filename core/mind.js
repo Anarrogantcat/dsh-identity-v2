@@ -23,6 +23,7 @@ import * as bond from './bond.js'
 import * as stance from './stance.js'
 import * as people from './people.js'
 import * as thinking from './thinking.js'
+import { rememberDraw, redrawSpec, isRedrawAsk } from './drawRecent.js'
 import * as catchphrase from './catchphrase.js'
 import * as values from './values.js'
 import * as experience from './experience.js'
@@ -434,6 +435,9 @@ async function runDraw(ev, opts = {}) {
 
   // 成功：记一笔，回一句带图的回复
   const d = r.data ?? {}
+  // 「画得不行，重画一张」不用让用户再把提示词说一遍：记下这次的原话，
+  // 重画/再来一张走同一条链路。只记内存，见 core/drawRecent.js。
+  rememberDraw(ev.scope, { text: ev.text, target: opts.target })
   void audit('draw.ok', {
     scope: ev.scope,
     scene,
@@ -734,6 +738,27 @@ async function handleInner(raw, opts = {}) {
           return { ok: true, data: out.ok ? out.data : null }
         }
       }
+    }
+
+    // 3.4b) 重画：上一张不满意，说一句就重画，不用再发提示词。
+    //       取这个会话最近一次画图请求（6 小时内），换新 seed 重跑同一条链路。
+    const lastDraw = redrawSpec(ev.scope, ev.text)
+    if (lastDraw) {
+      return replyDrawInBackground(
+        { ...ev, text: lastDraw.text },
+        {
+          cfg,
+          at,
+          target: lastDraw.target === 'none' ? undefined : lastDraw.target,
+          draw: opts.draw ?? impl.draw,
+          deliver: opts.deliver,
+          count: countOf(ev.text),
+        },
+      )
+    }
+    if (isRedrawAsk(ev.text)) {
+      const none = makeReply({ text: '还没画过什么呢。先说一句想画什么？' })
+      return { ok: true, data: none.ok ? none.data : null }
     }
 
     const d = isDrawRequest(ev.text)

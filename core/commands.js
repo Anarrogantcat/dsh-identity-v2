@@ -11,6 +11,7 @@
 import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.js'
 import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
 import { sceneOf } from './event.js'
+import { recallDraw } from './drawRecent.js'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -37,6 +38,7 @@ export const COMMANDS = Object.freeze([
 
   // ---- 画图 ----
   { name: '画', alias: ['draw'], usage: '#画 <描述>', desc: '让她画一张' },
+  { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
   { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
@@ -261,6 +263,16 @@ export async function dispatch(req = {}) {
     case '语音':
     case '说话':
       return runCapability(p.name, p.args, req)
+
+    // ---- 重画：复用这个会话最近一次画图请求的原话 ----
+    case '重画': {
+      const last = recallDraw(ev.scope)
+      if (!last) {
+        return { handled: true, ok: false, code: 'no_recent_draw', say: '还没画过什么呢。先用 #画 说一句想画什么。' }
+      }
+      const extra = String(p.args ?? '').trim()
+      return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req)
+    }
 
     // ---- 定妆（她的脸）：全局资产，只给主人改 ----
     case '定妆': {
@@ -719,6 +731,13 @@ export async function selfTest() {
   {
     const r = await dispatch({ ev: { text: '#状态' }, cfg: { roles: { owners: ['a'] }, scope: { groups: ['1'], dmUsers: [] } } })
     c('状态能报出数量', r.ok === true && /群白名单：1/.test(r.say), r.say)
+  }
+
+  // ---- 重画：没画过就给提示（真画的那条不在这里跑，免得测试依赖 ComfyUI）----
+  {
+    const r = await dispatch({ ev: { text: '#重画', scope: 'g-none' }, cfg: {} })
+    c('#重画 没画过时给提示', r.ok === false && /还没画过/.test(r.say ?? ''), r.say)
+    c('帮助里有重画', /#重画/.test(helpText()))
   }
 
   // ---- 定妆只给主人 ----
