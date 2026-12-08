@@ -994,7 +994,7 @@ async function drawOnce(input = {}) {
       const animePresetOn = asMossFile(mossModel) === asMossFile(animeModelRef)
       const animePreset = animePresetOn ? mossCfg.animePreset ?? MOSS_DEFAULTS.animePreset : null
       // K2 专用 LoRA 名（MOSS 底模挂上去要么无效要么串味）：2026-12-09 00:5x
-      const MOSS_BAD_LORA = /(RealisticSnapshotKrea2|photoreal|天魔|风情|TextFusion|bodyFIT|breast_size_v2|ass_v2|breasts-view-from-behind|zoom_|detail_slider|masterpieces|TIANMO|TIANYU)/i
+      const MOSS_BAD_LORA = /(RealisticSnapshotKrea2|photoreal|天魔|风情|TextFusion|bodyFIT|breast_size_v2|ass_v2|breasts-view-from-behind|zoom_|detail_slider|masterpieces|TIANMO|TIANYU|Anything2Real|Krea2_-|Krea2-Cc|电影胶片|MJ-影视|xzKrea2|Krea2Muse)/i
       const baseMossLoras = Array.isArray(mossCfg.loras) && mossCfg.loras.length ? mossCfg.loras : MOSS_DEFAULTS.loras
       const mossLoras = (Array.isArray(baseMossLoras) && baseMossLoras.length ? [...baseMossLoras, ...autoLoras] : [])
         .filter((l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')))

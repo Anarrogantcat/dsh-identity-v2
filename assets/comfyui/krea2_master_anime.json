@@ -2,7 +2,7 @@
   "1": {
     "class_type": "UNETLoader",
     "inputs": {
-      "unet_name": "Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors",
+      "unet_name": "krea2_turbo_anime_fp8_e4m3.safetensors",
       "weight_dtype": "default"
     }
   },
