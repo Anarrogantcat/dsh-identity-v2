@@ -146,7 +146,9 @@ export async function generate(req = {}) {
       model: fb.model || req.model,
     })
   }
-  const authMessage = '我的模型令牌过期了（401 鉴权失败），去 DSH 里重新登录一下，或者换一条通道再叫我'
+  const shortErr = (x) => String(x ?? '').replace(/\s+/g, ' ').slice(0, 90)
+  const authMessage = (err) =>
+    `我的模型令牌过期了（401 鉴权失败），去 DSH 里重新登录一下，或者换一条通道再叫我（通道 ${req.provider ?? cfg?.llm?.provider ?? '?'} 报：${shortErr(err)}）`
 
   // runTask 的返回形状是 { ran, ms, result } 或 { ran, ms, error }，
   // 不是 { ok, data }。按 ok/data 读会永远拿到 undefined（踩过）。
@@ -162,7 +164,7 @@ export async function generate(req = {}) {
     if (!isTimeout && fbReady && looksAuth(out.error)) return retryWithFallback(out.error)
     const code = isTimeout ? 'timeout' : 'error'
     void audit('llm.call', { ok: false, effort: e.effort, reason: code, error: out.error, ms, eventClass: 'decision' })
-    return { ok: false, code, error: looksAuth(out.error) ? authMessage : out.error }
+    return { ok: false, code, error: looksAuth(out.error) ? authMessage(out.error) : out.error }
   }
 
   // 通道自己分类的失败：原样带出 code，不许一律压成 empty。
@@ -174,7 +176,7 @@ export async function generate(req = {}) {
     return {
       ok: false,
       code: looksAuth(out.result.error) ? 'auth' : code,
-      error: looksAuth(out.result.error) ? authMessage : String(out.result.error ?? '模型通道报错'),
+      error: looksAuth(out.result.error) ? authMessage(out.result.error) : String(out.result.error ?? '模型通道报错'),
     }
   }
 
