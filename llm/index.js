@@ -117,7 +117,7 @@ export async function generate(req = {}) {
         purpose: req.purpose ?? (scene || 'chat'),
         sessionId: req.sessionId,
         model: req.model ?? cfg?.llm?.model,
-        provider: cfg?.llm?.provider,
+        provider: req.provider ?? cfg?.llm?.provider,
       })
       // 通道自己已经分类过失败（quota / timeout / busy / empty）。
       // 这里**不 throw**：runTask 只把异常变成字符串，err.code 会丢，
@@ -128,6 +128,25 @@ export async function generate(req = {}) {
   )
 
   const ms = Date.now() - started
+
+  // 2026-12-09 03:1x：主人连着遇到 CodeArts(dsh-codearts) 令牌过期 → 401 invalid token，
+  // 插件把原生报错直接甩进群聊、还按超时重试。这里统一收口：
+  //   1. 认得出是「令牌/鉴权」问题 → code='auth'，错误文案翻成人话；
+  //   2. 配了 llm.fallback（备用通道）就自动换一次，不让整轮失败。
+  const fb = cfg?.llm?.fallback ?? {}
+  const fbProvider = String(req.provider ?? '').trim()
+  const fbReady = Boolean(fb.provider || fb.model) && !req.__retried && (fb.provider || '') !== fbProvider
+  const looksAuth = (text) => /401|invalid[_ ]token|unauthorized|令牌|鉴权|auth/i.test(String(text ?? ''))
+  const retryWithFallback = async (why) => {
+    void audit('llm.call', { ok: false, reason: 'auth-fallback', error: why, eventClass: 'decision' })
+    return generate({
+      ...req,
+      __retried: true,
+      provider: fb.provider || req.provider,
+      model: fb.model || req.model,
+    })
+  }
+  const authMessage = '我的模型令牌过期了（401 鉴权失败），去 DSH 里重新登录一下，或者换一条通道再叫我'
 
   // runTask 的返回形状是 { ran, ms, result } 或 { ran, ms, error }，
   // 不是 { ok, data }。按 ok/data 读会永远拿到 undefined（踩过）。
@@ -140,17 +159,23 @@ export async function generate(req = {}) {
     // 超时是「这一轮没来得及」，不是「模型坏了」：把 code 区分出来，
     // 否则 mind 的 25 秒预算超时会被记成 error，面板上永远看不出是超时。
     const isTimeout = /超时|timeout/i.test(String(out.error))
+    if (!isTimeout && fbReady && looksAuth(out.error)) return retryWithFallback(out.error)
     const code = isTimeout ? 'timeout' : 'error'
     void audit('llm.call', { ok: false, effort: e.effort, reason: code, error: out.error, ms, eventClass: 'decision' })
-    return { ok: false, code, error: out.error }
+    return { ok: false, code, error: looksAuth(out.error) ? authMessage : out.error }
   }
 
   // 通道自己分类的失败：原样带出 code，不许一律压成 empty。
   // （quota 压成 empty，表现就是「余额不足」被当成「她很冷淡」）
   if (out.result && out.result.ok === false) {
     const code = String(out.result.code ?? 'error')
+    if (fbReady && looksAuth(out.result.error)) return retryWithFallback(out.result.error)
     void audit('llm.call', { ok: false, effort: e.effort, reason: code, error: out.result.error, ms, eventClass: 'decision' })
-    return { ok: false, code, error: String(out.result.error ?? '模型通道报错') }
+    return {
+      ok: false,
+      code: looksAuth(out.result.error) ? 'auth' : code,
+      error: looksAuth(out.result.error) ? authMessage : String(out.result.error ?? '模型通道报错'),
+    }
   }
 
   const text = pickText(out.result)
