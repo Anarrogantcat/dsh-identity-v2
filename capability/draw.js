@@ -84,9 +84,13 @@ export function pickCharacter(text, characters, who = '') {
   }
   if (best) return { name: String(best.name), path: String(best.path), owner: String(best.owner ?? '') }
   if (!ROLE_PRONOUNS.test(s)) return null
-  // 最近锁的那个：at 越大越近，没 at 的按数组顺序（后加的算近）
-  const recent = [...list].sort((a, b) => (Number(b.at ?? 0) - Number(a.at ?? 0)) || 0)[0]
-  return recent ? { name: String(recent.name), path: String(recent.path) } : null
+  // 指代词：先认「自己锁的最近一个」，没有才回落到公共角色（2026-12-09 收）
+  // 为什么：主人在公共库锁过林月之后，群友说「画这个角色」会被公共的抢走；
+  // 自己的脸应该优先——公共只是兜底。
+  const rank = (a, b) => (Number(b.at ?? 0) - Number(a.at ?? 0)) || 0
+  const mine = list.filter((c) => String(c.owner ?? '') === me).sort(rank)[0]
+  const recent = mine ?? [...list].sort(rank)[0]
+  return recent ? { name: String(recent.name), path: String(recent.path), owner: String(recent.owner ?? '') } : null
 }
 
 /**
@@ -2662,6 +2666,18 @@ export function selfTest() {
     cases.push({ name: 'routeMossModel：说写实照片 → Dirty（默认写实档）', pass: routeMossModel('写实照片 一位少女', routeCfg)?.model === 'dirty' })
     cases.push({ name: 'routeMossModel：没风格词就不乱猜（返回 null，用 moss.model）', pass: routeMossModel('一只白猫坐在窗台', routeCfg) === null })
 
+    // 指代词优先自己的角色（公共只兜底）2026-12-09
+    cases.push({
+      name: '指代词优先自己的角色，公共只兜底',
+      pass: (() => {
+        const list = [
+          { name: '林月', path: 'a.png', owner: '', at: 900 },
+          { name: '小南', path: 'b.png', owner: '10001', at: 100 },
+        ]
+        return pickCharacter('画这个角色', list, '10001')?.name === '小南' &&
+          pickCharacter('画这个角色', list, '10002')?.name === '林月'
+      })(),
+    })
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
 }
