@@ -218,6 +218,14 @@ export const DEFAULTS = Object.freeze({
     characterLoraZimage: '',
     characterTrigger: 'deepseek',
     characterStrength: 1.0,
+    // 「二采」：Steppe latent 2× 上采样 + 2 步 0.15 小重绘。
+    // 2026-12-08 18:20 主人转述视频配方：Krea2 的头发必须 latent 上采样 + 二采才不出问题。
+    // 实测（同一句提示词，`.tmp/probe-out/double/`）：发丝局部拉普拉斯
+    // 单采 35.13 → 二采 62.72（+79%），edge_density 4.46% → 7.35%。
+    // 代价 43s → ~130s，所以默认关；单次说「二采/补细节」也会这一张打开。
+    twoStage: false,
+    twoStageDenoise: 0.15,
+    twoStageSteps: 2,
     // 提示词。225 token（≈900 字）实测会在 >900 字时裁掉末尾细节；
     // 600 token（≈2400 字）同样 31s 出图、细节全保（2026-12-08 13:05 实测）。
     maxTokens: 600,

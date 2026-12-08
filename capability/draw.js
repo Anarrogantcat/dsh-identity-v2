@@ -193,6 +193,9 @@ export function branchFromText(text) {
 }
 
 /** 画布预设：长边 2K（2048），按构图猜；说 1K/小图 降档 */
+// 「二采」触发词：说这几个词这一张就加 Steppe latent 2× + 小重绘（头发/织物纹理明显好，但慢 3 倍）
+export const TWO_STAGE_RE = /(二采|双采|二次采样|补细节|二遍|重绘一遍)/
+
 export const CANVAS = Object.freeze({
   portrait: { width: 1536, height: 2048, why: '竖图 2K' },
   closeup: { width: 1536, height: 2048, why: '特写 2K' },
@@ -712,12 +715,21 @@ async function drawOnce(input = {}) {
   }
 
   const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
-  // 精修分支自带 1.5 倍潜伏放大：底图按目标 2K 反推，别出 3K 巨图
+  // 画布：二采会先在"一半画布"上采、再由 Steppe 2× 放大回来（减半由
+  // capability/workflow.js 的 applyTwoStage 做，只在一处减半，避免叠两次）。
+  const twoStageAsk =
+    input.twoStage !== undefined
+      ? Boolean(input.twoStage)
+      : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
   let buildCanvas = canvas
-  if ((resolved.branch || '') === 'fine' && Math.max(canvas.width, canvas.height) > 1500) {
-    const k = 1365 / Math.max(canvas.width, canvas.height)
+  if (twoStageAsk) {
+    buildCanvas = { ...buildCanvas, why: `${canvas.why}（二采：半数画布 2× 放大回来）` }
+  }
+  // 精修分支自带 1.5 倍潜伏放大：底图按目标 2K 反推，别出 3K 巨图
+  if ((resolved.branch || '') === 'fine' && Math.max(buildCanvas.width, buildCanvas.height) > 1500) {
+    const k = 1365 / Math.max(buildCanvas.width, buildCanvas.height)
     const r = (n) => Math.max(256, Math.round((n * k) / 32) * 32)
-    buildCanvas = { ...canvas, width: r(canvas.width), height: r(canvas.height), why: canvas.why + '（底图，放大后 2K）' }
+    buildCanvas = { ...buildCanvas, width: r(buildCanvas.width), height: r(buildCanvas.height), why: buildCanvas.why + '（底图，放大后 2K）' }
   }
   // 模板槽位里该关掉的：被禁用的（Detailer 那种）+ 动漫分支让位的写实条。
   // 其余槽位（例如动漫模板自带的 Flat_anime 风格条）保留 —— 关掉会让画风跑偏。
@@ -736,6 +748,13 @@ async function drawOnce(input = {}) {
       arch: input.arch ?? d.arch ?? 'krea2',
       seed,
       cfg,
+      twoStage: twoStageAsk
+        ? {
+            denoise: Number(d.twoStageDenoise) || 0.15,
+            steps: Number(d.twoStageSteps) || 2,
+            ...(typeof input.twoStage === 'object' && input.twoStage ? input.twoStage : {}),
+          }
+        : false,
     })
   } catch (err) {
     return { ok: false, stage: 'workflow', code: 'error', error: `工作流构造失败：${err?.message ?? err}` }
@@ -902,6 +921,8 @@ async function drawOnce(input = {}) {
       // 工作流注入了什么、跳过了什么，一起带出去给审计看。
       // 「画出来不像她」这种问题全靠这个查。
       inject,
+      // 二采（Steppe 2× + 小重绘）开了没有、参数是什么
+      twoStage: inject?.twoStage ?? null,
     },
   }
 }
@@ -1582,6 +1603,65 @@ export function selfTest() {
     })
     cases.push({ name: '种子按传入值写进采样器', pass: submitted?.['7']?.inputs?.seed === 4242, got: String(submitted?.['7']?.inputs?.seed) })
     cases.push({ name: '结果里带 seed 方便复现', pass: tplDraw.data?.seed === 4242 })
+
+    /* ---- 6b 二采触发：「二采/补细节」这一张走 Steppe 2× + 小重绘（主人 12-08 配方） ---- */
+    let tsSubmit = null
+    const tsClient = {
+      baseUrl: 'http://fake',
+      run: async ({ workflow }) => {
+        tsSubmit = workflow
+        return { ok: true, data: { promptId: 'p4', files: [{ filename: 'q.png' }], primary: { filename: 'q.png' }, ms: 1 } }
+      },
+      fetchFile: async () => ({ ok: true, data: { filename: 'q.png', bytes: Buffer.from('png') } }),
+      queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+    }
+    const tsDraw = await draw({
+      text: '二采 画个猫坐在窗台上',
+      cfg,
+      workflowTemplate: tpl,
+      client: tsClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 77,
+    })
+    const tsTypes = Object.values(tsSubmit ?? {}).map((n) => n.class_type)
+    cases.push({
+      name: '说「二采」就注入 Steppe 上采样',
+      pass: tsDraw.ok === true && tsTypes.includes('SteppeLoadUpscaler') && tsTypes.includes('SteppeUpscaleLatent'),
+      got: tsTypes.join(','),
+    })
+    cases.push({
+      name: '二采时第一段画布减半（最终靠 2× 放大回来）',
+      pass: tsSubmit?.['6']?.inputs?.width === 768 && tsSubmit?.['6']?.inputs?.height === 1024,
+      got: `${tsSubmit?.['6']?.inputs?.width}x${tsSubmit?.['6']?.inputs?.height}`,
+    })
+    cases.push({ name: '二采降噪 0.15 / 2 步写进第二段', pass: tsDraw.data?.twoStage?.denoise === 0.15 && tsDraw.data?.twoStage?.steps === 2, got: JSON.stringify(tsDraw.data?.twoStage ?? {}) })
+
+    let plainSubmit = null
+    const plainDraw = await draw({
+      text: '画个猫坐在窗台上',
+      cfg,
+      workflowTemplate: tpl,
+      client: {
+        baseUrl: 'http://fake',
+        run: async ({ workflow }) => {
+          plainSubmit = workflow
+          return { ok: true, data: { promptId: 'p5', files: [{ filename: 'r.png' }], primary: { filename: 'r.png' }, ms: 1 } }
+        },
+        fetchFile: async () => ({ ok: true, data: { filename: 'r.png', bytes: Buffer.from('png') } }),
+        queueState: async () => ({ ok: true, data: { running: 0, pending: 0 } }),
+      },
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+      seed: 78,
+    })
+    cases.push({
+      name: '不说「二采」就保持单采原生画布',
+      pass: plainDraw.ok === true &&
+        !Object.values(plainSubmit ?? {}).some((n) => n.class_type === 'SteppeUpscaleLatent') &&
+        plainSubmit?.['6']?.inputs?.width === 1536,
+      got: `${plainSubmit?.['6']?.inputs?.width}x${plainSubmit?.['6']?.inputs?.height} twoStage=${JSON.stringify(plainDraw.data?.twoStage)}`,
+    })
     cases.push({
       name: '注入报告带出来给审计',
       pass: Boolean(tplDraw.data?.inject?.applied?.length),

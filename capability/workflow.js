@@ -74,6 +74,8 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'LoraLoader', 'LoraLoaderModelOnly', 'Power Lora Loader (rgthree)',
   // Krea2 五分支用的自定义节点
   'ModelAttentionBackend', 'LatentUpscaleBy',
+  // 2026-12-08 18:20 主人给的 Krea2 头发药方：Steppe latent 上采样 + 二采小重绘
+  'SteppeLoadUpscaler', 'SteppeUpscaleLatent', 'SteppeUpscaleLatentAdvanced',
   'ApplyKrea2NegPiP',
   'Krea2TwoCharacterComposer',
   'Krea2ElementFramingV1Canvas', 'Krea2ElementFramingV1Prompt', 'Krea2ElementJSONExportV1',
@@ -663,6 +665,18 @@ export function build(template, values = {}) {
     }
   }
 
+  /* --- 二采：Steppe latent 2× + 小重绘（2026-12-08 18:20 主人给的头发药方） --- */
+  let twoStage = null
+  if (values.twoStage) {
+    const r = applyTwoStage(wf, analyze(wf), values.twoStage === true ? {} : values.twoStage)
+    if (r.ok) {
+      applied.push('two-stage')
+      twoStage = r.detail
+    } else {
+      skipped.push('two-stage')
+    }
+  }
+
   // 交出去之前自己再看一遍：注入之后结构必须仍然完整。
   // 这一步能抓住「插节点把线接断了」这类错误 —— 否则要到 ComfyUI 那才报，
   // 而 ComfyUI 的报错只说某个节点缺输入，指不回是这里。
@@ -686,7 +700,121 @@ export function build(template, values = {}) {
       loraStrategy: (info.roles.lora ?? []).length ? 'existing' : loras.length ? (templateLoras.kept.length ? 'template-slots' : 'inserted') : 'none',
       templateLoras,
       loraCount: loras.length,
+      twoStage,
     },
+  }
+}
+
+/**
+ * 「二采」：Steppe latent 2× 上采样 + 小重绘。
+ *
+ * 2026-12-08 18:20 主人转述视频配方（原话）：
+ *   「krea2必须latent上采样加二采头发才没问题……装个steppe节点上采样，
+ *     然后接个二采，两步降噪0.15左右进行小幅度重绘，细节毫无瑕疵」
+ *
+ * 为什么单采不行：Krea2 的头发是"一片面"上糊出来的，4 步蒸馏 + 1024 画布下
+ * 发丝只有轮廓没有分层（实测 hair_laplacian 35.13）。先在**一半画布**上采，
+ * 再用 Steppe（Krea2 与 Wan2.1 共用 VAE 空间）把潜伏放大 2×，最后用 2 步、
+ * denoise≈0.15 的小重绘把发丝/织物纹理补出来：实测 62.72（+79%），
+ * edge_density 4.46% → 7.35%，肉眼就是"发丝根根分明"。
+ *
+ * 代价：43s → ~130s。所以默认关，配置 `draw.twoStage` 打开，或单次说「二采」。
+ *
+ * @param {object} wf 工作流（就地改）
+ * @param {object} info analyze(wf) 的结果
+ * @param {object} [opts] { model?, denoise?, steps? }
+ * @returns {{ok:boolean, reason?:string, detail?:object}}
+ */
+export const TWO_STAGE_DEFAULTS = Object.freeze({
+  model: 'steppe_wan_2_1_200M_1step.safetensors',
+  denoise: 0.15,
+  steps: 2,
+})
+
+export function applyTwoStage(wf, info, opts = {}) {
+  const model = String(opts.model ?? TWO_STAGE_DEFAULTS.model)
+  const denoise = Number.isFinite(Number(opts.denoise)) ? Number(opts.denoise) : TWO_STAGE_DEFAULTS.denoise
+  const steps = Math.max(1, Math.round(Number(opts.steps ?? TWO_STAGE_DEFAULTS.steps) || TWO_STAGE_DEFAULTS.steps))
+
+  const latentId = info?.latent?.id
+  if (!latentId) return { ok: false, reason: '没有空潜伏节点' }
+  const samplerId = (info.samplers ?? []).find((sid) => {
+    const li = wf[sid]?.inputs?.latent_image
+    return isLink(li) && String(li[0]) === String(latentId)
+  })
+  if (!samplerId) return { ok: false, reason: '找不到主采样器' }
+
+  const first = wf[samplerId].inputs
+  const lat = wf[latentId].inputs
+  const w = Math.max(128, Math.round((Number(lat.width) || 1024) / 2))
+  const h = Math.max(128, Math.round((Number(lat.height) || 1024) / 2))
+  lat.width = Math.round(w / 8) * 8
+  lat.height = Math.round(h / 8) * 8
+
+  // 新节点 id 不能撞：模板里是数字串，这里用 t1/t2/t3
+  const used = new Set(Object.keys(wf))
+  const idOf = () => {
+    for (let n = 1; ; n++) {
+      const id = `t${n}`
+      if (!used.has(id)) {
+        used.add(id)
+        return id
+      }
+    }
+  }
+  const loadId = idOf()
+  const upId = idOf()
+  const sampId = idOf()
+
+  wf[loadId] = {
+    class_type: 'SteppeLoadUpscaler',
+    inputs: { model_name: model, dtype: 'auto', compile: false },
+  }
+  wf[upId] = {
+    class_type: 'SteppeUpscaleLatent',
+    inputs: {
+      upscaler: [loadId, 0],
+      latent: [samplerId, 0],
+      spatial: true,
+      temporal: false,
+      hff: -1,
+      guidance: 1,
+      steps: 0,
+      seed: 0,
+    },
+  }
+  wf[sampId] = {
+    class_type: 'KSampler',
+    inputs: {
+      model: first.model,
+      positive: first.positive,
+      negative: first.negative,
+      latent_image: [upId, 0],
+      seed: Number(first.seed) || 0,
+      steps,
+      cfg: Number(first.cfg) || 1,
+      sampler_name: first.sampler_name ?? 'euler_ancestral',
+      scheduler: first.scheduler ?? 'beta',
+      denoise,
+    },
+  }
+
+  // 第一段的产物不再直接给解码：把吃 samplerId 输出的节点改接第二段
+  let rewired = 0
+  for (const [id, node] of Object.entries(wf)) {
+    if (id === sampId || id === upId || !node?.inputs) continue
+    for (const [k, v] of Object.entries(node.inputs)) {
+      if (isLink(v) && String(v[0]) === String(samplerId)) {
+        node.inputs[k] = [sampId, 0]
+        rewired += 1
+      }
+    }
+  }
+  if (!rewired) return { ok: false, reason: '第一段采样没有下游可接' }
+
+  return {
+    ok: true,
+    detail: { model, denoise, steps, latentWidth: lat.width, latentHeight: lat.height },
   }
 }
 
@@ -712,6 +840,7 @@ export function createBuilder(template, defaults = {}) {
       vaeName: ctx.vaeName ?? defaults.vaeName,
       steps: ctx.steps ?? defaults.steps,
       cfg: ctx.cfg ?? defaults.cfg,
+      twoStage: ctx.twoStage ?? defaults.twoStage,
     })
     if (!r.ok) throw new Error(r.error)
     // 把注入报告挂在工作流上，方便上层把它塞进审计
@@ -901,6 +1030,20 @@ export function selfTest() {
   const vb = build(vaeTpl, { prompt: 'p', vaeName: 'sharp_vae_plus_bf16.safetensors' })
   push('vaeName 写到 VAELoader', vb.workflow['3'].inputs.vae_name === 'sharp_vae_plus_bf16.safetensors', JSON.stringify(vb.workflow['3'].inputs))
   push('报告里记了 vae 生效', vb.report.applied.includes('vae'), JSON.stringify(vb.report.applied))
+
+  /* --- 6d 二采：Steppe latent 2× + 小重绘（2026-12-08 18:20 主人给的头发药方） --- */
+  const ts = build(tinyWf(), { prompt: 'p', width: 1024, height: 1536, twoStage: { denoise: 0.15, steps: 2 } })
+  const tsWf = ts.workflow
+  const stLoad = Object.values(tsWf).find((n) => n.class_type === 'SteppeLoadUpscaler')
+  const stUp = Object.values(tsWf).find((n) => n.class_type === 'SteppeUpscaleLatent')
+  const stSamp = Object.values(tsWf).find((n) => n.class_type === 'KSampler' && n.inputs?.denoise === 0.15)
+  push('二采：注入了 Steppe 上采样', Boolean(stLoad && stUp), String(Boolean(stLoad && stUp)))
+  push('二采：报告里记了 two-stage', (ts.report.applied ?? []).includes('two-stage') && ts.report.twoStage?.denoise === 0.15, JSON.stringify(ts.report.twoStage))
+  push('二采：第一段画布减半', tsWf['6'].inputs.width === 512 && tsWf['6'].inputs.height === 768, `${tsWf['6'].inputs.width}x${tsWf['6'].inputs.height}`)
+  push('二采：第二段 2 步 0.15 小重绘', stSamp?.inputs?.steps === 2 && stSamp?.inputs?.denoise === 0.15, JSON.stringify(stSamp?.inputs ?? {}).slice(0, 80))
+  const stSampId = Object.keys(tsWf).find((k) => tsWf[k] === stSamp)
+  push('二采：解码改接第二段', tsWf['8'].inputs.samples[0] === stSampId, JSON.stringify(tsWf['8'].inputs.samples))
+  push('二采：注入后结构仍完整', ts.ok === true && ts.report.problems.length === 0, (ts.report.problems ?? []).join(';'))
 
 
   /* --- 7 多个采样器（先快后精）一起改种子 --- */
