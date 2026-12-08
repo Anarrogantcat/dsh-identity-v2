@@ -302,7 +302,9 @@ export function k2BranchOf(text = '') {
     return { branch: base, why: '关键词' }
   }
   if (/(出片|电影感|海报感|封面感|MJ风格|mj\s*风格|成片)/i.test(s)) return { branch: 'fine', why: '出片/电影感：升到 fine（8 步+放大+4 步）' }
-  if (/国风|古风|水墨|汉服|山水|国潮|宋制|唐制/.test(s)) return { branch: 'anime', why: '国风词：K2 无专用底模，走动漫插画出口' }
+  if (/国风|古风|水墨|汉服|山水|国潮|宋制|唐制|旗袍/.test(s)) {
+    return { branch: '', why: '国风词：走写实分支 + Krea2_Anything2RealCharacters-V3 lora（0.8）' }
+  }
   return { branch: '', why: '' }
 }
 
@@ -1646,14 +1648,14 @@ export function selfTest() {
 
   // K2 分支推导（2026-12-09 01:5x 补齐：国风/出片/单人）
   cases.push({
-    name: 'K2 分支：国风词走动漫出口、出片升 fine、双人和动漫不被抢',
+    name: 'K2 分支：国风走写实+lora、出片升 fine、双人和动漫不被抢',
     pass:
-      k2BranchOf('国风水墨侠女').branch === 'anime' &&
+      k2BranchOf('国风水墨侠女').branch === '' &&
       k2BranchOf('出片，电影感').branch === 'fine' &&
       k2BranchOf('双人拥抱').branch === 'duo' &&
       k2BranchOf('画个动漫少女').branch === 'anime',
     got: JSON.stringify([
-      k2BranchOf('国风水墨侠女').branch,
+      k2BranchOf('国风水墨侠女').branch || 'default',
       k2BranchOf('出片，电影感').branch,
       k2BranchOf('双人拥抱').branch,
       k2BranchOf('画个动漫少女').branch,
