@@ -176,13 +176,13 @@ export async function relationOf({ who, scope, cfg, memory } = {}) {
 
 /** 失败 stage → 给用户的一句话（方案 §7.2 对照表） */
 const DRAW_FAIL_LINE = {
-  input: '想画什么？',
-  gate: '现在不画图。',
+  input: '想画什么呀？',
+  gate: '本鱼这会儿不画图哦。',
   workflow: '生图没配好（缺少工作流模板），这事得让主人看一眼。',
-  client: '连不上出图的地方，ComfyUI 大概没开。',
-  queue: '这会儿排不上，等会再画。',
-  comfy: '出图那边报错了。',
-  run: '出图的时候出岔子了。',
+  client: '呜，连不上出图的地方，ComfyUI 大概没开。',
+  queue: '这会儿排不上啦，等会儿再画？',
+  comfy: '出图那边报错了，呜。',
+  run: '画到一半出岔子了。',
 }
 
 /* ---------------- 画前询问（主人 2026-12-08 定） ---------------- */
@@ -190,7 +190,7 @@ const DRAW_FAIL_LINE = {
 const drawAsk = new Map()
 const ASK_TTL_MS = 120 * 1000
 const SPEC_RE = /(\d\s*k|小图|草图|草稿|标清|高清|精修|细画|快跑|优质|高质量|张数|抽卡|画\s*[1-3]\s*张|[1-3]\s*张|种子\s*\d+)/i
-const ASK_LINE = '想画什么？说清：尺寸 1K/2K、快跑还是精修、几张（1-3）。说清了我就画。'
+const ASK_LINE = '想画什么呀？说清：1K 还是 2K、快跑还是精修、几张（1-3）。说清了本鱼就开画。'
 
 function askKeyOf(ev) {
   return `${ev?.scope ?? ''}|${ev?.who ?? ''}`
@@ -256,7 +256,7 @@ async function replyDrawInBackground(ev, opts = {}) {
     // 2026-12-08 06:44 主人问「数量会根据排队数量更新吗」：
     // 数字是**排进来那一刻**的快照，不会随队伍滚动刷新（刷屏又慢）；
     // 轮到时报的是「前面都画完了」，不再报一个过时数字。
-    const text = `轮到你了，这就画。`
+    const text = `轮到本鱼啦，这就画。`
     deliver(text)
   }
   /**
@@ -269,7 +269,7 @@ async function replyDrawInBackground(ev, opts = {}) {
     const reason = String(info?.reason ?? '')
     if (!reason.endsWith('-queued')) return // 只报「排上了」，纯 defer（没排）走别的文案
     const ahead = Number(info?.ahead) || 0
-    deliver(ahead > 0 ? `排上了，前面还有 ${ahead} 张，轮到你就画。` : `排上了，这就画。`)
+    deliver(ahead > 0 ? `排上啦，前面还有 ${ahead} 张，轮到本鱼就画。` : `排上啦，这就画。`)
   }
   function deliver(text) {
     if (typeof opts.deliver !== 'function') {
@@ -343,8 +343,8 @@ async function replyDrawInBackground(ev, opts = {}) {
 
   // 2026-12-09 主人嫌机械：同一句话反复出现像机器人。这里改成小随机
   const quickPool = count > 1
-    ? [`行，${count} 张，稍等。`, `${count} 张，这就画。`, `好，${count} 张，画着。`]
-    : ['好，我去画。', '行，这就画。', '画着，稍等。']
+    ? [`行，${count} 张，本鱼慢慢画。`, `${count} 张是吧，画着。`, `哼，${count} 张，捯饬起来了。`]
+    : ['好，本鱼去画。', '行，这就画。', '画着，等本鱼一会儿。']
   const quick = makeReply({ text: quickPool[Math.floor(Math.random() * quickPool.length)] })
   return { ok: true, data: quick.ok ? quick.data : null }
 }
@@ -494,13 +494,13 @@ async function runDraw(ev, opts = {}) {
   // 尤其是「没取回来」——不说的话，群里看到「画好了」却没有图，最像鬼故事。
   const tail = []
   if (d.qualityHint) tail.push(d.qualityHint)
-  if (d.fileError) tail.push('图倒是出来了，但没取回来（再发一次多半就好）。')
+  if (d.fileError) tail.push('图出来了，本鱼没捞回来（再发一次多半就好）。')
   // 通道发图按本地路径发：draw 存下的 saved.path 才是真路径，
   // primary.filename 只是 ComfyUI 的输出名（裸文件名，不是本机路径）。
   const localPath = String(d.saved?.path ?? '')
   const replyObj = makeReply({
     // 2026-12-09 主人嫌「画好了。」机械：换着说
-    text: `${['喏，画好了。', '画的来了。', '成了。'][Math.floor(Math.random() * 3)]}${tail.join('')}${d.warn ? d.warn : ''}`,
+    text: `${['喏，画好了，看看。', '画好啦，瞧瞧。', '成了，本鱼的手艺。'][Math.floor(Math.random() * 3)]}${tail.join('')}${d.warn ? d.warn : ''}`,
     media: d.bytes && (localPath || d.primary?.filename)
       ? [{ kind: 'image', path: localPath || d.primary.filename, bytes: d.bytes, meta: { seed: d.seed } }]
       : [],
@@ -783,7 +783,7 @@ async function handleInner(raw, opts = {}) {
       )
     }
     if (isRedrawAsk(ev.text)) {
-      const none = makeReply({ text: '还没画过什么呢。先说一句想画什么？' })
+      const none = makeReply({ text: '还没画过什么呢。先说想画什么呀？' })
       return { ok: true, data: none.ok ? none.data : null }
     }
 

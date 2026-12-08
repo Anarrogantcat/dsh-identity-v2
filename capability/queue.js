@@ -211,7 +211,7 @@ export function createQueue(opts = {}) {
         return {
           ok: false,
           reason: 'per-user',
-          detail: `今天已经画了 ${n} 张，上限 ${limit}${scene === 'dm' ? '（私聊）' : ''}`,
+          detail: `今天已经画了 ${n} 张啦（上限 ${limit}）${scene === 'dm' ? '（私聊）' : ''}`,
         }
       }
     }
@@ -220,7 +220,7 @@ export function createQueue(opts = {}) {
       const k = `g:${groupKey}:${hourKey(now())}`
       const n = countIn(hits, k, '', 3_600_000)
       if (n >= c.perGroupPerHour) {
-        return { ok: false, reason: 'per-group', detail: `本群这小时画了 ${n} 张，上限 ${c.perGroupPerHour}` }
+        return { ok: false, reason: 'per-group', detail: `本群这小时画了 ${n} 张啦（上限 ${c.perGroupPerHour}）` }
       }
     }
     return { ok: true }
@@ -358,7 +358,7 @@ export function createQueue(opts = {}) {
       return {
         ok: false,
         code: 'queue-full',
-        error: `排队的人太多了（前面还有 ${ahead} 个），稍后再试`,
+        error: `前面排的太多啦（还有 ${ahead} 个），等会儿再试。`,
         data: { ahead, maxPending: c.maxPending },
       }
     }
@@ -373,14 +373,14 @@ export function createQueue(opts = {}) {
     const busy = busyCheck({ cfg: opts.cfg, probe }).data
     if (busy.busy) {
       if (c.onBusy === 'drop') {
-        return { ok: false, code: 'busy', error: `现在不方便画：${busy.detail}` }
+        return { ok: false, code: 'busy', error: `本鱼现在不方便画：${busy.detail}` }
       }
       // defer：记一笔，等空了再排；这里不阻塞等，交给上层决定多久后重试
       onDefer?.({ reason: busy.reason, detail: busy.detail, at: now() })
       return {
         ok: false,
         code: 'busy-deferred',
-        error: `现在在忙（${busy.detail}），等空了再画`,
+        error: `本鱼在忙（${busy.detail}），等会儿再画。`,
         // 本地忙（打游戏/全屏）时排队层根本没排进去，所以「前面几个」是 0，
         // 不能拿 ComfyUI 的队位冒充 —— 那时候人问的是「你什么时候有空」。
         data: { retryAfterMs: Math.min(c.maxDeferMs, 60_000), ahead: 0 },
@@ -397,7 +397,7 @@ export function createQueue(opts = {}) {
         return {
           ok: false,
           code: 'busy',
-          error: `出图那边正忙着：${remote.detail ?? '队列非空'}`,
+          error: `出图那边还忙着：${remote.detail ?? '队列非空'}`,
         }
       }
       // 2026-12-08 主人要「自动排上，别只提醒」：
@@ -431,8 +431,8 @@ export function createQueue(opts = {}) {
           ok: false,
           code: 'busy-deferred',
           error: remote.known
-            ? `出图那边还排着（${remote.detail}），前面还有 ${ahead} 个，等一下再画`
-            : `看不出出图那边忙不忙（${remote.detail}），等一下再画`,
+            ? `出图那边还排着（${remote.detail}），前面还有 ${ahead} 个，等会儿再来。`
+            : `看不出出图那边忙不忙（${remote.detail}），等一下再试试。`,
           // known=false 说明查不到，标记出来，方便上层决定要不要提示人工看一眼
           data: {
             retryAfterMs,
@@ -535,7 +535,7 @@ export function createQueue(opts = {}) {
       p.resolve({
         ok: false,
         code: 'cancelled',
-        error: '这张不画了（已取消）',
+        error: '这张不画啦（已经撤了）。',
         data: { id: p.id, cancelled: true, aheadBefore: p.aheadBefore },
       })
     }

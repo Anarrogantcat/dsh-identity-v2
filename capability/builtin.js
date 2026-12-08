@@ -51,7 +51,7 @@ export function capabilityEntries() {
           // 记忆是按会话（scope）存的：mind 写的是 ev.scope，这里必须同一个 key
           const key = String(params?.ev?.scope ?? params?.userKey ?? params?.ev?.who ?? '')
           const n = clearDraws(key)
-          return { ok: true, data: { say: n > 0 ? `重画记录清空了 ${n} 条。` : '本来就没记着重画的描述。', saved: null } }
+          return { ok: true, data: { say: n > 0 ? `重画记录清掉啦（${n} 条）。` : '本来就没记着要重画的。', saved: null } }
         }
 
         // draw 是重模块（ComfyUI 客户端、工作流、LoRA），用到再加载：
@@ -86,7 +86,7 @@ export function capabilityEntries() {
         }
         // 图的字节不跨能力边界（data 会被注册表原样回传，太大）：
         // 落盘路径已经写进 data.saved.path，媒体段由命令层按那组字段拼。
-        return { ok: true, data: { say: r.data?.say ?? '画好了。', saved: r.data?.saved ?? null } }
+        return { ok: true, data: { say: r.data?.say ?? '画好了，瞧瞧。', saved: r.data?.saved ?? null } }
       },
     },
     {
@@ -107,7 +107,7 @@ export function capabilityEntries() {
             ? `引擎：MOSS（${moss.model ?? 'moody'} · ${moss.fast === false ? `精档 ${moss.fineSteps ?? 25} 步 cfg${moss.fineCfg ?? 2.5}` : `快档 ${moss.fastSteps ?? 8} 步 cfg${moss.fastCfg ?? 1}`}）`
             : `引擎：Krea2（${dd.baseModel ?? '-'} · 二采${dd.twoStage === false ? '关' : '开'}）`
         if (!st.started) {
-          return { ok: true, data: { say: `${engineLine}\n画图队列还没起来（还没人画过）。` } }
+          return { ok: true, data: { say: `${engineLine}\n画图队列还没支起来（还没人让本鱼画过）。` } }
         }
         const lines = [
           engineLine,
@@ -131,7 +131,7 @@ export function capabilityEntries() {
         const { history } = await import('./draw.js')
         const h = typeof history === 'function' ? await history({ cfg, limit: 8 }) : null
         const items = Array.isArray(h?.data?.items) ? h.data.items : []
-        if (!items.length) return { ok: true, data: { say: '还没画过。' } }
+        if (!items.length) return { ok: true, data: { say: '还没画过呢，呜。' } }
         const lines = ['最近画过：']
         for (const [i, it] of items.entries()) {
           lines.push(
@@ -175,7 +175,7 @@ export function capabilityEntries() {
         }
         if (animeAlias.includes(arg)) {
           await saveConfig({ draw: { engine: 'krea2', animeModel: 'dedicated' } })
-          return { ok: true, data: { say: '好，动漫改走专用底模 krea2_turbo_anime（8+8 步 ≈100s，纯二次元/CG 感）。说「用 RedMix 画」可以切回半写实。' } }
+          return { ok: true, data: { say: '好，动漫改走专用底模啦（8+8 步，约 100 秒，纯二次元）。想回半写实就说「用 RedMix 画」。' } }
         }
         if (arg && (MOSS_MODELS[arg] || k2Only.includes(arg))) {
           if (k2Only.includes(arg)) {
@@ -183,12 +183,12 @@ export function capabilityEntries() {
             return {
               ok: r?.ok !== false,
               data: {
-                say: `好，引擎切到 Krea2（模板固定 RedMix fp8；想换 K2 底模要改模板，跟我说具体哪条）。`,
+                say: '好，引擎切到 Krea2 啦（模板固定 RedMix fp8；想换 K2 底模要改模板，跟我说具体哪条）。',
               },
             }
           }
           await saveConfig({ draw: { engine: 'moss', moss: { model: arg } } })
-          return { ok: true, data: { say: `好，MOSS 底模换成「${arg}」：${MOSS_MODELS[arg]}` } }
+          return { ok: true, data: { say: `好，MOSS 底模换成「${arg}」啦：${MOSS_MODELS[arg]}` } }
         }
         const mark = (k) => (k === mossKey ? ' ✔' : '')
         const lines = [
@@ -223,7 +223,7 @@ export function capabilityEntries() {
         const k2 = /^k2|krea|^k$/.test(a)
         if (!moss && !k2) return { ok: false, error: '只认 moss / k2（#引擎 moss / #引擎 k2）' }
         await saveConfig({ draw: { engine: moss ? 'moss' : 'krea2' } })
-        return { ok: true, data: { say: moss ? '好，默认引擎切到 MOSS。' : '好，默认引擎切到 Krea2。' } }
+        return { ok: true, data: { say: moss ? '好，默认引擎切到 MOSS 啦。' : '好，默认引擎切回 Krea2 啦。' } }
       },
     },
 
@@ -267,12 +267,12 @@ export function capabilityEntries() {
             const left = all.filter((c) => String(c.owner) !== me)
             const r = await saveConfig({ draw: { characters: left } })
             return r?.ok
-              ? { ok: true, data: { say: `好，你自己的角色脸都清掉了（公共角色还在）。` } }
+              ? { ok: true, data: { say: '好，你自己的角色脸都清掉了（公共角色还在）。' } }
               : { ok: false, code: 'save_failed', error: '角色配置没写进去' }
           }
           const r = await saveConfig({ draw: { character: '', characters: [] } })
           return r?.ok
-            ? { ok: true, data: { say: '好，她的脸和所有角色都忘掉了。' } }
+            ? { ok: true, data: { say: '好，她的脸和所有角色都忘掉了。呜。' } }
             : { ok: false, code: 'save_failed', error: '没能清掉定妆图（配置没写进去）' }
         }
 
@@ -359,7 +359,7 @@ export function capabilityEntries() {
           }
           const r = await saveConfig({ draw: { character: dst }, privacy: { fileRoots: roots() } })
           if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
-          return { ok: true, data: { say: '记住了，这张脸以后「画你 / 画大肥鱼」都会带上它（#定妆 清空 可取消）。' } }
+          return { ok: true, data: { say: '记住啦，以后「画你 / 画大肥鱼」都带上这张脸（#定妆 清空能取消）。' } }
         }
 
         // 角色分库：主人锁的是公共角色（owner 空，谁都能画），群友锁的是自己的（只有自己看得见）
@@ -370,7 +370,7 @@ export function capabilityEntries() {
         if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
         return {
           ok: true,
-          data: { say: `记住了「${name}」这张脸：以后说「画${name}」或「画这个角色」都会带上它（#定妆 ${name} 清空 可取消）。` },
+          data: { say: `记住啦，「${name}」这张脸：以后说「画${name}」或「画这个角色」都带上它（#定妆 ${name} 清空能取消）。` },
         }
       },
     },
@@ -399,7 +399,7 @@ export function capabilityEntries() {
           if (!isOwner) return { ok: false, code: 'not_allowed', error: '只有主人能全部取消。' }
           const r = q.cancel({ all: true })
           const n = r?.data?.cancelled ?? 0
-          return { ok: true, data: { say: n ? `撤了 ${n} 张排着的。` : '没有在排队的。' } }
+          return { ok: true, data: { say: n ? `撤掉啦，${n} 张不画了。` : '没有排着的哦。' } }
         }
         // 默认只撤自己的：只认 userKey，群聊里不误伤别人
         const r = q.cancel({ userKey: who || null })
@@ -408,9 +408,9 @@ export function capabilityEntries() {
           // 说清「为什么撤不掉」：画到一半的停不下来，这是常问的一句
           const st = typeof q.status === 'function' ? q.status() : null
           if (st?.running > 0) {
-            return { ok: true, data: { say: '没有你排着的。正在画的那张停不下来，画完就给你。' } }
+            return { ok: true, data: { say: '没你的排队啦。正在画的那张停不下来，画完就给你。' } }
           }
-          return { ok: true, data: { say: '没有在排队的。' } }
+          return { ok: true, data: { say: '没有排着的哦。' } }
         }
         return { ok: true, data: { say: `撤了 ${n} 张排着的。` } }
       },
