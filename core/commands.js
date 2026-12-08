@@ -534,6 +534,24 @@ async function runCapability(name, args, req) {
  * cfg.draw.loras.overlay，下一张画由 draw 并进 explicit 来源。
  * 不复制旧库的「组合/风格包」，先把「看得见、可指定」补上。
  */
+async function loraText(entries, cat) {
+  const tracked = entries.filter((e) => e.tracked).length
+  const head = cat.localOk
+    ? `本机 ${cat.total} 条 LoRA，${tracked} 条有说明。`
+    : `只读到说明表 ${entries.length} 条（ComfyUI 没连上：${cat.localError}）。`
+  const lines = [head + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；「#lora 图」出清单图卡；「#lora 清空」撤。']
+  let group = ''
+  entries.forEach((e, i) => {
+    if (e.group !== group) {
+      group = e.group
+      lines.push(`【${group}】`)
+    }
+    const tag = !e.tracked ? '·未登记' : e.arch ? `·${e.arch}` : ''
+    lines.push(`${i + 1}. ${e.label}${tag} — ${e.desc || '（没写说明）'}`)
+  })
+  return lines.join('\n')
+}
+
 async function runLora(args, req) {
   const cfg = req.cfg ?? {}
   const text = String(args ?? '').trim()
@@ -546,7 +564,31 @@ async function runLora(args, req) {
 
   const drawLoras = cfg.draw && typeof cfg.draw === 'object' ? (cfg.draw.loras ??= {}) : {}
 
+  // 「#lora 图」：实时读本机清单、渲染成图卡（失败退回文本清单）
+  if (/^(图|图片|卡片|图卡)$/.test(text)) {
+    const { renderLoraCard } = await import('../capability/lora-card.js')
+    const card = await renderLoraCard(entries, { title: '本机 LoRA 清单' })
+    if (card.ok) {
+      return {
+        handled: true,
+        ok: true,
+        say: `本机 ${entries.length} 条 LoRA（有说明的 ${entries.filter((e) => e.tracked).length} 条）。`,
+        media: [{ type: 'image', path: card.png, name: 'lora-清单.png' }],
+      }
+    }
+    return {
+      handled: true,
+      ok: false,
+      code: 'card_failed',
+      say: `清单图没渲染出来：${card.reason}。先用文本清单撑着：\n` + (await loraText(entries, cat)),
+    }
+  }
+
   if (!text) {
+    return { handled: true, ok: true, say: await loraText(entries, cat) }
+  }
+
+  if (false) {
     const tracked = entries.filter((e) => e.tracked).length
     const head = cat.localOk
       ? `本机 ${cat.total} 条 LoRA，${tracked} 条有说明。`

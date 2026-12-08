@@ -180,7 +180,8 @@ window.__ModuleLoader__.load({
       .idn7-settings-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(2,minmax(0,1fr))}
       .idn7-settings-grid .idn7-card{min-width:0}
       .idn7-settings-grid .idn7-table td{padding:8px}
-      .idn7-settings-id{margin-top:2px}
+      .idn7-settings-count{font-size:11px;color:var(--idle);margin:-2px 0 8px}
+.idn7-settings-id{margin-top:2px}
       .idn7-settings-id code{font-size:10.5px;color:var(--idle);word-break:break-all}
       .idn7-settings-ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
       .idn7-settings-ctl .idn7-input{min-width:0;width:100%}
@@ -766,6 +767,40 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // 设置页分区：52 项画图配置挤成一张表根本找不到。
+    // 按 id 前缀切成「MOSS / 动漫 / 成片 / LoRA / 排队 / 约束词…」小卡，每卡带条数。
+    const SETTING_SECTIONS = Object.freeze({
+      'draw.moss': 'MOSS 引擎', 'draw.anime': '动漫', 'draw.cinematic': '成片档',
+      'draw.loras': 'LoRA', 'draw.lora': 'LoRA', 'draw.queue': '排队',
+      'draw.guard': '正向约束词', 'draw.guardWords': '正向约束词',
+      'draw.style': '风格路由', 'draw.twoStage': '二采', 'draw.steps': '出图参数',
+      'draw.sampler': '出图参数', 'draw.cfg': '出图参数', 'draw.width': '画布', 'draw.height': '画布',
+      'draw.vae': 'VAE / 底模', 'draw.model': '底模', 'draw.engine': '引擎', 'draw.maxTokens': '提示词',
+      'draw.timeout': '超时', 'draw.single': '单人','draw.custom': '自定义',
+      prompt: '提示词', memory: '记忆', voice: '语音', persona: '人设', tool: '工具',
+      web: '联网', state: '状态', comfyui: 'ComfyUI', llm: '模型通道', onebot: 'QQ',
+      story: '经历', security: '安全', send: '发送', reasoning: '推理', panel: '面板',
+    })
+
+    function sectionOf(id) {
+      const seg = String(id).split('.')
+      const two = seg.slice(0, 2).join('.')
+      if (SETTING_SECTIONS[two]) return { key: two, label: SETTING_SECTIONS[two] }
+      if (SETTING_SECTIONS[seg[0]]) return { key: seg[0], label: SETTING_SECTIONS[seg[0]] }
+      return { key: seg[0], label: seg[0] }
+    }
+
+    function settingsSections(group) {
+      const out = []
+      const idx = new Map()
+      for (const it of group.items ?? []) {
+        const s = sectionOf(it.id)
+        if (!idx.has(s.key)) { idx.set(s.key, out.length); out.push({ key: s.key, label: s.label, items: [] }) }
+        out[idx.get(s.key)].items.push(it)
+      }
+      return out
+    }
+
     function SettingsBody() {
       const [groups, setGroups] = React.useState(null)
       const [phase, setPhase] = React.useState('loading')
@@ -805,19 +840,23 @@ window.__ModuleLoader__.load({
           h('h2', null, h('span', { className: 'idx' }, '⚙'), '设置'),
         ),
         h('div', { className: 'idn7-settings-grid' },
-          (groups ?? []).map((g) => h(Card, { key: g.id, title: g.label ?? g.id },
+          (groups ?? []).flatMap((g) => settingsSections(g).map((sec) => h(Card, {
+            key: g.id + '/' + sec.key,
+            title: sec.key === g.id ? (g.label ?? g.id) : `${sec.label}`,
+          },
+            h('div', { className: 'idn7-settings-count' }, `${g.label ?? ''} · ${sec.items.length} 项`),
             h('table', { className: 'idn7-table' },
               h('thead', null, h('tr', null,
                 h('th', null, '项'), h('th', null, '值'), h('th', null, '说明'),
               )),
-              h('tbody', null, (g.items ?? []).map((it) => h(FieldRow, {
+              h('tbody', null, sec.items.map((it) => h(FieldRow, {
                 key: it.id,
                 item: it,
                 value: Object.prototype.hasOwnProperty.call(patch, it.id) ? patch[it.id] : it.value,
                 onChange: (v) => setVal(it.id, v),
               }))),
             ),
-          )),
+          ))),
           h(Card, { key: 'danger', title: '危险' },
             h('table', { className: 'idn7-table' },
               h('thead', null, h('tr', null,
