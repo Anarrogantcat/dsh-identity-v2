@@ -302,6 +302,15 @@ export const DEFAULTS = Object.freeze({
        */
       fastModels: ['Dirty-MossV2.safetensors'],
       // 成片档：latent 1.5× 二采（1536×2048 目标 → 一采 1024×1366）。188s 实测。
+      // 动漫/NSFW 档的官方推荐参数（2026-12-09 00:4x 主人贴的 Civitai 说明）：
+      // 真实细节二次元 LoRA 推荐 er_sde + β、CFG 3、步数 30-50、无触发词、权重 1-1.3。
+      animePreset: {
+        loras: [{ name: 'rda moss base1.0.safetensors', strength: 1.1 }],
+        steps: 30,
+        cfg: 3,
+        sampler: 'er_sde',
+        scheduler: 'beta',
+      },
       twoPass: false,
       twoPassScale: 1.5,
       twoPassStart: 8,

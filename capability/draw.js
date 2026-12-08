@@ -32,7 +32,7 @@ import { compose } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
-import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass } from './moss.js'
+import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lora-catalog.js'
 import { diagnose, qualityHint } from './diagnose.js'
@@ -938,10 +938,24 @@ async function drawOnce(input = {}) {
       // 写实细节条只在「写实底模」上挂：BASE/SFT/MiaoMiao 是动漫底模，挂 RealisticSnapshot 会把二次元压成照片（2026-12-08 23:4x 实测）
       const isRealMoss = String(mossModel) === String(mossCfg.model ?? MOSS_DEFAULTS.model)
       // mossCfg.loras 没配置时**不要**退回 loraList（那是 K2 的 7 条写实组，会把动漫底模压成照片）
+      // 动漫档预设：路由到 animeModel 时，套官方推荐参数 + 默认挂 rda 动漫 lora（2026-12-09 00:4x）
+      const animeModelRef = mossCfg.animeModel ?? MOSS_DEFAULTS.animeModel
+      // mossModel 可能是别名（sft/base/…）也可能是文件名，先统一成文件名再比（2026-12-09 01:0x 修）
+      const asMossFile = (x) => (Object.values(MOSS_MODELS).includes(String(x)) ? String(x) : modelFile(x).file)
+      const animePresetOn = asMossFile(mossModel) === asMossFile(animeModelRef)
+      const animePreset = animePresetOn ? mossCfg.animePreset ?? MOSS_DEFAULTS.animePreset : null
+      // K2 专用 LoRA 名（MOSS 底模挂上去要么无效要么串味）：2026-12-09 00:5x
+      const MOSS_BAD_LORA = /(RealisticSnapshotKrea2|photoreal|天魔|风情|TextFusion|bodyFIT|breast_size_v2|ass_v2|breasts-view-from-behind|zoom_|detail_slider|masterpieces|TIANMO|TIANYU)/i
       const baseMossLoras = Array.isArray(mossCfg.loras) && mossCfg.loras.length ? mossCfg.loras : MOSS_DEFAULTS.loras
-      const mossLoras = (Array.isArray(baseMossLoras) && baseMossLoras.length ? [...baseMossLoras, ...autoLoras] : []).filter(
-        (l) => isRealMoss || !/RealisticSnapshot|photoreal/i.test(String(l?.name ?? '')),
-      )
+      const mossLoras = (Array.isArray(baseMossLoras) && baseMossLoras.length ? [...baseMossLoras, ...autoLoras] : [])
+        .filter((l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')))
+        .filter((l) => isRealMoss || !/RealisticSnapshot|photoreal/i.test(String(l?.name ?? '')))
+      // 动漫预设：路由到动漫底模时，追加预设里的 lora（rda 动漫条）
+      const mossLorasOut = animePreset && Array.isArray(animePreset.loras)
+        ? [...mossLoras, ...animePreset.loras.filter((x) => !mossLoras.some((b) => b.name === x.name))].filter(
+            (l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')),
+          )
+        : mossLoras
       // 风格条对动漫底模也有效（实测 Mystic 0.7 能把 OneObsession 拉回插画感），不再按底模屏蔽
       const mossStyle = undefined
       // DMD2 加速条只对训练过的底模有效（实测：挂在 OneObsession 上 8 步会退回写实/糊）→ 只对 fastModels 里的底模开快档
@@ -981,22 +995,22 @@ async function drawOnce(input = {}) {
         seed,
         model: mossModel,
         fast,
-        steps: negFastOn
+        steps: animePreset ? Number(animePreset.steps ?? 30) : negFastOn
           ? Number(mossCfg.negFastSteps ?? 12)
           : mossTwoPass
           ? Number(mossCfg.twoPassSteps ?? 20)
           : cin.on && !fast
             ? cin.steps
             : (input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)),
-        cfg: negFastOn
+        cfg: animePreset ? Number(animePreset.cfg ?? 3) : negFastOn
           ? Number(mossCfg.negFastCfg ?? 2.5)
           : mossTwoPass
           ? Number(mossCfg.twoPassCfg ?? 2.5)
           : cin.on && !fast
             ? cin.cfg
             : (input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg)),
-        sampler: negFastOn ? (mossCfg.negFastSampler ?? 'er_sde') : mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
-        scheduler: mossTwoPass
+        sampler: animePreset ? (animePreset.sampler ?? 'er_sde') : negFastOn ? (mossCfg.negFastSampler ?? 'er_sde') : mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
+        scheduler: animePreset ? (animePreset.scheduler ?? 'beta') : mossTwoPass
           ? (mossCfg.twoPassScheduler ?? 'linear_quadratic')
           : cin.on && !fast
             ? cin.scheduler
@@ -1004,10 +1018,11 @@ async function drawOnce(input = {}) {
         dmd2: mossCfg.dmd2 === false ? false : mossCfg.dmd2 ?? MOSS_DEFAULTS.dmd2,
         // MOSS 也吃设置里的默认组 + 提示词规则命中的条（flux2 架构）：
         // 只滤掉明确不是 flux2/未知的（SD1.5 那类挂了会崩），DMD2 由链尾单独接。
-        loras: mossLoras.filter((l) => {
+        loras: mossLorasOut.filter((l) => {
           const e = catEntries.find((x) => x?.name === l.name) ?? {}
           const arch = String(e.arch ?? '').toLowerCase()
-          return !arch || arch === 'krea2' || arch === 'flux2' || arch === 'moss'
+          // MOSS 底模只认 moss/flux2/未登记；krea2 专用条挂上会串味（2026-12-09 00:5x 实测）
+          return !arch || arch === 'flux2' || arch === 'moss'
         }),
         style: mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style,
         slg: mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg,
