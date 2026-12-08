@@ -449,10 +449,7 @@ export const DEFAULTS = Object.freeze({
     // when 是正则；lora 可写文件名或 catalog 里的 label；arch 不符（非 krea2）自动忽略。
     workflowBranches: {},
     loraRules: [
-    {
-      when: '国风|古风|水墨|汉服|山水|国潮|宋制|唐制|旗袍',
-      loras: [{ name: 'Krea2_Anything2RealCharacters-V3.safetensors', strength: 0.8 }],
-    },
+    { when: '国风|古风|水墨|汉服|山水|国潮|宋制|唐制|旗袍', lora: 'Krea2_Anything2RealCharacters-V3.safetensors', strength: 0.8 },
       { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },
       { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
       { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
