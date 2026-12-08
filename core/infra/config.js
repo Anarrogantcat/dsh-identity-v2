@@ -188,10 +188,10 @@ export const DEFAULTS = Object.freeze({
     baseModel: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors',   // 12-07 主人定：写实默认 fp8-scaled（细节更好）；nvfp4 降为速度备选
     // 旧动漫底模：只在 animeModel='dedicated'（或自定义 workflowBranches.anime）时用。
     animeBaseModel: 'krea2_turbo_anime_fp8_e4m3.safetensors',
-    // 动漫走哪条路：'redmix'（默认，fast 4 步 + animeStyleLora，37-41s）
+    // 动漫走哪条路：'dedicated'（默认，krea2_turbo_anime 模板 8+8 步 ≈70-100s，纯二次元）；'redmix'（fast 4 步 + animeStyleLora，37-41s，半写实）
     // 或 'dedicated'（旧 krea2_turbo_anime 模板，8+8 步 ≈100s，CG 感更强）。
     // 2026-12-08 主人要「RedMix 效果不好能切回动漫底模」，给这个开关。
-    animeModel: 'redmix',
+    animeModel: 'dedicated',
     // 动漫风格条：12-08 主人指定 krea2-masterpieces-v51（Masterpiece v5.1，作者推荐 1.5）。
     // 画动漫/轻小说时自动追加；想回平涂就改回 Flat_anime_Krea_@ @0.6。
     animeStyleLora: { name: 'krea2-masterpieces-v51.safetensors', strength: 1.5 },
