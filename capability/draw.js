@@ -69,6 +69,38 @@ const ROLE_PRONOUNS = /这个角色|这个人物|同一个人|还是她|继续�
  * @param {Array<{name:string,path:string,at?:number}>} characters
  * @returns {{name:string,path:string}|null}
  */
+/**
+ * 角色卡：给「小说作者」用的一层人设文字。
+ * - 有锁脸（角色库）时，按名字取卡，拼在提示词后面；
+ * - 没锁脸也行：文里点了这张卡的名字，就把它的人设拼进去（作者只写人设、不需要脸）。
+ * 可见性：公共卡（owner 空）+ 自己的卡；同名时取最新的。
+ */
+export function findRoleCard(cards, name, who) {
+  const key = String(who ?? '')
+  const list = (Array.isArray(cards) ? cards : []).filter(
+    (c) => c && c.name && (!c.owner || String(c.owner) === key),
+  )
+  const hit = list
+    .filter((c) => String(c.name) === String(name))
+    .sort((a, b) => Number(b.at ?? 0) - Number(a.at ?? 0))[0]
+  return hit && hit.desc ? hit : null
+}
+
+/** 文本里点名了角色卡名（比如「画林月」），返回最长命中的那张卡。 */
+export function findRoleCardByText(cards, text, who) {
+  const key = String(who ?? '')
+  const list = (Array.isArray(cards) ? cards : []).filter(
+    (c) => c && c.name && c.desc && (!c.owner || String(c.owner) === key),
+  )
+  const s = String(text ?? '')
+  let best = null
+  for (const c of list) {
+    const n = String(c.name)
+    if (n && s.includes(n) && (!best || n.length > best.name.length)) best = c
+  }
+  return best
+}
+
 export function pickCharacter(text, characters, who = '') {
   const me = String(who ?? '')
   const list = Array.isArray(characters)
@@ -1710,6 +1742,12 @@ export async function draw(input = {}) {
         void audit('draw.character.missing', { path: anchor, eventClass: 'decision' })
       }
     }
+    // 角色卡：点名了角色（名字/编号）就拼他的人设；没点名但文里写了卡名也行（小说作者，没锁脸也能用）
+    const roleCards = input.cfg?.draw?.characterCards
+    const roleCard = (role && findRoleCard(roleCards, role.name, whoKey)) || findRoleCardByText(roleCards, text, whoKey)
+    if (roleCard?.desc && !/角色设定：/.test(input.text)) {
+      input = { ...input, text: `${input.text}，角色设定：${roleCard.desc}` }
+    }
   }
   const r = await drawOnce(input)
   if (r?.ok) return r
@@ -2763,6 +2801,23 @@ export function selfTest() {
     cases.push({
       name: '「画我」识别（主人/群友同一句）',
       pass: wantsOwnFace('画我') && wantsOwnFace('画我自己，站在窗前') && !wantsOwnFace('画一只猫'),
+    })
+    // 角色卡：可见性 / 文本点名（2026-12-09）
+    cases.push({
+      name: '角色卡：公共卡兜底 / 自己的卡优先 / 别人看不见',
+      pass: (() => {
+        const cards = [
+          { name: '林月', desc: '黑长直、冷感', owner: '', at: 1 },
+          { name: '林月', desc: '我的私人版', owner: 'u1', at: 2 },
+          { name: '小南', desc: '短发', owner: 'u2', at: 3 },
+        ]
+        return (
+          findRoleCard(cards, '林月', 'u1')?.desc === '我的私人版' &&
+          findRoleCard(cards, '林月', 'u3')?.desc === '黑长直、冷感' &&
+          findRoleCard(cards, '小南', 'u1') === null &&
+          findRoleCardByText(cards, '画林月站在窗边', 'u1')?.name === '林月'
+        )
+      })(),
     })
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()

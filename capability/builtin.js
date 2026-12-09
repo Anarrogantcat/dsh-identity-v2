@@ -392,6 +392,52 @@ export function capabilityEntries() {
       },
     },
     {
+      id: '角色',
+      provider: 'comfyui',
+      desc: '角色卡：存一段人设描写（外貌/性格/常穿），画这个角色时自动拼进提示词；#角色 林月：黑长直、冷感｜#角色 列表｜#角色 林月 删',
+      async run({ cfg, params }) {
+        const text = String(params?.text ?? '').trim()
+        const ev = params?.ev ?? {}
+        const me = String(ev.who ?? '')
+        const { saveConfig } = await import('../core/infra/config.js')
+        const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
+        const isOwner = me !== '' && owners.includes(me)
+        const d = cfg?.draw ?? {}
+        const all = Array.isArray(d.characterCards) ? d.characterCards : []
+        const visible = all.filter((c) => !c.owner || String(c.owner) === me)
+        const mine = (c) => String(c.owner ?? '') === me || (!c.owner && isOwner)
+
+        if (!text || /^(列表|名单|ls)$/i.test(text)) {
+          if (!visible.length) return { ok: true, data: { say: '还没有角色卡。写「#角色 林月：黑长直、冷感」就存一张。' } }
+          const lines = ['角色卡（' + visible.length + '）：']
+          for (const [i, c] of visible.entries()) lines.push('  ' + (i + 1) + '. ' + c.name + '：' + String(c.desc ?? '').slice(0, 60))
+          return { ok: true, data: { say: lines.join('\n') } }
+        }
+
+        const del = text.match(/^(?:删|删除|忘了)\s*(.+)$/) ?? text.match(/^(.+?)\s*(?:删|删除|忘掉)$/)
+        if (del) {
+          const name = del[1].trim()
+          const hit = all.find((c) => c.name === name && mine(c))
+          if (!hit) return { ok: false, code: 'not_found', error: '没这张卡（你自己的卡才删得掉）：' + name }
+          const next = all.filter((c) => c !== hit)
+          const r = await saveConfig({ draw: { characterCards: next } })
+          return r?.ok ? { ok: true, data: { say: '删掉了「' + name + '」的角色卡。' } } : { ok: false, code: 'save_failed', error: '没写进配置' }
+        }
+
+        const m = text.match(/^([^:：]{1,24})\s*[:：]\s*([\s\S]{1,400})$/)
+        if (!m) return { ok: false, code: 'bad_args', error: '写法：「#角色 林月：黑长直、冷感、常穿白衬衫黑裙」；看全部用「#角色 列表」。' }
+        const name = m[1].trim()
+        const desc = m[2].trim().replace(/\s+/g, ' ')
+        const rest = all.filter((c) => !(c.name === name && mine(c)))
+        // 主人建的卡是公共的（所有群友/小说作者都能用）；群友建的只有自己看得见
+        const next = [...rest, { name, desc, owner: isOwner ? '' : me, at: Date.now() }]
+        const r = await saveConfig({ draw: { characterCards: next } })
+        if (!r?.ok) return { ok: false, code: 'save_failed', error: '没写进配置' }
+        return { ok: true, data: { say: '存好了：「' + name + '」——' + desc.slice(0, 40) + '。以后画 ' + name + ' 会自动带上这段人设。' } }
+      },
+    },
+
+    {
       id: '语音',
       provider: 'tts',
       async run({ params }) {

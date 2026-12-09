@@ -44,6 +44,7 @@ export const COMMANDS = Object.freeze([
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
   { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
+  { name: '角色', alias: ['人设', '角色卡'], usage: '#角色 林月：黑长直、冷感｜#角色 列表｜#角色 林月 删', desc: '角色卡：存人设描写，画这个角色时自动拼进提示词' },
   { name: '定妆', alias: ['定妆图', '记住脸', '锁脸'], usage: '#定妆 林月｜#定妆 列表｜#定妆 林月 清空｜#定妆 清空（她的脸）', desc: '锁角色脸：之后画这个名字（或「这个角色」）都自动带参考图' },
   { name: '取消', alias: ['cancel'], usage: '#取消｜#取消 全部', desc: '撤掉还排着的出图（全部只给主人）' },
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
@@ -289,12 +290,13 @@ export async function dispatch(req = {}) {
     }
 
     // ---- 定妆（她的脸）：全局资产，只给主人改 ----
-    case '定妆': {
-      if (!requireOwner(ev, cfg)) {
-        return { handled: true, ok: false, code: 'not-allowed', say: '定妆只能主人来定。' }
-      }
+    case '定妆':
+      // 她的脸只有主人能改；群友锁自己的角色由能力层按 owner 判定（2026-12-09 修：原先这里一刀切拦死群友）
       return runCapability(p.name, p.args, req)
-    }
+
+    // ---- 角色卡：给作者存人设，画角色时自动拼人设段 ----
+    case '角色':
+      return runCapability(p.name, p.args, req)
 
     // ---- 生图帮助：出一张图卡（旧插件行为；token 0，不走模型）----
     case '画帮助': {
