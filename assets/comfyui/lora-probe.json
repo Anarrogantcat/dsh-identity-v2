@@ -1,0 +1,529 @@
+{
+  "ranAt": "2026-12-09",
+  "prompt": "2K 竖图，一位少女站在窗前，自然光，写实照片，皮肤质感细腻",
+  "params": "K2 4 步 832x1216 0.8",
+  "items": [
+    {
+      "name": "AddMicroDetails_Anima_v2.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 36
+    },
+    {
+      "name": "BreastSlider-KREA2-v2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "Chinese style.safetensors",
+      "arch": "未标注",
+      "verdict": "同图",
+      "sec": 31
+    },
+    {
+      "name": "Dafeiyu_v1.safetensors",
+      "arch": "未标注",
+      "verdict": "同图",
+      "sec": 1
+    },
+    {
+      "name": "Dark_Art_Style_krea2_3346904_epoch_10.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 34
+    },
+    {
+      "name": "Detailer-KREA2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "E998BFE59388.57b36071bf33f9e4ab69d897b7f5787e.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 42
+    },
+    {
+      "name": "Flat_anime_Krea_@.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "HMMasturbationV1.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 34
+    },
+    {
+      "name": "HMNSFW-AIO-V2.5.safetensors",
+      "arch": "未标注",
+      "verdict": "同图",
+      "sec": 33
+    },
+    {
+      "name": "Hyperrealistic_v6_krea2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 33
+    },
+    {
+      "name": "KNP_000003000.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 33
+    },
+    {
+      "name": "Krea-2-Turbo-Projector-Scale-LoRA-Diffusers.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "Krea2 NSFW+.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 33
+    },
+    {
+      "name": "Krea2Turbo_RadianceChromeVoluptuous_v1.0.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 34
+    },
+    {
+      "name": "Krea2_Anything2RealCharacters-V3.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "Krea2_HMNSFW_AIO.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "Krea2_TextFusion_Refusal_Reduction.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "Krea_2_Xiao Xi_epoch_10.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "Krea_2_zidiusArt_Melancholy.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 30
+    },
+    {
+      "name": "MOSSRealisticSnapshotV1.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "MossMythD4rkL1nes.safetensors",
+      "arch": "MOSS",
+      "verdict": "同图",
+      "sec": 30
+    },
+    {
+      "name": "MysticXXX-Moss-V1.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "MysticXXX_KREA2_v3.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 34
+    },
+    {
+      "name": "MysticXXX_KREA2_v4.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 34
+    },
+    {
+      "name": "NSFW-22-H-e8.safetensors",
+      "arch": "未标注",
+      "verdict": "同图",
+      "sec": 31
+    },
+    {
+      "name": "NSS_MOSS_v2.safetensors",
+      "arch": "MOSS",
+      "verdict": "同图",
+      "sec": 1
+    },
+    {
+      "name": "PSCowgirl.safetensors",
+      "arch": "未标注",
+      "verdict": "同图",
+      "sec": 0
+    },
+    {
+      "name": "PornMaster_Krea2_Asian_slider_V1.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "RealisticSnapshotKrea2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 30
+    },
+    {
+      "name": "RealisticSnapshotKrea2V2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "SKP_MOS_Dv1.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "TJFilmMoss_V1.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 33
+    },
+    {
+      "name": "TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Clothed_Kr2.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "Tifa-L-800_000003200.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "V1.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "a-holes_768_KREA.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "aigirls_krea2 V1.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 36
+    },
+    {
+      "name": "ass_v2_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "aziib-pixel-style-moss.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "bodyFIT_Krea2_FINAL_LoRA.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "breast_size_slider-moss-v1.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "breast_size_v2_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "breasts-view-from-behind_Krea2_V1.0.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "depth-control-lora.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "feverdream-epoch-07.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "genital_color_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 30
+    },
+    {
+      "name": "getphatKrea2RealityHardcoreLITE.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "hair_length_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "innievag.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 27
+    },
+    {
+      "name": "krea2 edit Anime to Real_000001500.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 33
+    },
+    {
+      "name": "krea2-Cc-MJ-影视柔光.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "krea2-Cc-MJ-风格滤镜.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 33
+    },
+    {
+      "name": "krea2-Cc-天魔-身材.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "krea2-Cc风情万种-风格.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "krea2-masterpieces-v51.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "krea2_better_pussy_poses_v4.1.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "krea2_detail_slider.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "krea2_nud3.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "krea2_sex_positions_v1.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "krea2_turbo_openpose_controlnet.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "krea2filterbypass.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 32
+    },
+    {
+      "name": "krea2filterbypass3.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 31
+    },
+    {
+      "name": "m99_labiaplasty_pussy_8b_krea2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "mons_pubis_krea2_loraholic (1).safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 27
+    },
+    {
+      "name": "mons_pubis_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "秒回",
+      "sec": 0
+    },
+    {
+      "name": "moss_image_color_depth_control.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "moss_pussy_lora_v3.0.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "photoreal_epoch_10e9.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 27
+    },
+    {
+      "name": "rda moss base1.0.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "rda moss1.0.safetensors",
+      "arch": "MOSS",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "realism_engine_krea2_v3.1.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "ri-mix-kv2krea-2.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 30
+    },
+    {
+      "name": "roundassv11_krea_bf16.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "snofs_krea_v1.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "snofs_photoSlider14B.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "transparent_clothes_krea2_v2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "urbantechwear.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "wan2.2_i2v_highnoise_pov_missionary_v1.0.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 28
+    },
+    {
+      "name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "wetness_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "yijinggufeng.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "zoom_krea2_loraholic.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 27
+    },
+    {
+      "name": "zy_Cinematic_Shot_K2.safetensors",
+      "arch": "未标注",
+      "verdict": "有效",
+      "sec": 29
+    },
+    {
+      "name": "电影胶片-TJFilmStyleKrea2_V2.safetensors",
+      "arch": "K2",
+      "verdict": "有效",
+      "sec": 29
+    }
+  ]
+}

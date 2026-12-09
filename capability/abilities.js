@@ -10,12 +10,14 @@
  */
 import * as registry from '../core/registry.js'
 import * as memory from '../core/memory.js'
+import { audit } from '../core/infra/audit.js'
 
 /** 人设里那段「我会什么」。只写会不会，不写实现与权限。 */
 export const ABILITY_LINES = Object.freeze([
   '我会画图：说「画个…」就行，要 2K/横图/竖图说清楚；也可以说「画你」「画我」「抽卡」',
   '我会录语音：说「语音说…」或让我念一段',
   '我会看图：群里的图带一句话发我，我能接着描述',
+  '我会上网：能搜东西、能打开网页看；查不到就说查不到，不编',
   '我记得住人和事：群友、聊过的话题、答应过的事；重要的跟我说「记住」',
   '我能查自己：画状态、画历史、底模、引擎、定妆、角色',
 ])
@@ -71,6 +73,24 @@ export const TOOL_SPECS = Object.freeze({
     parameters: { type: 'object', properties: { query: { type: 'string' } } },
     toParams: (args = {}) => ({ query: String(args.query ?? '') }),
   },
+  // 联网两条：执行端走宿主的 web 服务（插件自己不发 http 请求）。
+  // 不挂 registry cap —— 它们不是 #命令，是模型循环里的工具。
+  web_search: {
+    cap: null,
+    description: '上网搜东西：给一句查询词，返回几条结果的标题、链接和摘要',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string' }, max: { type: 'integer' } },
+      required: ['query'],
+    },
+    toParams: (args = {}) => ({ query: String(args.query ?? ''), max: Number(args.max ?? 5) || 5 }),
+  },
+  read_url: {
+    cap: null,
+    description: '打开一个网页看内容：给 http(s) 链接，返回正文文本（太长会截断）',
+    parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+    toParams: (args = {}) => ({ url: String(args.url ?? '') }),
+  },
 })
 
 export const TOOL_NAMES = Object.freeze(Object.keys(TOOL_SPECS))
@@ -83,10 +103,212 @@ export function toolsFor(allowed = []) {
     .map((name) => ({ name, description: TOOL_SPECS[name].description, parameters: TOOL_SPECS[name].parameters }))
 }
 
-/** 执行一次 tool call：转调插件能力，返回给模型看的一句话 */
+/**
+ * 取宿主 web 服务。
+ *
+ * 接线在 index.js/mind.js：impl.web 是个惰性函数（web 服务可能晚一拍才 attach），
+ * 所以这里两种形状都认。没有就返回 null —— 工具那边明确说「这次没法上网」，
+ * 不许假装搜过了（她跟主人说过「我这边没有联网能力」，那是没接服务时的实话）。
+ */
+function webOf(ctx) {
+  const w = typeof ctx?.web === 'function' ? ctx.web() : ctx?.web
+  return w && typeof w.search === 'function' && typeof w.fetch === 'function' ? w : null
+}
+
+/**
+ * 取「官方服务端联网」实例（core/websearch-native.js）。
+ * 宿主 llm 的 web 服务可能没配 search provider，这条线直接用 DeepSeek 账号打官方
+ * Messages 接口，声明 deepseek_web_search / deepseek_read_url（服务端执行）。
+ */
+function nativeOf(ctx) {
+  try {
+    const n = typeof ctx?.webNative === 'function' ? ctx.webNative() : ctx?.webNative
+    return n && typeof n.search === 'function' && typeof n.readUrl === 'function' ? n : null
+  } catch {
+    return null
+  }
+}
+
+function stripHtml(html = '') {
+  return String(html)
+    .replace(/<(script|style|noscript|template)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&ensp;/g, ' ')
+    .replace(/&#\d+;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 解 HTML 实体（搜索结果页的链接里常有 &amp; 和数字实体） */
+function decodeEntities(s = '') {
+  return String(s)
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+}
+
+/** 搜索引擎结果页兜底（宿主 fetch → Bing HTML → 解析 b_algo 块） */
+async function searchViaPage(web, query, maxResults = 5) {
+  const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=10&setlang=zh-Hans`
+  const r = await web.fetch({ url })
+  const status = Number(r?.statusCode ?? 0)
+  if (status && (status < 200 || status >= 300)) return { ok: false, error: `搜索页打不开（HTTP ${status}）` }
+  const html = String(r?.body?.content ?? '')
+  if (!html) return { ok: false, error: '搜索页没返回内容' }
+  const items = []
+  for (const block of html.match(/<li class="b_algo"[\s\S]*?<\/li>/gi) || []) {
+    if (items.length >= maxResults) break
+    const a = block.match(/<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+    if (!a) continue
+    const title = stripHtml(a[2])
+    if (!title) continue
+    const link = decodeEntities(a[1])
+    const p = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i)
+    const snippet = p ? stripHtml(p[1]).slice(0, 120) : ''
+    items.push(`${title}${link ? ` — ${link}` : ''}${snippet ? `｜${snippet}` : ''}`)
+  }
+  if (!items.length) return { ok: false, error: '搜索页里没解析出结果' }
+  return { ok: true, text: items.join('\n').slice(0, 2400) }
+}
+
+/**
+ * 执行一次 tool call：转调插件能力，返回给模型看的一句话。
+ *
+ * 外面这层只管记账：每次工具执行都写一条 audit('tool.call')。
+ * 以前**一条工具审计都没有**——联网失败只在她的话里，开发侧拿不到
+ * 是「没配 key」还是「宿主没服务」还是「超时」，22:59 那次就是这么瞎的。
+ */
 export async function runTool(name, args, ctx = {}) {
+  const started = Date.now()
+  let out
+  try {
+    out = await runToolInner(name, args, ctx)
+  } catch (err) {
+    out = { ok: false, error: String(err?.message ?? err) }
+  }
+  const ms = Date.now() - started
+  let brief = ''
+  try {
+    brief = JSON.stringify(args ?? {}).replace(/\s+/g, ' ').slice(0, 160)
+  } catch {
+    brief = ''
+  }
+  void audit(
+    'tool.call',
+    {
+      name,
+      scope: String(ctx?.ev?.scope ?? ''),
+      ok: out?.ok === true,
+      ms,
+      args: brief,
+      ...(out?.ok === true ? {} : { error: String(out?.error ?? out?.code ?? '失败').slice(0, 160) }),
+    },
+    { eventClass: 'decision' },
+  )
+  return out
+}
+
+/** runTool 的真实实现（审计只在外层，避免每处 return 都要记一遍） */
+async function runToolInner(name, args, ctx = {}) {
   const spec = TOOL_SPECS[name]
   if (!spec) return { ok: false, error: `没有这个工具：${name}` }
+
+  // 联网：结果拼成一段话回给模型；失败给一句可读的原因（模型会照着说，不编结果）
+  // 顺序：官方服务端搜索（账号可用时）→ 宿主 web 服务（search provider 配好时）。
+  // 两条都可能没有：官方没登录账号、宿主没配 key，这时把两边的原因都告诉她。
+  if (name === 'web_search') {
+    const query = String(args?.query ?? '').trim()
+    if (!query) return { ok: false, error: '没给要搜什么' }
+    const maxResults = Math.max(1, Math.min(8, Number(args?.max) || 5))
+    const tries = []
+    const native = nativeOf(ctx)
+    if (native) {
+      try {
+        const r = await native.search(query, { max: maxResults })
+        if (r?.ok) return { ok: true, text: String(r.text).slice(0, 2400) }
+        tries.push(`官方：${String(r?.error ?? r?.code ?? '失败').slice(0, 100)}`)
+      } catch (err) {
+        tries.push(`官方：${String(err?.message ?? err).slice(0, 100)}`)
+      }
+    }
+    const web = webOf(ctx)
+    if (web) {
+      let r
+      try {
+        r = await web.search({ query, maxResults, llmProvider: ctx?.cfg?.llm?.provider })
+      } catch (err) {
+        tries.push(`宿主：${String(err?.message ?? err).slice(0, 100)}`)
+      }
+      if (r) {
+        const sources = Array.isArray(r?.sources) ? r.sources : []
+        const lines = []
+        if (r?.content) lines.push(String(r.content).slice(0, 800))
+        for (const s of sources.slice(0, 5)) {
+          const head = String(s?.title || s?.url || '').trim()
+          const link = String(s?.url ?? '').trim()
+          const snip = String(s?.snippet ?? '').slice(0, 120)
+          lines.push(`${head}${link ? ` — ${link}` : ''}${snip ? `｜${snip}` : ''}`)
+        }
+        if (lines.length) return { ok: true, text: lines.join('\n').slice(0, 2400) }
+        tries.push('宿主：没返回结果')
+      }
+      // 宿主的 search provider 要 key（没配时整条挂）；退而求其次抓一次搜索引擎结果页。
+      // 这条只借宿主的 fetch（能连外网），不声明成「官方搜索」，也不会编结果。
+      try {
+        const page = await searchViaPage(web, query, maxResults)
+        if (page?.ok) return page
+        tries.push(`页面：${String(page?.error ?? '没解析出结果').slice(0, 80)}`)
+      } catch (err) {
+        tries.push(`页面：${String(err?.message ?? err).slice(0, 80)}`)
+      }
+    }
+    if (tries.length) return { ok: false, error: `没搜成：${tries.join('；')}` }
+    return { ok: false, error: '这次没法上网（宿主没有联网服务）' }
+  }
+  if (name === 'read_url') {
+    const url = String(args?.url ?? '').trim()
+    if (!/^https?:\/\//i.test(url)) return { ok: false, error: '要 http(s) 开头的链接' }
+    const tries = []
+    const native = nativeOf(ctx)
+    if (native) {
+      try {
+        const r = await native.readUrl(url)
+        if (r?.ok) return { ok: true, text: String(r.text).slice(0, 4000) }
+        tries.push(`官方：${String(r?.error ?? r?.code ?? '失败').slice(0, 100)}`)
+      } catch (err) {
+        tries.push(`官方：${String(err?.message ?? err).slice(0, 100)}`)
+      }
+    }
+    const web = webOf(ctx)
+    if (web) {
+      let r
+      try {
+        r = await web.fetch({ url })
+      } catch (err) {
+        tries.push(`宿主：${String(err?.message ?? err).slice(0, 100)}`)
+        return { ok: false, error: `没打开：${tries.join('；')}` }
+      }
+      const status = Number(r?.statusCode ?? 0)
+      if (status && (status < 200 || status >= 300)) return { ok: false, error: `打不开（HTTP ${status}）` }
+      const kind = String(r?.body?.kind ?? '')
+      const raw = String(r?.body?.content ?? '')
+      const text = kind === 'html' ? stripHtml(raw) : raw.replace(/\s+/g, ' ').trim()
+      if (!text) return { ok: true, text: '（页面没有可读的正文）' }
+      return { ok: true, text: text.slice(0, 4000) }
+    }
+    if (tries.length) return { ok: false, error: `没打开：${tries.join('；')}` }
+    return { ok: false, error: '这次没法上网（宿主没有联网服务）' }
+  }
 
   // 记忆类工具不走 registry（没有对应的 #命令 能力），直接走同一条写入/查询路径
   if (name === 'remember') {
@@ -124,5 +346,8 @@ export function selfTest() {
   cases.push({ name: '记忆工具默认在白名单里', pass: ['remember', 'recall'].every((n) => TOOL_NAMES.includes(n)) })
   cases.push({ name: '记忆工具定义带 parameters', pass: toolsFor(['remember', 'recall']).length === 2 && toolsFor(['recall'])[0].parameters.type === 'object' })
   cases.push({ name: '记忆类工具不挂 registry cap', pass: TOOL_SPECS.remember.cap === null && TOOL_SPECS.recall.cap === null })
+  cases.push({ name: '上网工具在清单里且不挂 cap', pass: ['web_search', 'read_url'].every((n) => TOOL_NAMES.includes(n) && TOOL_SPECS[n].cap === null) })
+  cases.push({ name: '上网工具能进白名单', pass: toolsFor(['web_search', 'read_url']).map((t) => t.name).join() === 'web_search,read_url' })
+  cases.push({ name: '能力话术里有「上网」', pass: /上网/.test(abilitiesText()) })
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

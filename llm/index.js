@@ -45,6 +45,9 @@ export function currentTransport() {
   return hostTransport
 }
 
+/** 图片通道：宿主 attachments.saveImages 的入口，由 index.js 在 attach 时注入 */
+export { setHostSaveImage } from './transport.js'
+
 /** 测试用：摘掉 */
 export function clearHostLlm() {
   hostTransport = null
@@ -192,6 +195,9 @@ export async function generate(req = {}) {
   // 阶段 3.5（S3.5-a）：思考链不再丢 —— transport 已经收到 reasoning，
   // 这里扔了它就等于「她想了什么一个字没存」（v12 §7.6.1）。
   const reasoning = String(out.result?.reasoning ?? '').trim()
+  // 2026-12-09：把「这轮带了几条历史 / 其中她自己几句」记进审计，
+  // 以后查「她到底记不记得刚才」看 hist 就够，不用再写进程内探针。
+  const histMessages = Array.isArray(req.messages) ? req.messages : []
   void audit('llm.call', {
     ok: true,
     effort: e.effort,
@@ -200,6 +206,8 @@ export async function generate(req = {}) {
     len: text.length,
     toolCalls: toolCalls.length,
     reasoningLen: reasoning.length,
+    hist: histMessages.length,
+    histMine: histMessages.filter((m) => m?.role === 'assistant').length,
     eventClass: 'decision',
   })
 

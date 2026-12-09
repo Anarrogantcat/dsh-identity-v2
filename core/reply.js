@@ -307,7 +307,7 @@ export async function compose(opts = {}) {
     const toolRunner = typeof opts.toolRunner === 'function' ? opts.toolRunner : null
     const maxRounds = Math.max(1, Math.min(4, Number(opts.toolRounds) || 4))
     const messages = [
-      ...history.slice(-12).map((h) => ({
+      ...history.slice(-24).map((h) => ({
         role: h.mine ? 'assistant' : 'user',
         content: [{ type: 'text', text: h.mine ? String(h.text) : `${h.name || h.who || '对方'}：${String(h.text)}` }],
       })),
@@ -339,14 +339,20 @@ export async function compose(opts = {}) {
       // 模型自己报了失败（quota / timeout / empty…）：不许压成空串。
       // 空串会被当成「她选择不说话」，超时会被当成「她很冷淡」，两者都是假的。
       if (draft && draft.ok === false) {
-        // 上游不吃 image ContentBlock 时别连文字回复一起丢：
-        // 第一轮失败且错误像「内容块/图片不支持」，换纯文字再跑一次。
+        // 上游不吃 image ContentBlock（或图太大/形状不对）时别连文字回复一起丢：
+        // 第一轮失败且这轮带了图，就换纯文字再跑一次。
+        // 不能再靠错误关键词猜：宿主会把形状问题包成 "TRANSPORT ..."，
+        // 旧正则 /image|content|media|vision|block|unsupported|invalid/ 一条都不匹配，
+        // 于是整轮直接失败（22:59 她「没接上」就是这么来的）。
         const errText = String(draft.error ?? '')
-        if (!visionRetried && imageBlocks.length && /image|content|media|vision|block|unsupported|invalid/i.test(errText)) {
+        if (!visionRetried && round === 0 && imageBlocks.length) {
           visionRetried = true
-          messages[0] = {
+          // 覆盖**最后一条** user 消息（带图的就是它），不是 messages[0]：
+          // 有历史时 messages[0] 是更早的一句话，改掉等于篡改上下文。
+          const last = messages.length - 1
+          messages[last] = {
             role: 'user',
-            content: [{ type: 'text', text: `${userPrompt}\n\n（图片没传成功，按文字回答）` }],
+            content: [{ type: 'text', text: `${userPrompt}\n\n（图片没传成，按文字回答；别假装看过图。错误：${errText.slice(0, 80)}）` }],
           }
           continue
         }

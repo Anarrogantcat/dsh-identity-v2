@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url'
 
 const NOTES_URL = new URL('../assets/comfyui/lora-notes.json', import.meta.url)
 // 2026-12-09 的 87 支全压测结果（逐支实跑：有效 / 同图 / 秒回）
-const PROBE_URL = new URL('../assets/data/lora-probe.json', import.meta.url)
+// 放 assets/comfyui/ 而不是 assets/data/：data/ 被 .gitignore 的 `data/` 规则忽略，
+// 压测结论不跟仓库走 → sync-runtime 只同步 git 跟踪文件 → 运行时永远读不到（12-10 踩过）。
+const PROBE_URL = new URL('../assets/comfyui/lora-probe.json', import.meta.url)
 
 /** 读压测结果：name → {verdict, sec}；读不到就是空表（不抛） */
 async function readProbe() {

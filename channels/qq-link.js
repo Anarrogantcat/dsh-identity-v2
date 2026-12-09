@@ -257,6 +257,46 @@ export function createLink(opts = {}) {
         return
       }
 
+      // 合并转发：message 段里只有一个 {type:'forward', data:{id}} 的壳，
+      // 内容在另一处。以前只把壳标出来，她看到的是「合并转发（空的）」——
+      // 对方转发的聊天记录、图片全看不见（用户实测投诉点）。
+      //
+      // 注意：不能从 ev.data.forward 读 id —— Event 的字段是有白名单的，
+      // forward 根本不在里面（core/event.js 的 makeEvent 只带认识的字段），
+      // 所以这里直接看原始 message 段。
+      const fwdData = (Array.isArray(msg.message) ? msg.message : [])
+        .find((s) => s?.type === 'forward')?.data
+      if (fwdData?.id) {
+        void (async () => {
+          let extra = {}
+          try {
+            const r = await forwardContent(String(fwdData.id))
+            const nodes = r.ok && Array.isArray(r.data) ? r.data : []
+            if (nodes.length) {
+              const text = formatForwardNodes(nodes)
+              const media = []
+              for (const n of nodes) {
+                for (const im of Array.isArray(n.images) ? n.images : []) {
+                  media.push({ type: 'image', ref: im.url || im.file, remote: true })
+                }
+              }
+              extra = {
+                media: [...(ev.data.media ?? []), ...media],
+                // 正文里也要带上内容：核心只认 Event.text，光给 forward 字段她仍然只看到「[合并转发]」。
+                // 先去掉 parse 阶段留下的空壳占位，避免「[合并转发] [合并转发] ...」。
+                text: [String(ev.data.text ?? '').replace(/\[合并转发\]/g, '').trim(), `[合并转发]\n${text}`]
+                  .filter((s) => String(s ?? '').trim())
+                  .join('\n'),
+              }
+            }
+          } catch (err) {
+            logger.log?.('[qq-link] 展开合并转发失败：', err?.message ?? err)
+          }
+          deliver(extra)
+        })()
+        return
+      }
+
       // 私聊来自「她在的群」吗？这件事只有连接层查得动（要问 NapCat）。
       // 判出来标进 Event，核心再按 dmFromGroupMembers 决定放不放行。
       //
@@ -578,13 +618,19 @@ export function createLink(opts = {}) {
         ok: true,
         data: nodes.map((n) => {
           const p = n?.sender ?? {}
+          const segs = Array.isArray(n?.message) ? n.message : []
+          const images = segs
+            .filter((s) => s?.type === 'image')
+            .map((s) => ({ url: s?.data?.url ? String(s.data.url) : null, file: s?.data?.file ? String(s.data.file) : null }))
+            .filter((im) => im.url || im.file)
           return {
             name: String(p.card || p.nickname || ''),
             userId: p.user_id != null ? String(p.user_id) : null,
             time: Number(n?.time) || null,
             text: typeof n?.message === 'string'
               ? n.message
-              : (Array.isArray(n?.message) ? n.message.map((s) => (s?.type === 'text' ? String(s.data?.text ?? '') : `[${s?.type}]`)).join('') : ''),
+              : segs.map((s) => (s?.type === 'text' ? String(s.data?.text ?? '') : (s?.type === 'image' ? '[图片]' : `[${s?.type}]`))).join(''),
+            images,
           }
         }),
       }
@@ -839,6 +885,24 @@ export function createLink(opts = {}) {
     sendForward, // 发合并转发
     probeCapabilities, // 真的去问 NapCat 支持什么
   }
+}
+
+/**
+ * 合并转发的节点 → 可读正文。
+ * 纯函数，独立导出是为了能单测（网络部分测不了）。
+ * @param {Array<{name?:string, text?:string}>} nodes
+ * @param {number} maxChars 截断上限
+ */
+export function formatForwardNodes(nodes, maxChars = 2000) {
+  const lines = (Array.isArray(nodes) ? nodes : [])
+    .filter((n) => String(n?.text ?? '').trim())
+    .map((n) => {
+      const body = String(n?.text ?? '').trim()
+      const name = String(n?.name ?? '').trim()
+      return name ? `${name}：${body}` : body
+    })
+  const text = lines.join('\n')
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text
 }
 
 /** 打日志时把 token 遮掉 */

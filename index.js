@@ -829,11 +829,28 @@ export async function apply(ctx, config = {}) {
   // 结果永远是「宿主没有 llm 服务」。所以先看 ctx 上有没有，
   // 没有就把接管动作整个放进回调里。
   try {
-    const { setHostLlm, clearHostLlm } = await import('./llm/index.js')
+    const { setHostLlm, clearHostLlm, setHostSaveImage } = await import('./llm/index.js')
     const attach = async (svc) => {
       if (!svc) return false
       const t = setHostLlm(svc)
       if (t?.ok) {
+        // 图片通道：宿主 llm 只认 { type:'image', attachment:ImageAttachmentRef }，
+        // 引用必须由 attachments.saveImages() 生成。插件自己 base64 塞进去会
+        // 在宿主适配器 dispatch 里 TypeError（finish=TRANSPORT）——图整轮丢。
+        // 拿不到 attachments 时不报启动失败：transport 会退成纯文字并如实说看不了图。
+        try {
+          const attSvc = () => softGet(ctx, 'attachments')
+          setHostSaveImage(async (bytes, mediaType, name) => {
+            const att = attSvc()
+            if (!att || typeof att.saveImages !== 'function') throw new Error('宿主没有 attachments 服务')
+            const [ref] = await att.saveImages([{ data: bytes, mediaType, ...(name ? { name } : {}) }])
+            if (!ref?.attachmentId) throw new Error('attachments.saveImages 没有返回引用')
+            return ref
+          })
+        } catch (err) {
+          problems.push(`图片通道没接上：${err?.message ?? err}`)
+        }
+
         // 关键：setHostLlm 只是把通道挂到 llm/index.js 内部，
         // 而 mind 的 reply.compose 是从 impl.llm 取模型的 —— 两张表，得都填。
         // 不填这一步的表现就是：started 里有 llm、检查全绿，
@@ -847,7 +864,12 @@ export async function apply(ctx, config = {}) {
           // createLlm 内部调的就是这个闭包（读模块级 hostTransport），
           // 所以卸载时只要 clearHostLlm()，这个对象自然就取不到通道了，不用额外清 impl.llm
           // —— 保留了「想单独替换 impl.llm」的余地。
-          mind.install({ llm: createLlm() })
+          mind.install({
+    llm: createLlm(),
+    web: () => softGet(ctx, 'web'),
+    // 官方服务端联网要账号凭证：挂一个惰性取 deepseekAccount 的函数（没登录时返回 null）
+    account: () => softGet(ctx, 'deepseekAccount'),
+  })
           started.push('llm')
         } catch (err) {
           problems.push(`模型通道挂到 mind 失败：${err?.message ?? err}`)

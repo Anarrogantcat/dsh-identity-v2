@@ -33,7 +33,8 @@ export const GROUPS = Object.freeze([
   { id: 'chat', label: '对话', hint: '接话概率、冷却、沉默阈值' },
   { id: 'memory', label: '记忆', hint: '分域、上限、清扫周期' },
   { id: 'persona', label: '人设', hint: '基础人设、性格上限、优先级' },
-  { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连' },
+  { id: 'voice', label: '语音', hint: '总开关、音色引擎、语速、什么时候开口' },
+  { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连、群/私聊/主人白名单' },
   { id: 'danger', label: '权限与审计', hint: '谁能用、要不要打码、审计留几天' },
 ])
 
@@ -592,14 +593,14 @@ export const SCHEMA = Object.freeze([
   },
   {
     id: 'voice.enabled',
-    group: 'chat',
+    group: 'voice',
     type: 'bool',
     label: '语音条总开关',
     hint: '关掉之后只发文字，不再合成语音',
   },
   {
     id: 'voice.mode',
-    group: 'chat',
+    group: 'voice',
     type: 'enum',
     label: '什么时候出声',
     hint: 'never = 不发；asked = 被要求才发；sometimes = 按概率自己愿意发',
@@ -612,7 +613,7 @@ export const SCHEMA = Object.freeze([
   },
   {
     id: 'voice.chance',
-    group: 'chat',
+    group: 'voice',
     type: 'number',
     label: '愿意出声的概率',
     hint: 'sometimes 模式下，她愿意发的比例（0~1）',
@@ -621,7 +622,7 @@ export const SCHEMA = Object.freeze([
   },
   {
     id: 'scope.enforce',
-    group: 'chat',
+    group: 'channel',
     type: 'bool',
     label: '只理名单里的人',
     hint: '关掉等于回到谁都能触发，只建议调试时开',
@@ -786,6 +787,37 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
 
+  /* ---------------- 语音 ---------------- */
+  {
+    id: 'voice.engine',
+    group: 'voice',
+    type: 'enum',
+    label: '语音引擎',
+    hint: 'local = 本机 sherpa-onnx，零外部依赖、女声 zh_CN-xiao_ya；专属音色要另训模型（后续）',
+    options: ['local'],
+    optionLabels: { local: '本机 sherpa-onnx（女声 xiao_ya）' },
+  },
+  {
+    id: 'voice.speed',
+    group: 'voice',
+    type: 'number',
+    label: '语速',
+    hint: '1.0 原速；QQ 语音条别超过 1.2，快了听不清',
+    min: 0.5,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    id: 'voice.maxChars',
+    group: 'voice',
+    type: 'number',
+    label: '单条最多几个字',
+    hint: '太长合成慢、语音条也难听；默认 120',
+    min: 20,
+    max: 500,
+    int: true,
+  },
+
   /* ---------------- 通道 ---------------- */
   {
     id: 'transport.qq.url',
@@ -831,6 +863,40 @@ export const SCHEMA = Object.freeze([
     min: 1000,
     max: 600_000,
     int: true,
+  },
+  {
+    id: 'scope.groups',
+    group: 'channel',
+    type: 'list',
+    label: '群白名单',
+    hint: '一行一个群号；只有这些群里的消息会触发她',
+    maxItems: 60,
+    itemMaxLen: 20,
+  },
+  {
+    id: 'scope.dmUsers',
+    group: 'channel',
+    type: 'list',
+    label: '私聊白名单',
+    hint: '一行一个 QQ 号；允许私聊她的用户',
+    maxItems: 60,
+    itemMaxLen: 20,
+  },
+  {
+    id: 'roles.owners',
+    group: 'channel',
+    type: 'list',
+    label: '主人名单',
+    hint: '一行一个 QQ 号；主人的话优先级最高，也只能人填',
+    maxItems: 20,
+    itemMaxLen: 20,
+  },
+  {
+    id: 'scope.dmFromFriends',
+    group: 'channel',
+    type: 'bool',
+    label: '好友私聊放行',
+    hint: '开 = QQ 好友私聊她会被允许；关 = 非好友仍然拦',
   },
 
   /* ---------------- 权限与审计 ---------------- */

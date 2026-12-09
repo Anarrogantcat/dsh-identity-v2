@@ -123,6 +123,73 @@ export function classifyFinish(finish) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+/* ---------------- 图片：插件形状 → 宿主形状 ----------------
+ * 宿主的 llm 服务只认 ImageBlock = { type:'image', attachment: ImageAttachmentRef }，
+ * ImageAttachmentRef 必须由宿主的 attachments.saveImages() 生成（内容寻址、带宽高）。
+ * 插件以前直接发 { type:'image', data:<base64>, mimeType }（OpenAI 形状），
+ * 宿主适配器在 dispatch 里 TypeError → finish=error: TRANSPORT ...
+ * → 她「没接上」。所以这里在发请求前把 base64 图交给宿主附件服务换引用。
+ *
+ * 拿不到 attachments（宿主没注册）时**不能硬塞非法 block**：
+ * 退成一句纯文字，让她如实说「图存不了」，而不是整轮崩掉。
+ */
+let hostSaveImage = null
+
+/**
+ * 注入「保存一张图」的能力。参数：
+ *   saveImage(bytes: Uint8Array, mediaType: string, name?: string) => Promise<ImageAttachmentRef>
+ * @returns {{ok:boolean}}
+ */
+export function setHostSaveImage(fn) {
+  hostSaveImage = typeof fn === 'function' ? fn : null
+  return { ok: Boolean(hostSaveImage) }
+}
+
+/** 把 messages 里的 base64 图换成宿主附件引用；换不了的退成文字提示 */
+export async function materializeImages(messages) {
+  if (!Array.isArray(messages) || !messages.length) return messages
+  const out = []
+  for (const m of messages) {
+    if (!m || !Array.isArray(m.content)) {
+      out.push(m)
+      continue
+    }
+    let changed = false
+    const content = []
+    for (const b of m.content) {
+      if (!b || b.type !== 'image' || b.attachment) {
+        content.push(b)
+        continue
+      }
+      changed = true
+      const mediaType = String(b.mimeType ?? 'image/png')
+      let bytes = null
+      try {
+        bytes = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null
+      } catch {
+        bytes = null
+      }
+      if (!bytes?.length) {
+        content.push({ type: 'text', text: '（主人发了一张图，但图的内容读不出来）' })
+        continue
+      }
+      if (!hostSaveImage) {
+        content.push({ type: 'text', text: '（主人发了一张图，但宿主没有给附件服务，这张图我看不了）' })
+        continue
+      }
+      try {
+        const ref = await hostSaveImage(bytes, mediaType, b.name)
+        if (!ref?.attachmentId) throw new Error('附件引用为空')
+        content.push({ type: 'image', attachment: ref })
+      } catch (err) {
+        content.push({ type: 'text', text: `（主人发了一张图，但图存不进去：${String(err?.message ?? err).slice(0, 80)}）` })
+      }
+    }
+    out.push(changed ? { ...m, content } : m)
+  }
+  return out
+}
+
 /**
  * 造一个通道。
  *
@@ -163,7 +230,7 @@ export function createTransport(opts = {}) {
       model: req.model,
       // 必须过一遍 hostMessages：assistant/tool 消息缺 source 时，
       // 宿主 forAdapter() 会在 dispatch 里同步 TypeError（见 hostMessages 注释）
-      messages: hostMessages(messages, { provider: req.provider, model: req.model }),
+      messages: hostMessages(await materializeImages(messages), { provider: req.provider, model: req.model }),
       maxTokens,
     }
     if (req.system) payload.system = String(req.system)

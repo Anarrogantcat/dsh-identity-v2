@@ -203,10 +203,23 @@ export function parseMessage(message, selfId = null) {
         break
       }
       case 'node': {
-        // 合并转发的内联形式
+        // 合并转发的内联形式（有实现会把节点直接塞进 message 段，不另给 id）
         out.forward = out.forward ?? { inline: true, nodes: [] }
         out.forward.nodes.push(d)
-        soft.push('[合并转发]')
+        // 内联节点也要把内容抠出来：以前只压一个 [合并转发] 占位，
+        // 用户看到的就是「合并转发（空的）」。
+        const nd = d ?? {}
+        const inner = Array.isArray(nd.content) ? nd.content
+          : (Array.isArray(nd.data?.content) ? nd.data.content : [])
+        const nick = String(nd.name ?? nd.nickname ?? nd.data?.name ?? nd.data?.nickname ?? '').trim()
+        const body = inner
+          .map((s) => (typeof s === 'string' ? s
+            : (s?.type === 'text' ? String(s.data?.text ?? '')
+              : (s?.type === 'image' ? '[图片]' : ''))))
+          .join('')
+          .trim()
+        if (body) soft.push(nick ? `${nick}：${body}` : body)
+        else soft.push('[合并转发]')
         break
       }
       case 'file': {

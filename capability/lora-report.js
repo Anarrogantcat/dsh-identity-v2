@@ -1,7 +1,7 @@
 /**
  * `#底模 压测` / `#lora 压测`：把「本机 LoRA 逐支实跑」的结论渲染成一张实时卡。
  *
- * 数据来源：assets/data/lora-probe.json（2026-12-09 87 支 × 同提示词同种子 4 步实跑）。
+ * 数据来源：assets/comfyui/lora-probe.json（2026-12-09 87 支 × 同提示词同种子 4 步实跑）。
  * 判定口径（写死，避免误读）：
  *   - 有效  秒数 > 5 且 出图与其它条不同 → 这支 lora 真的在起作用
  *   - 同图  与另一支 lora 的出图完全相同 → 底座不认（架构不符）等于没装
@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { renderHtmlToPng } from './lora-card.js'
 
-const DATA = fileURLToPath(new URL('../assets/data/lora-probe.json', import.meta.url))
+const DATA = fileURLToPath(new URL('../assets/comfyui/lora-probe.json', import.meta.url))
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))

@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
        =================================================================== */
 
     const CSS = `
+      /* ================= 基础 ================= */
       .idn7-root{
         height:100%;min-height:0;box-sizing:border-box;overflow:auto;
         color-scheme:light dark;
@@ -51,166 +52,287 @@ window.__ModuleLoader__.load({
         --err:     var(--dsw-alias-state-error-primary);
         --idle:    var(--dsw-alias-state-idle-primary);
         --sidebar: var(--dsw-specific-sidebar-fill);
-        --radius: 10px;
-        --gap: 12px;
-        background:var(--bg);color:var(--text);
-        font: 13px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
-        padding: 20px clamp(12px,2.4vw,28px) 56px;
+        --mono:    var(--dsw-alias-font-mono);
+        --radius: 14px;
+        --radius-sm: 10px;
+        --gap: 14px;
+        --hair: color-mix(in srgb, var(--text) 8%, transparent);
+        background:
+          radial-gradient(1200px 360px at 12% -6%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 62%),
+          var(--bg);
+        color:var(--text);
+        font: 13px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+        padding: 18px clamp(12px,2.2vw,30px) 72px;
+        -webkit-font-smoothing:antialiased;
+        scrollbar-width:thin;
+        scrollbar-color: color-mix(in srgb, var(--text) 18%, transparent) transparent;
       }
       .idn7-root *{box-sizing:border-box}
+      .idn7-root::-webkit-scrollbar{width:10px;height:10px}
+      .idn7-root::-webkit-scrollbar-thumb{background:color-mix(in srgb, var(--text) 16%, transparent);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
+      .idn7-root::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb, var(--text) 28%, transparent);background-clip:padding-box}
       .idn7-root code{font-family:"Cascadia Code",Consolas,monospace;font-size:12px;color:var(--dim)}
+      .idn7-root :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-      /* ---------- 页头 ---------- */
+      /* ================= 页头 ================= */
+      .idn7-hero{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;
+        padding:16px 18px;border:1px solid var(--line);border-radius:calc(var(--radius) + 4px);
+        background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0%, var(--surface) 46%, var(--surface) 100%);
+        box-shadow:0 10px 30px -24px color-mix(in srgb, var(--text) 60%, transparent);
+        overflow:hidden}
+      .idn7-hero::after{content:"";position:absolute;inset:0;pointer-events:none;
+        background:radial-gradient(420px 160px at 92% -40%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%)}
+      .idn7-avatar{flex:none;width:46px;height:46px;border-radius:16px;display:grid;place-items:center;font-size:24px;
+        background:linear-gradient(145deg, color-mix(in srgb, var(--accent) 26%, var(--surface2)), color-mix(in srgb, var(--accent) 8%, var(--surface)));
+        border:1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+        box-shadow:inset 0 1px 0 color-mix(in srgb, white 35%, transparent)}
+      .idn7-title{min-width:0}
+      .idn7-title h1{font-size:21px;line-height:1.2;margin:0;letter-spacing:.01em;font-weight:700}
+      .idn7-title .meta{display:block;color:var(--dim);font-size:12px;margin-top:3px}
+      .idn7-pills{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto;align-items:center}
+      .idn7-pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;line-height:1;
+        padding:6px 10px;border-radius:999px;border:1px solid var(--line);
+        background:color-mix(in srgb, var(--surface2) 70%, transparent);color:var(--dim);white-space:nowrap}
+      .idn7-pill .dot{width:6px;height:6px;border-radius:50%;background:var(--idle);flex:0 0 auto}
+      .idn7-pill.ok{color:color-mix(in srgb, var(--ok) 82%, var(--text));border-color:color-mix(in srgb, var(--ok) 40%, var(--line))}
+      .idn7-pill.ok .dot{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent)}
+      .idn7-pill.warn{color:color-mix(in srgb, var(--warn) 82%, var(--text));border-color:color-mix(in srgb, var(--warn) 40%, var(--line))}
+      .idn7-pill.warn .dot{background:var(--warn)}
+      .idn7-pill.err{color:color-mix(in srgb, var(--err) 82%, var(--text));border-color:color-mix(in srgb, var(--err) 40%, var(--line))}
+      .idn7-pill.err .dot{background:var(--err)}
+      .idn7-pill b{color:inherit;font-weight:600}
+      .idn7-refresh{flex:none;margin-left:4px}
+      .idn7-refresh .spin{display:inline-flex;animation:idn7spin .9s linear infinite}
+      @keyframes idn7spin{to{transform:rotate(360deg)}}
+
       .idn7-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
       .idn7-head h1{font-size:20px;margin:0;letter-spacing:.02em}
       .idn7-head .meta{color:var(--dim);font-size:12px}
       .idn7-head .tag{font-size:11px;padding:2px 7px;border:1px solid var(--line2);border-radius:999px;color:var(--dim)}
-      .idn7-notice{margin-top:14px;padding:10px 12px;border-radius:var(--radius);
-        background:var(--surface2);border:1px solid var(--line);color:var(--dim);font-size:12px}
+
+      .idn7-notice{margin-top:12px;padding:10px 12px;border-radius:var(--radius-sm);
+        background:color-mix(in srgb, var(--warn) 8%, var(--surface2));
+        border:1px solid color-mix(in srgb, var(--warn) 30%, var(--line));color:var(--dim);font-size:12px}
       .idn7-notice b{color:var(--text)}
 
-      /* ---------- 标签栏 ---------- */
-      .idn7-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 2px}
-      .idn7-tab{font:inherit;font-size:12.5px;line-height:1;padding:8px 15px;border-radius:999px;cursor:pointer;
-        border:1px solid var(--line2);background:var(--surface);color:var(--dim)}
-      .idn7-tab:hover{border-color:var(--accent);color:var(--text)}
-      .idn7-tab.on{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+      /* ================= 标签栏 ================= */
+      .idn7-tabs{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin:16px 0 4px;
+        padding:4px;border-radius:999px;border:1px solid var(--line);
+        background:color-mix(in srgb, var(--surface2) 75%, var(--bg))}
+      .idn7-tab{font:inherit;font-size:12.5px;line-height:1;padding:8px 18px;border-radius:999px;cursor:pointer;
+        border:1px solid transparent;background:transparent;color:var(--dim);transition:color .15s, background .15s, box-shadow .15s}
+      .idn7-tab:hover{color:var(--text);background:color-mix(in srgb, var(--surface) 70%, transparent)}
+      .idn7-tab.on{color:var(--text);font-weight:600;background:var(--surface);
+        border-color:var(--line);box-shadow:0 2px 8px -4px color-mix(in srgb, var(--text) 40%, transparent)}
       .idn7-tab-note{margin-left:auto;color:var(--dim);font-size:11.5px;max-width:46ch}
 
-      /* ---------- 段 ---------- */
-      .idn7-section{margin-top:22px}
-      .idn7-section>h2{font-size:14px;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);
-        display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
-      .idn7-section>h2 .idx{color:var(--dim);font-weight:400;font-size:12px}
-      .idn7-section>h2 .cite{color:var(--dim);font-weight:400;font-size:11px;margin-left:auto}
+      /* ================= 段 ================= */
+      .idn7-section{margin-top:26px}
+      .idn7-section>h2{font:inherit;font-size:14px;font-weight:650;margin:0 0 12px;padding:0 0 8px;
+        display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+      .idn7-section>h2 .idx{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 7px;border-radius:8px;
+        font-size:11.5px;font-weight:600;color:var(--accent);
+        background:color-mix(in srgb, var(--accent) 12%, transparent);
+        border:1px solid color-mix(in srgb, var(--accent) 22%, transparent)}
+      .idn7-section>h2 .cite{color:var(--idle);font-weight:400;font-size:11px;margin-left:auto}
 
-      /* ---------- 卡片 ---------- */
-      .idn7-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+      /* ================= 卡片 ================= */
+      .idn7-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
       .idn7-grid+.idn7-grid{margin-top:var(--gap)}
-      .idn7-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 13px;min-width:0}
-      .idn7-card>h3{margin:0 0 10px;font-size:12.5px;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-      .idn7-card>h3 .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:0 0 auto}
-      .idn7-card>h3 .field{margin-left:auto;color:var(--idle);font-weight:400;font-size:10.5px;font-family:"Cascadia Code",Consolas,monospace}
-      .idn7-sub{color:var(--dim);font-size:11.5px;margin-top:8px}
+      .idn7-card{position:relative;border-radius:var(--radius);padding:14px 15px 15px;min-width:0;
+        border:1px solid var(--line);
+        background:linear-gradient(180deg, color-mix(in srgb, var(--surface2) 42%, var(--surface)), var(--surface));
+        box-shadow:0 1px 0 color-mix(in srgb, white 12%, transparent) inset, 0 8px 24px -22px color-mix(in srgb, var(--text) 70%, transparent);
+        transition:border-color .16s, box-shadow .16s, transform .16s}
+      .idn7-card:hover{border-color:color-mix(in srgb, var(--accent) 32%, var(--line));
+        box-shadow:0 14px 30px -24px color-mix(in srgb, var(--text) 80%, transparent);transform:translateY(-1px)}
+      .idn7-card>h3{margin:0 0 12px;font-size:12.5px;font-weight:650;display:flex;flex-wrap:wrap;align-items:center;gap:7px;min-height:20px}
+      .idn7-card>h3 .dot{width:7px;height:7px;border-radius:2px;background:var(--accent);flex:0 0 auto;
+        box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent)}
+      .idn7-card>h3 .field{margin-left:auto;color:var(--idle);font-weight:400;font-size:10.5px;font-family:var(--mono);
+        overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%}
+      .idn7-badge{font-size:10px;line-height:1.6;padding:1px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap;opacity:.9}
+      .idn7-badge.have{color:var(--ok);background:color-mix(in srgb, var(--ok) 9%, transparent)}
+      .idn7-badge.ext{color:var(--warn);background:color-mix(in srgb, var(--warn) 9%, transparent)}
+      .idn7-badge.new{color:var(--idle);background:color-mix(in srgb, var(--idle) 10%, transparent)}
+      .idn7-sub{color:var(--dim);font-size:11.5px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair)}
       .idn7-sub.warn{color:var(--warn)}
-      .idn7-empty{color:var(--idle);font-size:12px;font-style:normal}
-      .idn7-thoughts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-      .idn7-thoughts li{display:flex;gap:10px;font-size:12px;line-height:1.6}
-      .idn7-when{flex:none;font-family:var(--dsw-alias-font-mono);font-size:11px;color:var(--dim);padding-top:2px}
-      .idn7-gist{color:var(--label2,var(--dim))}
+      .idn7-empty{margin:2px 0;padding:16px 14px;border-radius:var(--radius-sm);border:1px dashed var(--line2);
+        background:color-mix(in srgb, var(--surface2) 40%, transparent);color:var(--idle);font-size:12px;text-align:center;font-style:normal}
+      .idn7-thoughts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+      .idn7-thoughts li{display:flex;gap:10px;font-size:12px;line-height:1.6;padding:6px 8px;border-radius:8px;background:color-mix(in srgb, var(--surface2) 55%, transparent)}
+      .idn7-when{flex:none;font-family:var(--mono);font-size:11px;color:var(--idle);padding-top:2px}
+      .idn7-gist{color:color-mix(in srgb, var(--text) 82%, var(--dim))}
 
-      /* 状态徽标 */
-      .idn7-badge{font-size:10px;line-height:1.5;padding:1px 6px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
-      .idn7-b-have{color:var(--ok)}
-      .idn7-b-ext{color:var(--warn)}
-      .idn7-b-new{color:var(--idle)}
+      /* 旧徽标（保留兼容） */
+      .idn7-b-have{color:var(--ok)} .idn7-b-ext{color:var(--warn)} .idn7-b-new{color:var(--idle)}
 
-      /* ---------- 四档关系 ---------- */
+      /* ================= 四档关系 ================= */
       .idn7-stages{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
-      .idn7-stages li{flex:1 1 120px;padding:8px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
-      .idn7-stages li.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-      .idn7-stages .nm{font-size:12.5px;font-weight:600;display:block}
-      .idn7-stages .cr{color:var(--dim);font-size:11px;display:block;margin-top:2px}
-      .idn7-stages .now{color:var(--accent);font-size:10.5px}
+      .idn7-stages li{flex:1 1 130px;padding:10px 11px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--line)}
+      .idn7-stages li.on{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 9%, var(--surface2));
+        box-shadow:inset 0 0 0 1px var(--accent)}
+      .idn7-stages .nm{font-size:13px;font-weight:650;display:block;letter-spacing:.02em}
+      .idn7-stages .cr{color:var(--dim);font-size:11px;display:block;margin-top:3px}
+      .idn7-stages .now{color:var(--accent);font-size:10.5px;margin-left:4px}
 
-      /* ---------- vital ---------- */
-      .idn7-vitals{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
-      .idn7-vitals div{padding:9px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
-      .idn7-vitals .k{font-size:11px;color:var(--dim);display:block}
-      .idn7-vitals .v{font-size:16px;font-weight:600;display:block;margin-top:1px}
+      /* ================= 体征 ================= */
+      .idn7-vitals{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(128px,1fr))}
+      .idn7-vitals div{padding:10px 11px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--line)}
+      .idn7-vitals .k{font-size:11px;color:var(--dim);display:block;letter-spacing:.02em}
+      .idn7-vitals .v{font-size:17px;font-weight:650;display:block;margin-top:2px;letter-spacing:.01em}
       .idn7-vitals .n{font-size:10.5px;color:var(--idle);display:block;margin-top:2px}
       .idn7-v-ok .v{color:var(--ok)} .idn7-v-idle .v{color:var(--idle)} .idn7-v-bad .v{color:var(--err)} .idn7-v-warn .v{color:var(--warn)}
 
-      /* ---------- 指标小格 ---------- */
-      .idn7-kpis{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
-      .idn7-kpi{padding:9px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);text-align:center}
+      /* ================= 指标格 ================= */
+      .idn7-kpis{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}
+      .idn7-kpi{padding:11px 10px;border-radius:var(--radius-sm);text-align:center;
+        background:radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%), var(--surface2);
+        border:1px solid var(--line)}
       .idn7-kpi .t{font-size:10.5px;color:var(--dim);display:block}
-      .idn7-kpi .v{font-size:18px;font-weight:600;display:block;margin:2px 0}
+      .idn7-kpi .v{font-size:20px;font-weight:700;display:block;margin:3px 0;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
       .idn7-kpi .n{font-size:10.5px;color:var(--idle);display:block}
-      .idn7-kpi.off .v{color:var(--idle)}
-      .idn7-kpi.ok .v{color:var(--ok)}
+      .idn7-kpi.off .v{color:var(--idle)} .idn7-kpi.ok .v{color:var(--ok)}
 
-      /* ---------- 功能状态灯 ---------- */
-      .idn7-lights{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-      .idn7-light{padding:9px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
-      .idn7-light .h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600}
+      /* ================= 状态灯 ================= */
+      .idn7-lights{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+      .idn7-light{padding:10px 11px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--line)}
+      .idn7-light .h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650}
       .idn7-light .led{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--idle)}
-      .idn7-light.on .led{background:var(--ok)} .idn7-light.warn .led{background:var(--warn)}
+      .idn7-light.on .led{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent)}
+      .idn7-light.warn .led{background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb, var(--warn) 20%, transparent);animation:idn7breath 1.8s ease-in-out infinite}
       .idn7-light.off .led{background:var(--err)}
-      .idn7-light .why{color:var(--dim);font-size:11px;margin-top:4px;display:block}
+      @keyframes idn7breath{0%,100%{opacity:1}50%{opacity:.35}}
+      .idn7-light .why{color:var(--dim);font-size:11px;margin-top:5px;display:block;line-height:1.55}
 
-      /* ---------- 七情 ---------- */
-      .idn7-moods{display:grid;gap:6px;grid-template-columns:repeat(7,1fr);margin-top:2px}
-      .idn7-moods .m{display:flex;flex-direction:column;align-items:center;gap:3px}
-      .idn7-moods .bar{width:100%;height:56px;border-radius:4px;background:var(--surface2);position:relative;overflow:hidden;border:1px solid var(--line)}
-      .idn7-moods .fill{position:absolute;left:0;right:0;bottom:0;background:var(--accent);opacity:.75}
-      .idn7-moods .m.neg .fill{background:var(--warn)}
+      /* ================= 七情 ================= */
+      .idn7-moods{display:grid;gap:7px;grid-template-columns:repeat(7,1fr);margin-top:2px}
+      .idn7-moods .m{display:flex;flex-direction:column;align-items:center;gap:4px}
+      .idn7-moods .bar{width:100%;height:58px;border-radius:8px;background:linear-gradient(180deg, var(--surface2), color-mix(in srgb, var(--surface2) 70%, var(--bg)));position:relative;overflow:hidden;border:1px solid var(--line)}
+      .idn7-moods .fill{position:absolute;left:0;right:0;bottom:0;border-radius:6px 6px 0 0;
+        background:linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, white 6%), color-mix(in srgb, var(--accent) 55%, transparent));transition:height .3s}
+      .idn7-moods .m.neg .fill{background:linear-gradient(180deg, color-mix(in srgb, var(--warn) 80%, white 4%), color-mix(in srgb, var(--warn) 50%, transparent))}
       .idn7-moods .base{position:absolute;left:0;right:0;height:0;border-top:1px dashed var(--line2);bottom:30%}
       .idn7-moods .nm{font-size:11px;color:var(--dim)}
-      .idn7-moods .vl{font-size:10.5px;font-variant-numeric:tabular-nums}
+      .idn7-moods .vl{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--dim)}
       .idn7-kv{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:11.5px;color:var(--dim)}
       .idn7-kv b{color:var(--text);font-variant-numeric:tabular-nums}
-      .idn7-why-line{margin-top:8px;padding:7px 9px;border-left:2px solid var(--warn);background:var(--surface2);border-radius:0 6px 6px 0;font-size:11.5px;color:var(--dim)}
+      .idn7-why-line{margin-top:10px;padding:8px 10px;border-left:2px solid var(--warn);
+        background:color-mix(in srgb, var(--warn) 7%, var(--surface2));border-radius:0 8px 8px 0;font-size:11.5px;color:var(--dim)}
       .idn7-why-line q{color:var(--text)}
 
-      /* ---------- 进度条 ---------- */
-      .idn7-bar-row{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--dim);margin:6px 0}
-      .idn7-bar-row .track{flex:1;height:4px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden}
-      .idn7-bar-row .fill{height:100%;background:var(--accent)}
+      /* ================= 进度条 ================= */
+      .idn7-bar-row{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--dim);margin:7px 0}
+      .idn7-bar-row .track{flex:1;height:6px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden}
+      .idn7-bar-row .fill{height:100%;border-radius:999px;
+        background:linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, transparent), var(--accent))}
       .idn7-bar-row .num{font-variant-numeric:tabular-nums;color:var(--text);min-width:64px;text-align:right}
 
-      /* ---------- 表格 ---------- */
-      .idn7-table{width:100%;border-collapse:collapse;font-size:12px}
-      .idn7-table th,.idn7-table td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-      .idn7-table th{color:var(--dim);font-weight:600;font-size:11px}
+      /* ================= 表格 ================= */
+      .idn7-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+      .idn7-table th,.idn7-table td{padding:7px 9px;text-align:left;vertical-align:top;border-bottom:1px solid var(--hair)}
+      .idn7-table th{color:var(--dim);font-weight:600;font-size:10.5px;letter-spacing:.04em}
+      .idn7-table tbody tr:last-child td{border-bottom:0}
+      .idn7-table tbody tr:hover td{background:color-mix(in srgb, var(--accent) 4%, transparent)}
       .idn7-table td.num{text-align:right;font-variant-numeric:tabular-nums}
 
-      /* ---------- 她怎么想 ---------- */
-      .idn7-thought{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+      /* ================= 通道能力 ================= */
+      .idn7-state{display:inline-flex;align-items:center;gap:6px}
+      .idn7-state::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--idle)}
+      .idn7-state.ok::before{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
+      .idn7-state.bad::before{background:var(--warn)}
+      .idn7-caps-title{font-size:11px;color:var(--dim);margin:12px 0 8px;letter-spacing:.02em}
+      .idn7-caps{display:flex;flex-wrap:wrap;gap:6px}
+      .idn7-cap{font-size:11.5px;line-height:1;padding:5px 9px;border-radius:999px;white-space:nowrap;
+        border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));
+        color:var(--text);background:color-mix(in srgb,var(--accent) 7%,transparent)}
+      .idn7-caps-note{font-size:11px;color:var(--idle);margin-top:8px}
+
+      /* ================= 她的思考 ================= */
+      .idn7-thought{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--hair)}
       .idn7-thought:last-child{border-bottom:0;padding-bottom:0}
-      .idn7-thought .when{flex:0 0 46px;color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+      .idn7-thought .when{flex:0 0 46px;color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums;font-family:var(--mono)}
       .idn7-thought .body{flex:1;min-width:0}
       .idn7-thought .kind{font-size:10.5px;color:var(--accent);border:1px solid currentColor;border-radius:999px;padding:0 6px;margin-right:6px}
-      .idn7-thought .topic{font-size:12.5px;font-weight:600}
-      .idn7-thought .chain{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);font-size:12px;color:var(--dim);white-space:pre-wrap;font-family:inherit}
-      .idn7-thought .chain .dec{color:var(--text);font-weight:600}
+      .idn7-thought .topic{font-size:12.5px;font-weight:650}
+      .idn7-thought .chain{margin:6px 0 0;padding:9px 11px;border-radius:var(--radius-sm);
+        background:var(--surface2);border:1px solid var(--line);font-size:12px;color:var(--dim);white-space:pre-wrap;font-family:inherit}
+      .idn7-thought .chain .dec{color:var(--text);font-weight:650}
       .idn7-thought .cost{color:var(--idle);font-size:10.5px;margin-top:4px;display:block}
 
-      /* ---------- 设置 ---------- */
-      .idn7-settings-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(2,minmax(0,1fr))}
-      .idn7-settings-grid .idn7-card{min-width:0}
-      .idn7-settings-grid .idn7-table td{padding:8px}
+      /* ================= 设置 ================= */
+      .idn7-settings-grid{columns:2;column-gap:var(--gap)}
+      .idn7-settings-grid .idn7-card{break-inside:avoid;display:inline-block;width:100%;margin:0 0 var(--gap);vertical-align:top;min-width:0}
+      .idn7-settings-grid .idn7-table td{padding:8px 7px}
+      .idn7-settings-grid .idn7-table th:nth-child(1),.idn7-settings-grid .idn7-table td:nth-child(1){width:24%}
+      .idn7-settings-grid .idn7-table th:nth-child(3),.idn7-settings-grid .idn7-table td:nth-child(3){width:40%}
+      .idn7-subtabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 12px}
+      .idn7-subtab{font:inherit;font-size:12px;line-height:1;padding:7px 12px;border-radius:999px;cursor:pointer;
+        border:1px solid var(--line);background:color-mix(in srgb,var(--surface2) 60%,transparent);color:var(--dim);
+        display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,color .15s,background .15s}
+      .idn7-subtab:hover{color:var(--text);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+      .idn7-subtab.on{color:var(--text);border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
+        background:color-mix(in srgb,var(--accent) 10%,var(--surface));font-weight:600}
+      .idn7-subtab .n{font-size:10.5px;color:var(--idle);font-variant-numeric:tabular-nums}
+      .idn7-subtab.on .n{color:var(--accent)}
       .idn7-settings-count{font-size:11px;color:var(--idle);margin:-2px 0 8px}
-.idn7-settings-id{margin-top:2px}
+      .idn7-settings-id{margin-top:2px}
       .idn7-settings-id code{font-size:10.5px;color:var(--idle);word-break:break-all}
       .idn7-settings-ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
       .idn7-settings-ctl .idn7-input{min-width:0;width:100%}
-      .idn7-settings-why{width:43%;color:var(--dim);font-size:11.5px}
-      .idn7-settings-default{color:var(--idle);font-size:10.5px;margin-top:2px}
-      @media (max-width:960px){.idn7-settings-grid{grid-template-columns:1fr}}
-      .idn7-switch{display:flex;align-items:center;gap:8px}
-      .idn7-switch-text{font-size:12px;color:var(--dim)}
-      .idn7-input{background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:6px;
-        padding:4px 7px;font:inherit;font-size:12px;min-width:0;max-width:100%}
-      .idn7-input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+      .idn7-settings-why{width:43%;color:var(--dim);font-size:11.5px;line-height:1.55}
+      .idn7-settings-default{color:var(--idle);font-size:10.5px;margin-top:3px}
+      @media (max-width:980px){.idn7-settings-grid{columns:1}}
+      .idn7-switch{display:inline-flex;align-items:center;gap:9px;cursor:pointer;user-select:none}
+      .idn7-switch input{appearance:none;-webkit-appearance:none;margin:0;width:36px;height:20px;border-radius:999px;position:relative;cursor:pointer;
+        background:var(--surface2);border:1px solid var(--line2);transition:background .15s,border-color .15s;flex:0 0 auto}
+      .idn7-switch input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;
+        background:var(--dim);transition:transform .15s, background .15s}
+      .idn7-switch input:checked{background:var(--accent);border-color:var(--accent)}
+      .idn7-switch input:checked::after{transform:translateX(16px);background:var(--bg)}
+      .idn7-switch-text{font-size:12px;color:var(--dim);min-width:16px}
+      .idn7-input{background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:8px;
+        padding:6px 9px;font:inherit;font-size:12px;min-width:0;max-width:100%;transition:border-color .15s, box-shadow .15s}
+      .idn7-input:hover{border-color:color-mix(in srgb, var(--accent) 35%, var(--line2))}
+      .idn7-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent)}
       .idn7-input[disabled]{opacity:.55}
-      .idn7-textarea{min-height:52px;width:100%}
-      /* 枚举项用原生下拉：点开就有选项，别让人猜「这里能不能切」 */
-      .idn7-select{appearance:auto;-webkit-appearance:auto;cursor:pointer;width:100%}
-      .idn7-btn{font:inherit;font-size:12px;padding:4px 12px;border-radius:999px;cursor:pointer;
-        border:1px solid var(--line2);background:var(--surface);color:var(--text)}
-      .idn7-btn:hover{border-color:var(--accent)}
-      .idn7-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
-      .idn7-btn.danger{color:var(--err);border-color:var(--err)}
-      .idn7-btn[disabled]{opacity:.45;cursor:not-allowed}
-      .idn7-save-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+      .idn7-textarea{min-height:58px;width:100%;resize:vertical;line-height:1.55}
+      .idn7-select{appearance:auto;-webkit-appearance:auto;cursor:pointer;width:100%;padding-right:28px}
+      .idn7-btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;padding:7px 14px;border-radius:999px;cursor:pointer;
+        border:1px solid var(--line2);background:var(--surface);color:var(--text);transition:border-color .15s, background .15s, transform .06s}
+      .idn7-btn:hover{border-color:color-mix(in srgb, var(--accent) 55%, var(--line2));background:color-mix(in srgb, var(--accent) 5%, var(--surface))}
+      .idn7-btn:active{transform:translateY(1px)}
+      .idn7-btn.primary{color:var(--bg);font-weight:650;border-color:transparent;
+        background:linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, white 8%), var(--accent));
+        box-shadow:0 6px 16px -10px color-mix(in srgb, var(--accent) 80%, transparent)}
+      .idn7-btn.primary:hover{filter:brightness(1.05)}
+      .idn7-btn.danger{color:var(--err);border-color:color-mix(in srgb, var(--err) 45%, var(--line2));background:transparent}
+      .idn7-btn.danger:hover{background:color-mix(in srgb, var(--err) 8%, transparent)}
+      .idn7-btn[disabled]{opacity:.45;cursor:not-allowed;transform:none}
+      .idn7-save-bar{position:sticky;bottom:14px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:12px;
+        margin-top:18px;padding:11px 14px;border:1px solid var(--line);border-radius:var(--radius);
+        background:color-mix(in srgb, var(--surface) 86%, transparent);
+        backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+        box-shadow:0 16px 40px -28px color-mix(in srgb, var(--text) 90%, transparent)}
+      .idn7-save-bar .dirty{font-size:11.5px;color:var(--dim)}
       .idn7-save-bar .ok{color:var(--ok);font-size:12px}
-      .idn7-save-bar .bad{color:var(--err);font-size:12px}
+      .idn7-save-bar .bad{color:var(--err);font-size:12px;max-width:60ch}
 
-      /* ---------- 三态 ---------- */
-      .idn7-skel{height:14px;border-radius:6px;background:var(--surface2);animation:idn7pulse 1.2s ease-in-out infinite}
-      @keyframes idn7pulse{0%,100%{opacity:.55}50%{opacity:.95}}
-      .idn7-error{padding:14px;border:1px solid var(--err);border-radius:var(--radius);color:var(--err);font-size:12.5px}
+      /* ================= 三态 ================= */
+      .idn7-skel{height:14px;border-radius:8px;background:linear-gradient(90deg, var(--surface2) 0%, color-mix(in srgb, var(--surface2) 55%, var(--surface)) 40%, var(--surface2) 80%);background-size:220% 100%;animation:idn7shimmer 1.3s ease-in-out infinite}
+      @keyframes idn7shimmer{0%{background-position:120% 0}100%{background-position:-80% 0}}
+      .idn7-error{padding:14px;border:1px solid color-mix(in srgb, var(--err) 55%, var(--line));border-radius:var(--radius);
+        color:var(--err);font-size:12.5px;background:color-mix(in srgb, var(--err) 7%, var(--surface))}
+      @media (max-width:720px){
+        .idn7-hero{padding:14px}
+        .idn7-pills{margin-left:0;width:100%}
+        .idn7-refresh{margin-left:auto}
+      }
+      @media (prefers-reduced-motion: reduce){
+        .idn7-card,.idn7-btn,.idn7-input,.idn7-switch input{transition:none}
+        .idn7-light.warn .led{animation:none}
+        .idn7-skel{animation:none}
+      }
     `
 
     /* ===================================================================
@@ -316,21 +438,24 @@ window.__ModuleLoader__.load({
 
     /* ---------------- 通用小部件（与 demo 一一对应） ---------------- */
 
-    function Card({ title, children }) {
+    function Card({ title, children, field, badge, badgeKind }) {
       return h('div', { className: 'idn7-card' },
         h('h3', null,
           h('span', { className: 'dot' }),
           title,
+          badge ? h('span', { className: `idn7-badge ${badgeKind ?? 'new'}` }, badge) : null,
+          field ? h('span', { className: 'field', title: field }, field) : null,
         ),
         children,
       )
     }
 
-    function Section({ idx, title, children }) {
+    function Section({ idx, title, cite, children }) {
       return h('section', { className: 'idn7-section' },
         h('h2', null,
           idx ? h('span', { className: 'idx' }, idx) : null,
           title,
+          cite ? h('span', { className: 'cite' }, cite) : null,
         ),
         children,
       )
@@ -627,15 +752,32 @@ window.__ModuleLoader__.load({
 
     function ChannelCard({ sum }) {
       const ch = sum?.channel
+      const CAP_LABELS = {
+        images: '收图片', voice: '收语音', recall: '撤回', react: '表情回应',
+        groupAllMessages: '群全体消息', groupCard: '群名片', memberList: '成员列表',
+        recallEvent: '撤回事件', pokeEvent: '戳一戳', mergedForwardIn: '收合并转发',
+        reactionEvent: '回应事件', quoteOut: '引用发送', voiceOut: '发语音',
+        fileOut: '发文件', videoOut: '发视频', groupAdmin: '群管理',
+        realUsage: '真实用量', sst: '语音转文字', roster: '群名单', mergedForwardOut: '发合并转发',
+      }
+      const caps = Array.isArray(ch?.caps) ? ch.caps : []
+      const stateText = ch?.state === 'open' ? '在线' : (ch?.state ?? '—')
       return h(Card, { title: '通道', field: 'registry.channels[]', badge: '已接', badgeKind: 'have' },
         ch
-          ? h('table', { className: 'idn7-table' },
-              h('tbody', null,
-                h('tr', null, h('td', null, '状态'), h('td', null, ch.state ?? '—')),
-                h('tr', null, h('td', null, '账号'), h('td', null, ch.selfId ?? '—')),
-                h('tr', null, h('td', null, '最近收到'), h('td', null, fmtTime(ch.lastSeenAt))),
-                h('tr', null, h('td', null, '能力'), h('td', null, Array.isArray(ch.caps) ? ch.caps.join(' / ') : '—')),
+          ? h('div', null,
+              h('table', { className: 'idn7-table' },
+                h('tbody', null,
+                  h('tr', null, h('td', null, '状态'),
+                    h('td', null, h('span', { className: `idn7-state ${ch.state === 'open' ? 'ok' : 'bad'}` }, stateText))),
+                  h('tr', null, h('td', null, '账号'), h('td', null, ch.selfId ?? '—')),
+                  h('tr', null, h('td', null, '最近收到'), h('td', null, fmtTime(ch.lastSeenAt))),
+                ),
               ),
+              h('div', { className: 'idn7-caps-title' }, `能力（${caps.length} 项）`),
+              caps.length
+                ? h('div', { className: 'idn7-caps' }, caps.map((c) => h('span', { key: c, className: 'idn7-cap', title: c }, CAP_LABELS[c] ?? c)))
+                : h('p', { className: 'idn7-empty' }, '适配器还没报能力，QQ 可能没连上。'),
+              h('div', { className: 'idn7-caps-note' }, '来自 QQ 适配器 can_* 探测；鼠标悬停可看原始动作名。'),
             )
           : h('p', { className: 'idn7-empty' }, '通道没接上。QQ 适配器在 channels/qq.js，靠 registry.registerChannel 接线。'),
       )
@@ -801,12 +943,27 @@ window.__ModuleLoader__.load({
       return out
     }
 
+    const SETTINGS_CATS = Object.freeze([
+      { key: 'chat', label: '对话' },
+      { key: 'memory', label: '记忆' },
+      { key: 'persona', label: '人设' },
+      { key: 'draw', label: '画图' },
+      { key: 'voice', label: '语音' },
+      { key: 'channel', label: '通道' },
+      { key: 'danger', label: '权限与审计' },
+    ])
+    const CAT_OF = new Map(SETTINGS_CATS.map((c) => [c.key, c.key]))
+    function catOf(groupId) {
+      return CAT_OF.get(String(groupId ?? '')) ?? 'chat'
+    }
+
     function SettingsBody() {
       const [groups, setGroups] = React.useState(null)
       const [phase, setPhase] = React.useState('loading')
       const [err, setErr] = React.useState('')
       const [patch, setPatch] = React.useState({})
       const [save, setSave] = React.useState({ phase: 'idle', msg: '' })
+      const [cat, setCat] = React.useState(null)
 
       const load = React.useCallback(async () => {
         setPhase('loading'); setErr('')
@@ -835,16 +992,32 @@ window.__ModuleLoader__.load({
       )
       if (phase === 'error') return h(ErrorBox, { onRetry: load }, `设置读不到：${err}`)
 
+      const dirty = Object.keys(patch).length
+      const secs = (groups ?? []).flatMap((g) => settingsSections(g).map((sec) => ({
+        key: g.id + '/' + sec.key,
+        g,
+        sec,
+        cat: catOf(g.id),
+      })))
+      const cats = SETTINGS_CATS
+        .map((c) => ({ ...c, n: secs.filter((s) => s.cat === c.key).length }))
+        .filter((c) => c.n > 0)
+      const active = cat && cats.some((c) => c.key === cat) ? cat : (cats[0]?.key ?? 'chat')
+      const shown = secs.filter((s) => s.cat === active)
       return h('div', null,
-        h('div', { className: 'idn7-section' },
-          h('h2', null, h('span', { className: 'idx' }, '⚙'), '设置'),
-        ),
+        h('div', { className: 'idn7-subtabs' }, cats.map((c) => h('button', {
+          key: c.key,
+          className: `idn7-subtab${active === c.key ? ' on' : ''}`,
+          onClick: () => setCat(c.key),
+        }, c.label, h('span', { className: 'n' }, String(c.n))))),
         h('div', { className: 'idn7-settings-grid' },
-          (groups ?? []).flatMap((g) => settingsSections(g).map((sec) => h(Card, {
-            key: g.id + '/' + sec.key,
-            title: sec.key === g.id ? (g.label ?? g.id) : `${sec.label}`,
+          shown.map(({ key, g, sec }) => h(Card, {
+            key,
+            title: sec.key === g.id ? (g.label ?? g.id) : sec.label,
+            badge: `${sec.items.length} 项`,
+            badgeKind: 'new',
+            field: sec.key,
           },
-            h('div', { className: 'idn7-settings-count' }, `${g.label ?? ''} · ${sec.items.length} 项`),
             h('table', { className: 'idn7-table' },
               h('thead', null, h('tr', null,
                 h('th', null, '项'), h('th', null, '值'), h('th', null, '说明'),
@@ -856,19 +1029,20 @@ window.__ModuleLoader__.load({
                 onChange: (v) => setVal(it.id, v),
               }))),
             ),
-          ))),
-          h(Card, { key: 'danger', title: '危险' },
+          )),
+          active === 'danger' ? h(Card, { key: 'danger-actions', title: '危险操作', badge: `${DANGER_ACTIONS.length} 项`, badgeKind: 'ext' },
             h('table', { className: 'idn7-table' },
               h('thead', null, h('tr', null,
                 h('th', null, '动作'), h('th', null, '操作'), h('th', null, '说明'),
               )),
               h('tbody', null, DANGER_ACTIONS.map((d) => h(DangerRow, { key: d.id, item: d }))),
             ),
-          ),
+          ) : null,
         ),
         h('div', { className: 'idn7-save-bar' },
-          h('button', { className: 'idn7-btn primary', disabled: save.phase === 'busy' || !Object.keys(patch).length, onClick: saveAll },
-            save.phase === 'busy' ? '保存中…' : `保存${Object.keys(patch).length ? `（${Object.keys(patch).length} 项）` : ''}`),
+          h('button', { className: 'idn7-btn primary', disabled: save.phase === 'busy' || !dirty, onClick: saveAll },
+            save.phase === 'busy' ? '保存中…' : dirty ? `保存改动（${dirty} 项）` : '保存改动'),
+          h('span', { className: 'dirty' }, dirty ? `有 ${dirty} 项未保存` : '没有改动'),
           save.phase === 'done' ? h('span', { className: 'ok' }, save.msg) : null,
           save.phase === 'err' ? h('span', { className: 'bad' }, save.msg) : null,
         ),
@@ -910,6 +1084,7 @@ window.__ModuleLoader__.load({
       } else if (type === 'text' || type === 'list' || type === 'rules' || type === 'map' || type === 'lora') {
         ctl = h('textarea', {
           className: 'idn7-input idn7-textarea', value: value ?? '',
+          rows: type === 'list' || type === 'rules' || type === 'map' ? 4 : 3,
           onChange: (e) => onChange(e.target.value),
         })
       } else {
@@ -947,6 +1122,38 @@ window.__ModuleLoader__.load({
        主面板
        =================================================================== */
 
+    function Hero({ sum, phase, onRefresh }) {
+      const llm = sum?.llm
+      const ch = sum?.channel
+      const llmCls = llm ? (llm.configured === false ? 'err' : 'ok') : 'warn'
+      const chCls = ch?.state === 'open' || ch?.state === 'online' ? 'ok' : (ch ? 'warn' : '')
+      const at = sum?.at ? new Date(sum.at).toLocaleString('zh-CN') : '—'
+      return h('div', { className: 'idn7-hero' },
+        h('div', { className: 'idn7-avatar', 'aria-hidden': 'true' }, '🐋'),
+        h('div', { className: 'idn7-title' },
+          h('h1', null, '鲸鱼娘'),
+          h('span', { className: 'meta' }, `dsh-identity-v2 · 运行时 · ${at}`),
+        ),
+        h('div', { className: 'idn7-pills' },
+          h('span', { className: `idn7-pill ${llmCls}` },
+            h('span', { className: 'dot' }),
+            h('span', null, h('b', null, '模型'), ' ', llm ? `${llm.model ?? '?'} · ${llm.effort ?? '默认'}` : '读取中'),
+          ),
+          h('span', { className: `idn7-pill ${chCls}` },
+            h('span', { className: 'dot' }),
+            h('span', null, h('b', null, '通道'), ' ', ch?.state ?? '未知'),
+          ),
+          h('button', {
+            className: 'idn7-btn idn7-refresh',
+            disabled: phase === 'loading',
+            title: '重新读取面板数据',
+            onClick: () => onRefresh(),
+          },
+          h('span', { className: phase === 'loading' ? 'spin' : undefined }, '⟳'), '刷新'),
+        ),
+      )
+    }
+
     function Tabs({ tab, setTab }) {
       return h('nav', { className: 'idn7-tabs', role: 'tablist' },
         h('button', {
@@ -969,11 +1176,6 @@ window.__ModuleLoader__.load({
 
     function Overview({ sum }) {
       return h(React.Fragment, null,
-        h('div', { className: 'idn7-head' },
-          h('h1', null, '鲸鱼娘'),
-          h('span', { className: 'meta' }, `dsh-identity-v2 · 状态总览 · ${sum?.at ? new Date(sum.at).toLocaleString('zh-CN') : '—'}`),
-          h('span', { className: 'tag' }, '运行时'),
-        ),
         h(Degraded, { list: sum?.degraded }),
         h(Section, { idx: '①', title: '她怎么样', cite: 'requirements §5.7.5 面板顺序第 1、2 档' },
           h('div', { className: 'idn7-grid' },
@@ -1023,6 +1225,7 @@ window.__ModuleLoader__.load({
       const [phase, setPhase] = React.useState('loading')
       const [sum, setSum] = React.useState(null)
       const [err, setErr] = React.useState('')
+      const [nonce, setNonce] = React.useState(0)
 
       const load = React.useCallback(async () => {
         setPhase('loading'); setErr('')
@@ -1030,28 +1233,30 @@ window.__ModuleLoader__.load({
         if (r.ok) { setSum(r.data); setPhase('ready') }
         else { setPhase('error'); setErr(r.error ?? '读取失败') }
       }, [])
-      React.useEffect(() => { load() }, [load])
+      React.useEffect(() => { load() }, [load, nonce])
+
+      const refresh = () => setNonce((n) => n + 1)
 
       let body
       if (phase === 'loading') {
-        body = h(React.Fragment, null,
-          h('div', { className: 'idn7-skel', style: { width: '30%' } }),
-          h('div', { className: 'idn7-skel', style: { width: '60%', marginTop: 8 } }),
+        body = h('div', { className: 'idn7-grid', style: { marginTop: 14 } },
+          [0, 1, 2].map((i) => h('div', { key: i, className: 'idn7-card' },
+            h('div', { className: 'idn7-skel', style: { width: '46%' } }),
+            h('div', { className: 'idn7-skel', style: { width: '92%', marginTop: 12 } }),
+            h('div', { className: 'idn7-skel', style: { width: '70%', marginTop: 8 } }),
+          )),
         )
       } else if (phase === 'error') {
         body = h(ErrorBox, { onRetry: load }, `面板数据读不到：${err}`)
       } else if (tab === 'settings') {
-        body = h(SettingsBody)
+        body = h(SettingsBody, { key: `s${nonce}` })
       } else {
         body = h(Overview, { sum })
       }
 
       return h('div', { className: 'idn7-root' },
         h('style', null, CSS),
-        tab === 'overview' ? null : h('div', { className: 'idn7-head' },
-          h('h1', null, '鲸鱼娘'),
-          h('span', { className: 'meta' }, 'dsh-identity-v2 · 设置'),
-        ),
+        h(Hero, { sum, phase, onRefresh: refresh }),
         h(Tabs, { tab, setTab }),
         body,
       )

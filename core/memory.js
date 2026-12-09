@@ -84,12 +84,14 @@ export function looksFactual(text) {
 
 /**
  * 注入配额（写死，方案 §7.5.6）：
- *   ≤3 条、每条 ≤40 字、总 ≤120 字；必须带时间提示 + 不确定词；人物卡保底 2 条、先于断崖。
+ *   ≤5 条、每条 ≤60 字、总 ≤300 字；必须带时间提示 + 不确定词；人物卡保底 2 条、先于断崖。
+ *   2026-12-09：主人拍板把配额从 3×40/120 提到 5×60/300 —— 3 条只够「记得刚才」，
+ *   不够「记得这个人」；总量仍受预算约束（角色人设 + 历史窗口 24 条一起算）。
  */
 export const INJECT = Object.freeze({
-  maxItems: 3,
-  maxCharsPerItem: 40,
-  maxTotalChars: 120,
+  maxItems: 5,
+  maxCharsPerItem: 60,
+  maxTotalChars: 300,
   minImportance: 0.3,
   minConfidence: 0.5,
   minRelevance: 0.3,
@@ -303,7 +305,7 @@ export async function knows(scope, who) {
 /* ---------------- 注入候选（阶段 3 / S3-a，方案 §7.5.5） ---------------- */
 
 /**
- * 取「这次回复要带进去的记忆」：≤3 条、人物卡保底、断崖截断、老事补位。
+ * 取「这次回复要带进去的记忆」：≤5 条、人物卡保底、断崖截断、老事补位。
  *
  * 规则（写死，方案 §7.5.5）：
  *   五类不注入：importance<0.3 / confidence<0.5 / 非 active / 相关度<0.3 / superseded
@@ -655,7 +657,10 @@ export function selfTest() {
   cases.push({ name: '时间提示：当天说今天', pass: timeHint(t0, t0) === '今天说' })
   const line = injectLine({ text: '我养了只猫', at: t0 - 3 * 86400_000 }, { now: t0 })
   cases.push({ name: '注入行带「好像」与时间', pass: /好像/.test(line) && /3 天前/.test(line) })
-  cases.push({ name: '注入行单条正文截 40 字', pass: injectLine({ text: '猫'.repeat(80), at: t0 }, { now: t0 }).length <= 60 })
+  cases.push({
+    name: '注入行正文按 maxCharsPerItem 截断（60 字）',
+    pass: (injectLine({ text: '猫'.repeat(80), at: t0 }, { now: t0 }).match(/猫/g) || []).length === INJECT.maxCharsPerItem,
+  })
 
   // 人物层（C 方案）
   cases.push({ name: '人物层 scope 前缀', pass: personScopeOf('u7') === 'person:u7' })

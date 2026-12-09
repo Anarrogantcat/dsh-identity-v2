@@ -44,6 +44,7 @@ function strangerNoticeFor(ev, cfg, now) {
   return STRANGER_NOTICE_LINES[h % STRANGER_NOTICE_LINES.length]
 }
 import { buildPersona } from './persona.js'
+import { createNativeWeb } from './websearch-native.js'
 import * as abilities from '../capability/abilities.js'
 import * as principles from './principles.js'
 import { redactOutbound } from './infra/redact.js'
@@ -177,6 +178,9 @@ const impl = {
   // 三观（阶段 4.5）：行为日志 + 两难取舍。判据与接线见 values.js 头注释。
   values,
   llm: null,
+  // 宿主 DeepSeek 账号服务（ctx.get('deepseekAccount')）：
+  // 官方服务端联网（websearch-native）用它取推理凭证，没登录时为 null。
+  account: null,
   capabilities: null,
 }
 
@@ -410,7 +414,16 @@ function toolRunnerFor(cfg) {
   // ev 必须透传：记忆类工具要靠 ev.scope 才知道该读写哪个群/私聊
   return async (name, args, ctx = {}) => {
     if (!allowed.includes(name)) throw new Error(`工具没放行：${name}`)
-    return abilities.runTool(name, args ?? {}, { cfg, ev: ctx.ev })
+    // web 也是惰性注入（index.js 里塞 () => softGet(ctx,'web')）：
+    // 宿主没装联网服务时 runTool 会明确回「这次没法上网」，不假装。
+    // webNative 同理：官方服务端联网（core/websearch-native.js）需要账号凭证，
+    // 每次按当前模型名现造一个实例——宿主 web 没有 search provider 时走这条线。
+    return abilities.runTool(name, args ?? {}, {
+      cfg,
+      ev: ctx.ev,
+      web: impl.web,
+      webNative: () => createNativeWeb({ account: impl.account, model: cfg?.llm?.model || 'deepseek-flash' }),
+    })
   }
 }
 
@@ -1074,7 +1087,7 @@ async function handleInner(raw, opts = {}) {
   })
 
   // 5) 组装回复
-  // 阶段 3（S3-b）：这次带哪些记忆进去（≤3 条、人物保底、断崖、老事补位），只读不 bump。
+  // 阶段 3（S3-b）：这次带哪些记忆进去（≤5 条、人物保底、断崖、老事补位），只读不 bump。
   // 放 user 侧前缀，不许进 system（方案 §7.5.5 规则三）。
   let memoryLines = []
   try {

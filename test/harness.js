@@ -5527,8 +5527,8 @@ export async function stage40Test() {
   // ---------- A 纯函数与过滤规则 ----------
   console.log('  —— 记忆注入 / 规则（S3-a）——')
   line(
-    memory.INJECT.maxItems === 3 && memory.INJECT.maxCharsPerItem === 40 && memory.INJECT.maxTotalChars === 120,
-    '上限：3 条 / 单条 40 字 / 总 120 字（G17 规则）',
+    memory.INJECT.maxItems === 5 && memory.INJECT.maxCharsPerItem === 60 && memory.INJECT.maxTotalChars === 300,
+    '上限：5 条 / 单条 60 字 / 总 300 字（2026-12-09 从 3×40 上调）',
   )
   line(memory.relevanceOf('我养了只猫', '我家猫最近') >= 0.3, '相关度：问猫命中养猫记忆')
   line(memory.relevanceOf('我养了只猫', '怎么修电脑') < 0.3, '相关度：无关话题被滤掉')
@@ -5578,13 +5578,14 @@ export async function stage40Test() {
     items: [
       mk({ scope: G, text: '小明今天吃了火锅', importance: 1 }),
       mk({ scope: G, text: '小明今天加班', importance: 1 }),
+      mk({ scope: G, text: '小明今天写代码', importance: 1 }),
       mk({ scope: G, text: '小明上周去爬山', importance: 0.3, at: now - 10 * 86400_000 }),
       mk({ scope: G, text: '小明养了一只猫', importance: 0.4, about: 'u9', at: now - 60 * 86400_000 }),
       mk({ scope: G, text: '小明是程序员', importance: 0.4, about: 'u9', at: now - 61 * 86400_000 }),
     ],
   })
   const rG = await memory.pickInject({ scope: G, query: '小明今天怎么样', who: 'u9', now })
-  line(rG.data.count === 3, '注入上限 3 条（多的一条不塞）', String(rG.data.count))
+  line(rG.data.count === 5, '注入上限 5 条（多的一条不塞）', String(rG.data.count))
   line(
     rG.data.items.filter((x) => x.kind === 'person').length === 2,
     '人物卡保底：低分的两条也在（G17）',

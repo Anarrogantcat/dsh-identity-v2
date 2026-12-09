@@ -126,6 +126,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   'draw.blocked': 'decision',
   'draw.loraDrop': 'decision',
   'llm.call': 'decision',
+  // 她调工具（联网/看图/记账/画图…）每次一条：成功失败都留，失败原因要能查。
+  // 以前一条都没有，22:59 联网失败只能靠她的话猜。
+  'tool.call': 'decision',
 })
 
 /** 允许在登记表之外追加的类型（运行时 register），但仍要带 eventClass */

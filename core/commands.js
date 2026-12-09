@@ -554,7 +554,7 @@ async function runCapability(name, args, req) {
 /** 读压测结论（#lora 压测生成）；没跑过就返回空表，清单照常出。 */
 function loraVerdicts() {
   try {
-    const url = new URL('../assets/data/lora-probe.json', import.meta.url)
+    const url = new URL('../assets/comfyui/lora-probe.json', import.meta.url)
     const raw = JSON.parse(fs.readFileSync(url, 'utf8'))
     const items = Array.isArray(raw) ? raw : (raw.items ?? [])
     const map = new Map()
