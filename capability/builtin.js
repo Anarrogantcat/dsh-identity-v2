@@ -270,8 +270,10 @@ export function capabilityEntries() {
           const lines = []
           if (cfg?.draw?.character) lines.push('她的脸：已定妆')
           if (visible.length) {
-            lines.push(`角色（${visible.length}）：`)
-            for (const c of visible) lines.push(`  ${c.name}${c.owner ? '' : '（公共）'}`)
+            // 编号和「画 #N / 画 N」对齐：最近锁的在前（pickCharacter 的编号也是这个顺序）
+            const ordered = [...visible].sort((a, b) => Number(b.at ?? 0) - Number(a.at ?? 0))
+            lines.push(`角色（${ordered.length}；说「画 #2」或「画 2」就选第 2 个）：`)
+            for (const [i, c] of ordered.entries()) lines.push(`  ${i + 1}. ${c.name}${c.owner ? '' : '（公共）'}`)
           }
           return { ok: true, data: { say: lines.length ? lines.join('\n') : '还没锁过任何脸。' } }
         }

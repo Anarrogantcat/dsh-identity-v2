@@ -77,6 +77,17 @@ export function pickCharacter(text, characters, who = '') {
   if (!list.length) return null
   const s = String(text ?? '')
   const words = s.replace(/\s/g, '')
+  // 「画 #2」「画第2个」「画角色2」「画 2」（没跟"张"时）→ 按编号挑（2026-12-09 主人要）
+  const byIndex = (() => {
+    const m = s.match(/(?:#|角色\s*|第\s*)(\d+)(?:\s*号|\s*个)?/) || (/^画\s*(\d+)\s*$/.test(s) ? s.match(/^画\s*(\d+)\s*$/) : null)
+    const n = m ? Number(m[1]) : 0
+    if (!n) return null
+    if (/张|幅|份/.test(s)) return null
+    // 编号口径 = 「#定妆 列表」的顺序（list 已按可见性过滤），不是“仅本人”那一套
+    const ordered = [...list].sort((a, b) => Number(b.at ?? 0) - Number(a.at ?? 0))
+    return ordered[n - 1] ?? null
+  })()
+  if (byIndex) return { name: String(byIndex.name), path: String(byIndex.path), owner: String(byIndex.owner ?? '') }
   let best = null
   for (const c of list) {
     const n = String(c.name).replace(/\s/g, '')
