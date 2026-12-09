@@ -288,9 +288,15 @@ export async function compose(opts = {}) {
     .filter((s) => typeof s === 'string' && s.trim())
     .join('\n\n')
 
+  // 主动开口（P0-2）：没有新消息、她自己想说话时，给她一句「这是你自己开口」的提示。
+  // 不说清楚的话，模型会把空上下文当成「对方说了空白」，回一句莫名其妙的应答。
+  const PROACTIVE_HINT =
+    '（现在没有人叫你。你在看刚才这段聊天，如果你确实有话想接——吐槽、关心、或者单纯想插一句——就自然地说一句短的；不想说就只回一个「…」，那就当没说。）'
+  //
   // 阶段 6（S6-c）：防复读重生成时带一句换说法提示（v12 §7.2 四步第 1 步）。
   const retryHint = typeof opts.retryHint === 'string' ? opts.retryHint.trim() : ''
-  const userPrompt = retryHint ? `${retryHint}\n\n${userText}` : userText
+  const basePrompt = opts.proactive ? PROACTIVE_HINT : userText
+  const userPrompt = retryHint ? `${retryHint}\n\n${basePrompt}` : basePrompt
 
   if (llm && typeof llm.generate === 'function') {
     // 阶段 8（v12 §8.3）：工具循环。她决定用工具时，最多跑 4 轮：

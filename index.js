@@ -635,17 +635,49 @@ async function sendOut(ev, data) {
   return sent
 }
 
+/**
+ * 同一个 scope 的事件串行处理（2026-12-09 P0-3）。
+ *
+ * 为什么：群里连发两句（或一条被拆成两条事件）时，如果并行跑，
+ * 后一条的回复可能先发出来 —— 用户看到的是「答错顺序」，很难查。
+ * 锁只锁 handle 这一段，发送/生图排队本来就有自己的队列。
+ */
+const scopeChains = new Map()
+
+export function withScopeLock(scope, fn) {
+  const key = String(scope ?? '')
+  if (!key) return fn()
+  const prev = scopeChains.get(key) ?? Promise.resolve()
+  const run = prev.then(fn, fn)
+  // 链尾存一个「吞掉错误」的副本：一个事件炸了不能卡死这个 scope 后面所有事件
+  const tail = run.then(() => {}, () => {})
+  scopeChains.set(key, tail)
+  tail.then(() => {
+    if (scopeChains.get(key) === tail) scopeChains.delete(key)
+  })
+  return run
+}
+
 async function handleOne(ev) {
   const logger = ctxLogger
+  // P0-2：每来一条真事件就记一笔，主动开口调度器靠它算「安静了多久」。
+  try {
+    const { noteInbound } = await import('./core/proactive.js')
+    noteInbound(ev?.scope, Number(ev?.at) || Date.now())
+  } catch {
+    /* 记不上不影响处理 */
+  }
   try {
     const { handle } = await import('./core/mind.js')
     // actor 交给命令层：撤回/禁言/名册这些得真调 OneBot。
     // core 不 import channels，只收一个"长得像连接"的对象。
     // deliver 交给画图转后台（v12 §8.4）：画完以后用同一个出口发带图的那条。
-    const r = await handle(ev, {
-      actor: activeLink,
-      deliver: (data, e) => sendOut(e ?? ev, data),
-    })
+    const r = await withScopeLock(ev.scope, () =>
+      handle(ev, {
+        actor: activeLink,
+        deliver: (data, e) => sendOut(e ?? ev, data),
+      }),
+    )
 
     // data 为 null 是合法的「不说话」：被白名单拦、意图判断为不回、空回复
     if (!r?.ok) {
@@ -753,9 +785,26 @@ export async function apply(ctx, config = {}) {
 
     if (b.started?.length) started.push(...b.started)
     if (b.problems?.length) problems.push(...b.problems)
+    // ---- P0-2 主动开口调度器：冷场够久就让她自己说一句 ----
+    // 只在有连接时才有意义（没连接发不出去，还白烧模型调用）。
+    let proactive = null
+    try {
+      const { startProactive } = await import('./core/proactive.js')
+      const { window: experienceWindow } = await import('./core/experience.js')
+      proactive = startProactive({
+        logger,
+        onFire: (ev) => handleOne(ev),
+        windowOf: (scope) => experienceWindow(scope),
+      })
+      started.push('proactive')
+    } catch (err) {
+      problems.push(`主动开口调度启动失败：${err?.message ?? err}`)
+    }
+
     // 同上：effect 只收一个回调
     ctx?.effect?.(() => () => {
       activeLink = null
+      proactive?.stop?.()
       b.stop?.()
     })
   } catch (err) {

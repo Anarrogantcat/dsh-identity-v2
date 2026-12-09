@@ -13,6 +13,27 @@ import { makeEvent, makeReply, validateEvent, validateReply, sceneOf } from './e
 import { loadConfig, saveConfig } from './infra/config.js'
 import { auditSync, audit } from './infra/audit.js'
 import { check as gateCheck, claimOwner } from './gate.js'
+
+/** 陌生人私聊提示的去重表（谁在什么时候被提示过）。24h 一次，避免一开口就刷屏。 */
+const strangerNoticeShown = new Map()
+const STRANGER_NOTICE_TTL = 24 * 3600 * 1000
+
+/** 测试用：清掉去重记忆。 */
+export function resetStrangerNotices() {
+  strangerNoticeShown.clear()
+}
+
+/** 陌生人第一次私聊时，给一句能感知的提示；群里一律保持静默（乱群不能刷）。 */
+function strangerNoticeFor(ev, cfg, now) {
+  if (cfg?.scope?.strangerNotice === false) return ''
+  if (!String(ev?.scope ?? '').startsWith('dm:')) return ''
+  const who = String(ev?.who ?? '')
+  if (!who) return ''
+  const last = strangerNoticeShown.get(who) ?? 0
+  if (now - last < STRANGER_NOTICE_TTL) return ''
+  strangerNoticeShown.set(who, now)
+  return '我不认识你诶，先让主人把我加进名单再聊吧。'
+}
 import { buildPersona } from './persona.js'
 import * as abilities from '../capability/abilities.js'
 import { redactOutbound } from './infra/redact.js'
@@ -569,6 +590,8 @@ async function handleInner(raw, opts = {}) {
     return { ok: false, code: made.code ?? 'not_allowed', error: made.error }
   }
   const ev = made.data
+  // 主动开口：makeEvent 只搬白名单字段，proactive 会被丢掉，这里显式带上。
+  if (raw?.proactive === true) ev.proactive = true
   const v = validateEvent(ev)
   if (!v.ok) {
     void audit('reply.blocked', { reason: v.error, code: v.code, eventClass: 'decision' })
@@ -625,8 +648,15 @@ async function handleInner(raw, opts = {}) {
         reason: g.reason,
         eventClass: 'decision',
       })
-      // 静默：不在名单的人不该知道她在这儿。
-      // 不是「拒绝」而回一句 —— 那等于告诉她被打中了。
+      // 群：静默。不在名单的群不该知道她在这儿，回一句等于告诉她被打中了。
+      // 私聊：给一次能感知的提示（24h 一次）—— 陌生人不是「被打中」，
+      //       而是需要一句「怎么才能聊上」，否则默认行为看起来就是坏了。
+      const notice = strangerNoticeFor(ev, cfg, at)
+      if (notice) {
+        const said = makeReply({ text: notice })
+        void audit('gate.notice', { scope: ev.scope, who: ev.who, eventClass: 'decision' })
+        return { ok: true, data: said.ok ? said.data : null }
+      }
       return { ok: true, data: null }
     }
     if (g.claim) {
@@ -720,6 +750,7 @@ async function handleInner(raw, opts = {}) {
     wantReply = true
     intentReason = `intent-error:${String(err?.message ?? err)}`
   }
+  if (ev.proactive === true) wantReply = true
   if (!wantReply) {
     // 她**选择**不说，不是坏了（N1 有立场）。记 reply.silent，不记 reply.blocked。
     // 分开的理由：混在一起时「回复率 = reply.out / 总数」会因为她的立场下降，
@@ -1022,6 +1053,7 @@ async function handleInner(raw, opts = {}) {
         .slice(-10),
       // v12 §8.3/§8.4：工具清单 + 单次模型时限（不超总预算余量）
       tools: opts.tools ?? toolsFor(cfg),
+      proactive: ev.proactive === true,
       toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
       timeoutMs: modelTimeout(),
     })
@@ -1032,6 +1064,12 @@ async function handleInner(raw, opts = {}) {
       error: String(err?.message ?? err),
     })
     return { ok: false, code: 'error', error: String(err?.message ?? err) }
+  }
+
+  // P0-2：主动开口时模型可以回「…」表示「算了不说了」——这是合法沉默，不是失败。
+  if (ev.proactive === true && /^(…|\.{3,}|。)$/.test(String(draft?.text ?? '').trim())) {
+    void audit('reply.silent', { reason: 'proactive-declined', scope: ev.scope }, { eventClass: 'decision' })
+    return { ok: true, data: null }
   }
 
   // 模型自己报的失败（quota / timeout / empty / not_configured…）不是「不说话」。

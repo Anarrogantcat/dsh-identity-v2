@@ -477,6 +477,13 @@ export function createLink(opts = {}) {
 
     try {
       const res = await call(action, params)
+      // P0-4：记下发出去的 id，别人引用它时才知道「在回她」
+      try {
+        const { rememberSelfMessage } = await import('./qq.js')
+        rememberSelfMessage(res?.message_id)
+      } catch {
+        /* 记不上不影响发送 */
+      }
       return {
         ok: true,
         data: {

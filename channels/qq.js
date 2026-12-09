@@ -12,6 +12,26 @@
  */
 import { toEvent, scopeFor, defaultCapabilities } from './base.js'
 
+/** 她发出去的消息 id（用来判断「这条引用是不是在回她」）。只留最近 500 条。 */
+const SELF_MESSAGES = new Set()
+const SELF_MESSAGES_MAX = 500
+
+/** 发送成功后由通道层登记。 */
+export function rememberSelfMessage(id) {
+  const s = id == null ? '' : String(id)
+  if (!s) return
+  SELF_MESSAGES.add(s)
+  if (SELF_MESSAGES.size > SELF_MESSAGES_MAX) {
+    const oldest = SELF_MESSAGES.values().next().value
+    if (oldest != null) SELF_MESSAGES.delete(oldest)
+  }
+}
+
+/** 引用的这条是不是她自己发的。 */
+export function isSelfMessage(id) {
+  return id != null && SELF_MESSAGES.has(String(id))
+}
+
 /** 通道标识 */
 export const CHANNEL = 'qq'
 
@@ -71,7 +91,10 @@ export function parseRaw(raw = {}) {
       at: Number(raw.time) ? Number(raw.time) * 1000 : Date.now(),
       source: 'chat',
       mentionsMe: parsed.atSelf,
-      toMe: false, // 由调用方结合白名单判定，通道不猜
+      // P0-4（2026-12-09）：引用她自己的消息 = 在跟她说，跟 @ 同等强度。
+      // 以前这里写死 false，于是「引用回复」永远不算硬信号，容易被当成没叫她。
+      quotedMe: Boolean(parsed.reply?.id && isSelfMessage(parsed.reply.id)),
+      toMe: false, // 由 core 结合白名单判定（这里只给事实：atSelf / quotedMe）
 
       // ---- 新增能力位（对齐旧版 15 项）----
       messageId: raw.message_id != null ? String(raw.message_id) : null,
