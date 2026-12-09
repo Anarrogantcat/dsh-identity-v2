@@ -15,7 +15,8 @@
     "help:cards": "node docs/help/build-cards.mjs && node docs/help/render-cards.mjs",
     "deploy": "node scripts/sync-runtime.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
-    "smoke": "node test/harness.js --smoke"
+    "smoke": "node test/harness.js --smoke",
+    "lora:probe": "node scripts/lora-probe.mjs"
   },
   "engines": {
     "node": ">=20",
@@ -60,5 +61,3 @@
     "url": "git+https://github.com/Anarrogantcat/dsh-identity-v2.git"
   }
 }
-
-
