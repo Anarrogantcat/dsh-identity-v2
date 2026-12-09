@@ -60,6 +60,13 @@ npm run smoke     # 冒烟
 npm run deploy    # 同步到本机 DSH 的运行时副本
 ```
 
-## 隐私
+## 隐私与脱敏
 
-插件运行时数据（记忆、人格、关系、日志）只落在你自己的 DSH 数据目录（`~/.dsh/storages/dsh-identity-v2`），不随仓库分发。
+插件运行时数据（记忆、人格、关系、日志、审计）只落在你自己的 DSH 数据目录（`~/.dsh/storages/dsh-identity-v2`），不随仓库分发；仓库里的示例群号、QQ 号、昵称、好友备注都是占位值，不含任何真实用户数据。部署脚本用 `$DSH_HOME` 或 `~/.dsh` 解析路径，不写死某台机器。
+
+提 issue / PR 时请自行打码：群号、QQ 号、好友备注、聊天截图里的人都算隐私。
+
+## 许可证
+
+[PolyForm Noncommercial License 1.0.0](LICENSE)：允许个人学习、研究、爱好、试验与非营利组织使用；**不允许商用**。商业用途需单独获得授权，联系方式见仓库 owner。
+

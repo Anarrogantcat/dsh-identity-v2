@@ -4528,13 +4528,13 @@ export async function stage31Test() {
   /* ---- 1 群全量消息 + 群名片 ---- */
   {
     const p = qq.parseRaw({
-      post_type: 'message', message_type: 'group', group_id: 830148935,
-      user_id: 1368695212, self_id: SELF, time: 1796476500,
-      sender: { user_id: 1368695212, nickname: '染喵', card: '染喵老板', role: 'owner' },
+      post_type: 'message', message_type: 'group', group_id: 123456789,
+      user_id: 100000002, self_id: SELF, time: 1796476500,
+      sender: { user_id: 100000002, nickname: '小明', card: '小明老板', role: 'owner' },
       message: [{ type: 'text', data: { text: '在吗' } }],
     })
     all = line(p.ok, '群消息能解析', p.error) && all
-    all = line(p.data?.senderCard === '染喵老板', '群名片取 card 优先', p.data?.senderCard) && all
+    all = line(p.data?.senderCard === '小明老板', '群名片取 card 优先', p.data?.senderCard) && all
     all = line(p.data?.senderRole === 'owner', '群成员角色带上来', p.data?.senderRole) && all
     all = line(p.data?.messageId == null, 'messageId 缺失时为 null（不编）') && all
   }

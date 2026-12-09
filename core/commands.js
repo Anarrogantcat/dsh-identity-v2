@@ -38,7 +38,7 @@ export const COMMANDS = Object.freeze([
 
   // ---- 画图 ----
   { name: '画', alias: ['draw', '出片', '电影感'], usage: '#画 <描述>｜#出片 <描述>（成片档：精档 30 步 + K2 二段）', desc: '让她画一张' },
-  // 2026-12-09：抽卡不归我（那张「染喵·角色池」卡面是另一个 bot 发的），别再抢成「画 2 张」
+  // 2026-12-09：抽卡不归我（那张角色池卡面是另一个 bot 发的），别再抢成「画 2 张」
   { name: '抽卡', alias: ['gacha'], usage: '#抽卡', desc: '说明：抽卡不是这个 bot 的功能' },
   { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
@@ -984,8 +984,8 @@ export async function selfTest() {
       },
     })
     try {
-      const g = await dispatch({ ev: { text: '#画 猫', who: 'u1', scope: 'group:830148935' }, cfg: {} })
-      c('能力收到 scene/groupKey/userKey', g.ok === true && got?.scene === 'group' && got?.groupKey === '830148935' && got?.userKey === 'u1', JSON.stringify(got))
+      const g = await dispatch({ ev: { text: '#画 猫', who: 'u1', scope: 'group:123456789' }, cfg: {} })
+      c('能力收到 scene/groupKey/userKey', g.ok === true && got?.scene === 'group' && got?.groupKey === '123456789' && got?.userKey === 'u1', JSON.stringify(got))
       const dm = await dispatch({ ev: { text: '#画 猫', who: 'u2', scope: 'dm:u2' }, cfg: {} })
       c('私聊 groupKey 为空、userKey 带上', dm.ok === true && got?.groupKey === '' && got?.userKey === 'u2', JSON.stringify(got))
     } finally {

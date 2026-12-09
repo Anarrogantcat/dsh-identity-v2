@@ -8,10 +8,10 @@ const groupRaw = (segments) => ({
   post_type: 'message',
   message_type: 'group',
   self_id: 10000,
-  group_id: 3379408820,
+  group_id: 123456789,
   user_id: 20001,
   time: 1796830500,
-  sender: { card: 'IEEE Xplore', nickname: 'IEEE' },
+  sender: { card: '甲', nickname: '甲' },
   message: segments,
 })
 
@@ -26,7 +26,7 @@ test('内联节点：把每一段内容和昵称抠到正文里', () => {
   const r = parseRaw(groupRaw([{
     type: 'node',
     data: {
-      name: '全迦希里',
+      name: '乙',
       content: [
         { type: 'text', data: { text: '第一行的内容' } },
         { type: 'image', data: { file: 'x.png' } },
@@ -34,11 +34,11 @@ test('内联节点：把每一段内容和昵称抠到正文里', () => {
     },
   }, {
     type: 'node',
-    data: { nickname: 'IEEE', content: [{ type: 'text', data: { text: '第二行' } }] },
+    data: { nickname: '甲', content: [{ type: 'text', data: { text: '第二行' } }] },
   }]))
   assert.equal(r.ok, true)
-  assert.match(r.data.text, /全迦希里：第一行的内容\[图片\]/)
-  assert.match(r.data.text, /IEEE：第二行/)
+  assert.match(r.data.text, /乙：第一行的内容\[图片\]/)
+  assert.match(r.data.text, /甲：第二行/)
 })
 
 test('内联节点没内容：退回 [合并转发] 占位，不吞消息', () => {

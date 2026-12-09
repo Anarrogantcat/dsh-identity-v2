@@ -368,7 +368,7 @@ export function selfTest() {
   }
   cases.push({ name: `该认的 ${yes.length} 句全认对`, pass: yesOk })
 
-  // 抽卡不是我的活（2026-12-09 主人定：那张「染喵·角色池」卡面是另一个 bot 发的）
+  // 抽卡不是我的活（2026-12-09 主人定：那张角色池卡面是另一个 bot 发的）
   // 判据：isDrawRequest 必须说 no，否则她会抢成「画 2 张」；#抽卡 另由 commands.js 走说明文案
   const gacha = ['抽卡', '抽卡 银发少女在窗边看书', '抽两张 银发少女']
   let gOk = true

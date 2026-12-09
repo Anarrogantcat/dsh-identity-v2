@@ -4,15 +4,21 @@
 // 现在一律按 git 跟踪清单整体覆盖，少一个文件就会在 verify 阶段报出来。
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const repo = path.resolve(import.meta.dirname, '..')
+// 默认 DSH 家目录是 ~/.dsh；可用 DSH_HOME 覆盖。
+const dshHome = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
 const targets = [
-  path.join(process.env.DSH_HOME ?? 'C:\\Users\\Ranmi\\.dsh', 'plugins', 'dsh-identity-v2'),
-  path.join(process.env.DSH_HOME ?? 'C:\\Users\\Ranmi\\.dsh', 'profiles', 'desktop', 'node_modules', 'dsh-identity-v2'),
-  path.join(process.env.DSH_HOME ?? 'C:\\Users\\Ranmi\\.dsh', 'storages', 'installed-plugins', 'dsh-identity-v2'),
-  'D:\\AI\\DeepSeek Harness\\resources\\app.asar.unpacked\\node_modules\\dsh-identity-v2',
+  path.join(dshHome, 'plugins', 'dsh-identity-v2'),
+  path.join(dshHome, 'profiles', 'desktop', 'node_modules', 'dsh-identity-v2'),
+  path.join(dshHome, 'storages', 'installed-plugins', 'dsh-identity-v2'),
+  // 桌面版 asar 解包目录因安装位置而异，只在本机显式配置时才同步。
+  ...(process.env.DSH_ASAR_UNPACKED
+    ? [path.join(process.env.DSH_ASAR_UNPACKED, 'node_modules', 'dsh-identity-v2')]
+    : []),
 ]
 
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'buffer' })
