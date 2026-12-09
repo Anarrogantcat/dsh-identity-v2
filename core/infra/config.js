@@ -472,6 +472,9 @@ export const DEFAULTS = Object.freeze({
     // 提示词/自然语言自动启用（2026-12-08 主人要求：身材类可共存、按描述自动补）。
     // when 是正则；lora 可写文件名或 catalog 里的 label；arch 不符（非 krea2）自动忽略。
     workflowBranches: {},
+    // 一句话自动挑 LoRA（2026-12-10 主人要）：语义意图表 + 压实测有效的条目，上限 2
+    autoLoraPick: true,
+    autoLoraMax: 2,
     loraRules: [
     { when: '国风|古风|水墨|汉服|山水|国潮|宋制|唐制|旗袍', lora: 'Krea2_Anything2RealCharacters-V3.safetensors', strength: 0.8 },
       { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },

@@ -529,6 +529,23 @@ export const SCHEMA = Object.freeze([
     hint: '一行一条：说法=>loRA文件名@强度。例：胸部=>ass_v2_krea2_loraholic.safetensors@0.4',
   },
   {
+    id: 'draw.autoLoraPick',
+    group: 'draw',
+    type: 'bool',
+    label: '一句话自动挑 LoRA',
+    hint: '开（默认）：群友说「要超写实/电影感/机能风」这类俗话时，按说明表自动挂压实测有效的条目；关掉就只认上面的规则表和 #lora 点名',
+  },
+  {
+    id: 'draw.autoLoraMax',
+    group: 'draw',
+    type: 'number',
+    label: '自动挑几条上限',
+    hint: '一句话自动挑的 LoRA 条数上限（0-4，默认 2）；手写规则命中的不占这个名额',
+    min: 0,
+    max: 4,
+    int: true,
+  },
+  {
     id: 'draw.workflowBranches',
     group: 'draw',
     type: 'map',

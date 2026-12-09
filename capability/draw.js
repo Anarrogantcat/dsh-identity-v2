@@ -34,7 +34,7 @@ import { createQueue, getQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
-import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lora-catalog.js'
+import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
 import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
@@ -908,14 +908,25 @@ async function drawOnce(input = {}) {
   }
 
   // 提示词自动启用：规则命中 → 追加；同一条不重复；arch 不符自动忽略。
+  // 2026-12-10 主人问「能不能按群友一句话自动启用」：规则只认手写正则，
+  // 再加一层语义意图表（说明表 label → 压实测有效的条目），默认最多 2 条。
   let autoLoras = []
   let catEntries = []
   try {
     const rules = Array.isArray(d.loraRules) ? d.loraRules : []
-    if (rules.length) {
+    const intentOn = d.autoLoraPick !== false
+    const autoMax = Math.max(0, Math.min(4, Number(d.autoLoraMax ?? 2) || 2))
+    if (rules.length || intentOn) {
       const cat = await catalog({})
       catEntries = cat.entries ?? []
-      autoLoras = resolveAuto(input.text ?? '', rules, catEntries).filter(
+      autoLoras = resolveAuto(input.text ?? '', rules, catEntries)
+      if (intentOn && autoLoras.length < autoMax) {
+        const byIntent = resolveIntents(input.text ?? '', catEntries).filter(
+          (a) => !autoLoras.some((b) => b.name === a.name),
+        )
+        autoLoras.push(...byIntent.slice(0, autoMax - autoLoras.length))
+      }
+      autoLoras = autoLoras.filter(
         (a) => !overlay.some((x) => x?.name === a.name) && !charLoras.some((x) => x?.name === a.name),
       )
       // 自动补的角色 LoRA 和已有角色 LoRA 抢主体：留已有的，自动那条让位（两个角色叠必出怪像）
@@ -932,6 +943,8 @@ async function drawOnce(input = {}) {
         void audit('draw.autoLora', {
           names: autoLoras.map((x) => x.name),
           strengths: autoLoras.map((x) => x.strength),
+          // 从哪来：手写规则（rule）/ 语义意图（intent）+ 命中理由
+          sources: autoLoras.map((x) => ({ from: x.from ?? 'rule', why: x.why ?? '' })),
           eventClass: 'decision',
         })
       }
@@ -1942,6 +1955,35 @@ export function selfTest() {
     pass: !classify({ name: 'krea2-Cc-天魔-身材.safetensors' }).includes('real') && !classify({ name: 'Krea2_TextFusion_Refusal_Reduction.safetensors' }).includes('real'),
     got: `${classify({ name: 'krea2-Cc-天魔-身材.safetensors' })}|${classify({ name: 'Krea2_TextFusion_Refusal_Reduction.safetensors' })}`,
   })
+  // 2026-12-10 主人问「能不能按群友一句话自动启用 LoRA」：语义意图表（群友说俗话，不按规则表说法讲话）
+  {
+    const fx = [
+      { name: 'a.safetensors', label: '超写实 v6', arch: 'krea2', invalid: false },
+      { name: 'b.safetensors', label: 'urbantechwear', arch: 'krea2', invalid: false },
+      { name: 'c.safetensors', label: 'zy Cinematic Shot K2', arch: 'krea2', invalid: false },
+      { name: 'd.safetensors', label: '国风', arch: 'unknown', invalid: true },
+    ]
+    cases.push({
+      name: '一句话自动挑：超写实/毛孔 → 超写实 v6',
+      pass: resolveIntents('要那种皮肤毛孔都很清楚的超写实', fx).some((x) => x.name === 'a.safetensors'),
+      got: JSON.stringify(resolveIntents('要那种皮肤毛孔都很清楚的超写实', fx).map((x) => x.name)),
+    })
+    cases.push({
+      name: '一句话自动挑：赛博机能风 → urbantechwear',
+      pass: resolveIntents('赛博机能风街头', fx).some((x) => x.name === 'b.safetensors'),
+      got: JSON.stringify(resolveIntents('赛博机能风街头', fx).map((x) => x.name)),
+    })
+    cases.push({
+      name: '一句话自动挑：电影感大片 → zy Cinematic',
+      pass: resolveIntents('电影感大片', fx).some((x) => x.name === 'c.safetensors'),
+      got: JSON.stringify(resolveIntents('电影感大片', fx).map((x) => x.name)),
+    })
+    cases.push({
+      name: '压实测同图/秒回、非 krea2 架构的不自动挂',
+      pass: !resolveIntents('国风古装美女', fx).some((x) => x.name === 'd.safetensors'),
+      got: JSON.stringify(resolveIntents('国风古装美女', fx).map((x) => x.name)),
+    })
+  }
   // 2026-12-08 主人报「2K 电脑壁纸（2560x1440）16:9」出成竖图：显式像素/比例/壁纸量词都得认
   {
     const c = pickCanvas('画一张2K电脑壁纸（2560x1440），16:9宽屏比例')
