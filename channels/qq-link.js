@@ -266,9 +266,18 @@ export function createLink(opts = {}) {
         // 查证失败也**必须投递**：两条查证里任何一条抛错，Promise.all 就整体 reject，
         // 这条私聊会被彻底吞掉 —— 对方看到的是「她完全不回」，比放错人更难查。
         // 所以各自兜底，查不到按 false（宁可让人绑一次码，也不凭空放行）。
+        //
+        // 另外两条只按配置需要才查：都不需要时立刻投递，
+        // 否则每条私聊都要先等好友列表/群成员网络往返（最长 8 秒）才进核心。
+        const needGroup = opts.cfg?.scope?.dmFromGroupMembers === true
+        const needFriend = opts.cfg?.scope?.dmFromFriends !== false
+        if (!needGroup && !needFriend) {
+          deliver({ inListedGroup: false, isFriend: false })
+          return
+        }
         void Promise.all([
-          fromListedGroup(msg).catch(() => false),
-          fromFriendList(msg).catch(() => false),
+          needGroup ? fromListedGroup(msg).catch(() => false) : Promise.resolve(false),
+          needFriend ? fromFriendList(msg).catch(() => false) : Promise.resolve(false),
         ]).then(([listed, friend]) => deliver({ inListedGroup: listed, isFriend: friend }))
         return
       }
