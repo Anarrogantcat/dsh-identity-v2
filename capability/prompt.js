@@ -283,18 +283,32 @@ export const FACE_POOL = Object.freeze({
   brow: ['细平眉', '微挑的眉', '浓眉', '柳叶眉', '野生眉'],
   nose: ['小巧挺鼻', '低鼻梁', '微翘鼻头', '直鼻梁'],
   lips: ['薄唇', '微厚唇', '唇峰明显', '小嘴'],
-  age: ['20 岁', '23 岁', '26 岁', '29 岁', '三十出头'],
+  age: ['19 岁', '22 岁', '26 岁', '30 岁', '34 岁', '熟女'],
+  bone: ['柔和骨相', '立体骨相', '明显下颌角'],
+  eyeSize: ['大眼', '细长眼'],
+  lipShape: ['微笑唇', '唇珠明显', '厚唇', '薄唇'],
+  skin: ['白皙', '冷白', '蜜色', '自然肤色'],
+  jaw: ['小 V 脸', '下颌线清晰', '高颧骨', '小巧下巴'],
+  eyeColor: ['深棕', '墨黑', '琥珀', '浅褐'],
+  makeup: ['淡妆', '裸妆', '明亮眼妆', '几乎素颜'],
+  hair: ['黑长直', '齐肩内扣', '高马尾', '低盘发', '微卷长发', '短波波头', '半扎公主头'],
   vibe: ['清冷', '甜美', '御姐', '英气', '邻家', '厌世感'],
 })
 
 /** 用种子做伪随机（同 seed 同结果，便于复现与抽卡一致）。 */
 function seedPick(list, seed, salt) {
   let h = 2166136261
-  const s = String(seed ?? '') + salt
+  const s = String(seed ?? '') + '|' + salt
   for (let i = 0; i < s.length; i += 1) {
     h ^= s.charCodeAt(i)
     h = Math.imul(h, 16777619)
   }
+  // 末轮雪崩：只做 FNV 时，不同 salt 的模 4 结果会系统性同余（脸各项全撞成一个），必须打散
+  h ^= h >>> 15
+  h = Math.imul(h, 2246822507)
+  h ^= h >>> 13
+  h = Math.imul(h, 3266489909)
+  h ^= h >>> 16
   return list[Math.abs(h) % list.length]
 }
 
@@ -310,7 +324,19 @@ export function faceVariation(seed, style = '') {
   const lips = seedPick(FACE_POOL.lips, seed, 'lips')
   const age = seedPick(FACE_POOL.age, seed, 'age')
   const vibe = style && FACE_POOL.vibe.includes(style) ? style : seedPick(FACE_POOL.vibe, seed, 'vibe')
-  return { shape, eyes, brow, nose, lips, age, vibe, text: `${age}，${vibe}气质，${shape}，${eyes}，${brow}，${nose}，${lips}` }
+  const skin = seedPick(FACE_POOL.skin, seed, 'skin')
+  const jaw = seedPick(FACE_POOL.jaw, seed, 'jaw')
+  const eyeColor = seedPick(FACE_POOL.eyeColor, seed, 'eyeColor')
+  const makeup = seedPick(FACE_POOL.makeup, seed, 'makeup')
+  const hair = seedPick(FACE_POOL.hair, seed, 'hair')
+  const bone = seedPick(FACE_POOL.bone, seed, 'bone')
+  const eyeSize = seedPick(FACE_POOL.eyeSize, seed, 'eyeSize')
+  const lipShape = seedPick(FACE_POOL.lipShape, seed, 'lipShape')
+  return {
+    shape, eyes, brow, nose, lips, age, vibe, skin, jaw, eyeColor, makeup, hair,
+    text: `${age}，${skin}皮肤，${vibe}气质，${bone}，${shape}，${jaw}，${eyeSize}，${eyes}，${eyeColor}眼睛，${brow}，${nose}，${lipShape}，${makeup}`,
+    hairText: hair,
+  }
 }
 
 export function compose(input = {}) {
@@ -349,7 +375,9 @@ export function compose(input = {}) {
 
   // 主段落最先登记，避免后面的画质词把用户写的词挤掉
   // 脸的特征要**紧跟主体**（Krea2 越靠前权重越大；放最后拉不动脸，2026-12-09 实测）
-  const head = faceVary ? [main[0], faceVary.text, ...main.slice(1)] : main
+  const hairSaid = /(发|马尾|盘发|辫|刘海|短发|长发|波波头|公主头)/.test(posedText)
+  const faceText = faceVary ? `${faceVary.text}，${hairSaid ? '发型按描述' : `${faceVary.hairText}发型`}`.replace('发型按描述发型', '发型按描述') : ''
+  const head = faceVary ? [main[0], faceText, ...main.slice(1)] : main
   const merged = [...uniq(head), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards)]
 
   const trimmed = trimByBudget(merged, {
