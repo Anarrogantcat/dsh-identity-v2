@@ -348,7 +348,9 @@ export function compose(input = {}) {
   }
 
   // 主段落最先登记，避免后面的画质词把用户写的词挤掉
-  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards), ...(faceVary ? [faceVary.text] : [])]
+  // 脸的特征要**紧跟主体**（Krea2 越靠前权重越大；放最后拉不动脸，2026-12-09 实测）
+  const head = faceVary ? [main[0], faceVary.text, ...main.slice(1)] : main
+  const merged = [...uniq(head), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards)]
 
   const trimmed = trimByBudget(merged, {
     maxTokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,

@@ -43,6 +43,7 @@ export const COMMANDS = Object.freeze([
   { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
+  { name: '清显存', alias: ['freecomfy', '清缓存'], usage: '#清显存', desc: '让 ComfyUI 卸模型、释放显存和内存' },
   { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
   { name: '角色', alias: ['人设', '角色卡'], usage: '#角色 林月：黑长直、冷感｜#角色 列表｜#角色 林月 删', desc: '角色卡：存人设描写，画这个角色时自动拼进提示词' },
   { name: '定妆', alias: ['定妆图', '记住脸', '锁脸'], usage: '#定妆 林月｜#定妆 列表｜#定妆 林月 清空｜#定妆 清空（她的脸）', desc: '锁角色脸：之后画这个名字（或「这个角色」）都自动带参考图' },
@@ -273,6 +274,8 @@ export async function dispatch(req = {}) {
       }
     case '画':
     case '画状态':
+    case '清显存':
+      return runCapability('清显存', {}, req)
     case '画历史':
     case '取消':
     case '语音':

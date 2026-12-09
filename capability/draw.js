@@ -2855,3 +2855,24 @@ export function selfTest() {
 
 
 
+
+/**
+ * 让 ComfyUI 卸掉模型缓存、释放显存/内存。
+ * 为什么要有：ComfyUI 0.47 的「动态显存加载」会把 Krea2(12.5GB)+TE(5GB) stage 到内存，
+ * 连画几十张之后物理内存/显存都会顶满，电脑整机卡顿（2026-12-09 实测）。
+ * 对应 ComfyUI 的 POST /free；不动队列、不删文件。
+ */
+export async function freeComfyMemory(cfg) {
+  const base = String(cfg?.comfyui?.baseUrl ?? 'http://127.0.0.1:8188').replace(/\/+$/, '')
+  try {
+    const res = await fetch(`${base}/free`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+    })
+    if (!res.ok) return { ok: false, reason: `ComfyUI 回了 ${res.status}` }
+    return { ok: true, say: '显存清完了；下一张要重加载模型，第一张会慢十几秒。' }
+  } catch (err) {
+    return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
+  }
+}

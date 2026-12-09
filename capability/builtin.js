@@ -36,6 +36,17 @@
 export function capabilityEntries() {
   return [
     {
+      id: '清显存',
+      provider: 'comfyui',
+      timeoutMs: 30_000,
+      async run({ cfg }) {
+        const { freeComfyMemory } = await import('./draw.js')
+        const r = await freeComfyMemory(cfg)
+        if (!r.ok) return { ok: false, code: 'error', error: r.reason }
+        return { ok: true, data: { say: r.say } }
+      },
+    },
+    {
       id: '画',
       provider: 'comfyui',
       // 生图比普通能力慢得多（排队 + ComfyUI 出图），默认 30s 会误杀
