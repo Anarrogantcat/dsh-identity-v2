@@ -97,6 +97,8 @@ export function toEvent(raw = {}) {
     // 私聊消息带上「这个人来自她允许的群」这个事实，核心才判得了。
     // 和 mentionsMe 当年一样的教训 —— 不在这里显式带下去，核心永远读不到。
     inListedGroup: raw.inListedGroup === true,
+    // 好友私聊放行（dmFromFriends）同理：连接层查 get_friend_list 后标这一位。
+    isFriend: raw.isFriend === true,
   })
   if (!made.ok) return made
   // scene 已由 makeEvent 按 raw.scene ?? sceneOf(scope) 定好，不再覆盖。

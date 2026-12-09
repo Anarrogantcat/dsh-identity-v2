@@ -132,6 +132,9 @@ export const DEFAULTS = Object.freeze({
     // 群成员私聊也算放行（旧库 settings.scope.dmFromGroupMembers）。
     // 语义：她在哪个群被允许，那个群的人私聊她就允许。
     dmFromGroupMembers: false,
+    // 好友私聊放行（连接层查 get_friend_list 标 isFriend）。
+    // 默认真：好友本来就是你允许私聊的人；非好友仍然拦。
+    dmFromFriends: true,
   },
   scheduler: {
     catchUpEnabled: true,

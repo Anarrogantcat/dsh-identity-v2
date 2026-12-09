@@ -263,7 +263,9 @@ export function createLink(opts = {}) {
       // handleFrame 不是 async，而且不能被网络往返卡住（后面还有帧要处理），
       // 所以查证走异步，查完再投递。查不到按 false —— 宁可让人绑一次码，也不凭空放行。
       if (ev.data.scene === 'c2c') {
-        void fromListedGroup(msg).then((listed) => deliver({ inListedGroup: listed }))
+        void Promise.all([fromListedGroup(msg), fromFriendList(msg)]).then(([listed, friend]) =>
+          deliver({ inListedGroup: listed, isFriend: friend }),
+        )
         return
       }
       deliver()
@@ -720,6 +722,27 @@ export function createLink(opts = {}) {
    * 查不到一律当 false —— 宁可让一个人绑一次码，也不要凭空放行。
    */
   const groupMemberCache = new Map() // uid -> { at, hit }
+  /** 好友列表缓存：整份列表查一次就够，一个人一个人问太慢（NapCat 有 10 秒级开销）。 */
+  const friendCache = { at: 0, ids: new Set() }
+  async function fromFriendList(msg) {
+    if (opts.cfg?.scope?.dmFromFriends === false) return false
+    const uid = String(msg.user_id ?? '')
+    if (!uid) return false
+    const now = Date.now()
+    if (now - friendCache.at < 10 * 60_000) return friendCache.ids.has(uid)
+    let ids = new Set()
+    try {
+      const r = await call(ACTIONS.getFriendList, {}, 5000)
+      const list = Array.isArray(r) ? r : Array.isArray(r?.data) ? r.data : []
+      ids = new Set(list.map((f) => String(f?.user_id ?? f?.uin ?? '')).filter(Boolean))
+    } catch {
+      // 查不到当不是好友：宁可让人绑一次码，也不凭空放行
+      ids = new Set()
+    }
+    friendCache.at = now
+    friendCache.ids = ids
+    return ids.has(uid)
+  }
   async function fromListedGroup(msg) {
     const groups = opts.cfg?.scope?.groups
     if (!Array.isArray(groups) || groups.length === 0) return false

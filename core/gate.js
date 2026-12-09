@@ -120,6 +120,12 @@ export function check(req = {}) {
     if (scope.dmFromGroupMembers === true && ev.inListedGroup === true) {
       return { ok: true, code: 'dm-from-group', reason: '群成员私聊（dmFromGroupMembers）', isOwner: false, kind: p.kind, id: p.id }
     }
+    // 好友私聊：连接层问得到「这人是不是好友」就标 isFriend。
+    // 默认开（dmFromFriends !== false）——好友本来就是你允许私聊的人；
+    // 非好友仍被拦，不会因为开了这个把陌生人放进来。
+    if (scope.dmFromFriends !== false && ev.isFriend === true) {
+      return { ok: true, code: 'dm-from-friend', reason: '好友私聊（dmFromFriends）', isOwner: false, kind: p.kind, id: p.id }
+    }
     // 首次认主：owners 空 + 私聊 + 开关开着
     const empty = !Array.isArray(owners) || owners.length === 0
     if (empty && scope.firstDmClaimsOwnership !== false) {
@@ -353,6 +359,21 @@ export async function selfTest() {
     // 缺字段一律当 false：宁可让人绑一次码，也不凭空放行
     const missing = check({ ev: { scope: 'dm:u1', who: 'u1' }, cfg: cfg() })
     c('没有 inListedGroup 标记时按不放行', missing.ok === false, missing.code)
+  }
+
+  // ---- 好友私聊（dmFromFriends，默认开）----
+  {
+    const cfg = () => ({ roles: { owners: ['boss'] }, scope: { enforce: true, groups: ['g1'], dmUsers: [] } })
+    const friend = check({ ev: { scope: 'dm:u1', who: 'u1', isFriend: true }, cfg: cfg() })
+    c('好友私聊默认放行', friend.ok === true && friend.code === 'dm-from-friend', friend.code)
+    const notFriend = check({ ev: { scope: 'dm:u2', who: 'u2', isFriend: false }, cfg: cfg() })
+    c('非好友私聊拦住', notFriend.ok === false && notFriend.code === 'dm-not-listed', notFriend.code)
+    const off = cfg()
+    off.scope.dmFromFriends = false
+    const disabled = check({ ev: { scope: 'dm:u1', who: 'u1', isFriend: true }, cfg: off })
+    c('dmFromFriends 关掉就不放行', disabled.ok === false, disabled.code)
+    const missing = check({ ev: { scope: 'dm:u1', who: 'u1' }, cfg: cfg() })
+    c('没有 isFriend 标记时按不放行', missing.ok === false, missing.code)
   }
 
   // ---- web 域不卡白名单 ----

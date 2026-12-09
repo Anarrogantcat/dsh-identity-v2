@@ -284,6 +284,10 @@ export function toChannelEvent(raw = {}) {
     scope,
     scene,
     channelCaps: capabilities,
+    // 这两个位是连接层查证后补的（qq-link deliver 时给）：
+    // 走一遍 toChannelEvent 的测试/直连路径也要能带下去。
+    inListedGroup: raw.inListedGroup === true,
+    isFriend: raw.isFriend === true,
     media: images.map((im) => ({ type: 'image', ref: im.url || im.file, remote: true })),
   })
 }

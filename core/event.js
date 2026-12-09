@@ -87,6 +87,8 @@ export function makeEvent(input = {}) {
       // 私聊来自「白名单里的群」—— dmFromGroupMembers 用。
       // 同样必须进 Event：放进 raw 里 core 读不到（raw 是「核心永远不读」的字段）。
       inListedGroup: input.inListedGroup === true,
+      // 私聊的人是好友 —— dmFromFriends 用（连接层查 get_friend_list 后标）。
+      isFriend: input.isFriend === true,
       raw: input.raw ?? null, // 核心永远不读
     },
   }
