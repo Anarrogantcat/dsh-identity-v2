@@ -1,6 +1,6 @@
 {
   "name": "dsh-identity-v2",
-  "version": "2.0.0",
+  "version": "2.0.0-beta.1",
   "type": "module",
   "description": "大肥鱼 v2：有灵魂的 AI 鲸鱼娘。核心经注册表知道有哪些通道，只认 Event、不碰通道协议；channels/ 负责收发、算 scope、做翻译。",
   "main": "./index.js",
