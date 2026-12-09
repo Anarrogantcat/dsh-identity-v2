@@ -397,7 +397,16 @@ export async function compose(opts = {}) {
 
     // 工具循环用尽时给一句自洽的收口话，不能返回空串（空串 = 她选择沉默，会丢消息）
     if (loopExhausted) {
-      draft = { ok: true, data: { text: '……这事我得再理理，先说到这。', reasoning: '' } }
+      // T1：这一句也不能写死成模板 —— 连着两次工具跑满会吐同一句话。
+      const lines = [
+        '……这事我得再理理，先说到这。',
+        '我这边还没捣鼓明白，等我理一下再说。',
+        '先打住，我转一圈回来再答你。',
+      ]
+      const hist = (opts.history ?? []).map((h) => String(h.text ?? ''))
+      const fresh = lines.filter((x) => !hist.some((h) => h && h.startsWith(x.slice(0, 8))))
+      const pick = fresh.length ? fresh : lines
+      draft = { ok: true, data: { text: pick[Math.floor(Math.random() * pick.length)], reasoning: '' } }
     }
 
     const text = pickDraftText(draft)

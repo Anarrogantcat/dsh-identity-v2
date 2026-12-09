@@ -25,7 +25,16 @@ export const DEFAULTS = Object.freeze({
   // 被叫之后多久没回就补一句
   replyTimeoutMs: 60_000,
   // 补的那句话（阶段 6 S6-f：旧模板「在的，刚没顾上。」是客服腔，换成她的口气）
+  //
+  // T1「禁止机械和模板化发言」：一句话写死，每次超时都吐同一句，就是模板。
+  // 所以给一组短的，按 scope 轮换、且不跟这个 scope 上一次重样；配置里
+  // 仍可给单句 `fallback`（优先级最高），给数组则用 `fallbacks`。
   fallback: '哎等下，我刚没接上——你刚才说啥？',
+  fallbacks: [
+    '哎等下，我刚才走神了，你再说一遍？',
+    '刚没接上——你刚才说什么来着？',
+    '嗯？我漏看了，再说一次呗。',
+  ],
   // R2 告警阈值：样本数达到 minSample 后，回复率低于 minRate 就报
   minRate: 0.2,
   minSample: 10,
@@ -111,6 +120,14 @@ export async function noteReplied(req = {}) {
   return { ok: true }
 }
 
+/** 每个 scope 上次补的是哪句（T1：同一个群连着两次超时不能吐一模一样的话） */
+const lastFallbackByScope = new Map()
+
+/** 测试用：清掉轮换记录 */
+export function resetFallbacks() {
+  lastFallbackByScope.clear()
+}
+
 /**
  * 扫一遍待应：超时还没回的，交出一句话让上层发出去。
  *
@@ -122,14 +139,24 @@ export async function sweep(req = {}) {
   const now = Number(req.now) || Date.now()
   const cfg = req.cfg?.vitality ?? {}
   const timeout = Number(cfg.replyTimeoutMs) || DEFAULTS.replyTimeoutMs
-  const fallback = String(cfg.fallback ?? DEFAULTS.fallback)
+  // 一句写死 = 模板（T1）。单句配置仍认，数组优先，再按 scope 轮换。
+  const pool = Array.isArray(cfg.fallbacks) && cfg.fallbacks.length
+    ? cfg.fallbacks.map((x) => String(x)).filter(Boolean)
+    : cfg.fallback
+      ? [String(cfg.fallback)]
+      : DEFAULTS.fallbacks.slice()
 
   const s = await load()
   const overdue = []
   const keep = []
   for (const p of s.pending) {
     if (now - Number(p.at ?? 0) >= timeout) {
-      overdue.push({ scope: p.scope, who: p.who ?? null, text: fallback })
+      const prev = lastFallbackByScope.get(p.scope)
+      const options = pool.filter((x) => x !== prev)
+      const pick = options.length ? options : pool
+      const text = pick[Math.floor(Math.random() * pick.length)]
+      lastFallbackByScope.set(p.scope, text)
+      overdue.push({ scope: p.scope, who: p.who ?? null, text })
     } else keep.push(p)
   }
   if (overdue.length) {
@@ -258,6 +285,28 @@ export async function selfTest() {
     await noteAddressed({ ev: { scope: 'g:9', mentionsMe: true }, at: 0 })
     const r = await sweep({ now: 999_999, cfg: { vitality: { replyTimeoutMs: 1000, fallback: '在的呀' } } })
     c('可以用自定义补话', r.data.overdue[0]?.text === '在的呀', r.data.overdue[0]?.text)
+  }
+
+  // T1：同一个群连着两次超时，补的话不能一模一样（写死一句就是模板）
+  {
+    await _reset()
+    resetFallbacks()
+    const seen = []
+    for (let i = 0; i < 2; i++) {
+      await noteAddressed({ ev: { scope: 'g:tpl', mentionsMe: true }, at: 0 })
+      const r = await sweep({ now: 999_999, cfg: { vitality: { replyTimeoutMs: 1000 } } })
+      seen.push(r.data.overdue[0]?.text)
+    }
+    c('超时补话不是写死模板', seen[0] !== seen[1], seen.join(' / '))
+    c('补话在默认池子里', DEFAULTS.fallbacks.includes(seen[0]) && DEFAULTS.fallbacks.includes(seen[1]))
+
+    // 配置给数组时用数组
+    await _reset()
+    resetFallbacks()
+    const a = await noteAddressed({ ev: { scope: 'g:arr', mentionsMe: true }, at: 0 })
+    c('数组配置入队成功', a.ok === true)
+    const r1 = await sweep({ now: 999_999, cfg: { vitality: { replyTimeoutMs: 1000, fallbacks: ['一', '二'] } } })
+    c('数组配置生效', ['一', '二'].includes(r1.data.overdue[0]?.text), r1.data.overdue[0]?.text)
   }
 
   // R2 告警
