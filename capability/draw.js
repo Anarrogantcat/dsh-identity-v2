@@ -1777,6 +1777,7 @@ export async function draw(input = {}) {
     }
     if (!anchor && wantsHerFace(text)) {
       const over = herLoraOverlay(input.cfg)
+      if (process.env.DSH_DEBUG_HER) console.error('[herLora]', JSON.stringify(over), 'engine=', input.cfg?.draw?.engine)
       if (over.length) {
         const loras = { ...(input.cfg?.draw?.loras ?? {}) }
         loras.overlay = [...(Array.isArray(loras.overlay) ? loras.overlay : []), ...over]

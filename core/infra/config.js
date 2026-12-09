@@ -214,10 +214,11 @@ export const DEFAULTS = Object.freeze({
     characters: [],
     // 角色 LoRA（aigirls 是合集，靠触发词选人，三个变体随机）
     characterLora: '', // sd15 用
-    characterLoraKrea2: 'aigirls_krea2 V1.safetensors',
+    // 六位 AI 娘合一（Krea 2, rank64）：trigger deepseek_whale_girl 才是「她」
+    characterLoraKrea2: 'HermitST_AIGirls_SixCast_Krea2_v1.0.safetensors',
     characterLoraZimage: '',
-    characterTrigger: 'deepseek',
-    characterStrength: 1.0,
+    characterTrigger: 'deepseek_whale_girl',
+    characterStrength: 0.9,
     // 「二采」：Steppe latent 2× 上采样 + 2 步 0.15 小重绘。
     // 2026-12-08 18:20 主人转述视频配方：Krea2 的头发必须 latent 上采样 + 二采才不出问题。
     // 实测（同一句提示词，`.tmp/probe-out/double/`）：发丝局部拉普拉斯
