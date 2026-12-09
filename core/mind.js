@@ -380,9 +380,10 @@ async function replyDrawInBackground(ev, opts = {}) {
 function toolRunnerFor(cfg) {
   const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === 'string' && x) : []
   if (!allowed.length) return null
-  return async (name, args) => {
+  // ev 必须透传：记忆类工具要靠 ev.scope 才知道该读写哪个群/私聊
+  return async (name, args, ctx = {}) => {
     if (!allowed.includes(name)) throw new Error(`工具没放行：${name}`)
-    return abilities.runTool(name, args ?? {}, { cfg })
+    return abilities.runTool(name, args ?? {}, { cfg, ev: ctx.ev })
   }
 }
 
@@ -997,6 +998,9 @@ async function handleInner(raw, opts = {}) {
     peopleLine,
     promiseLine,
     recentLine,
+    // 「她得知道自己会什么」（用户 m11462 第二点）：能力段由 capability/abilities.js 生成，
+    // 白名单里有哪几个工具，就只说哪几个 —— 说了却调不动，比不说更糟。
+    abilitiesText: abilities.abilitiesText(),
     budget: cfg?.persona?.maxChars ?? 1400,
     baseText: cfg?.persona?.base ?? '',
   })

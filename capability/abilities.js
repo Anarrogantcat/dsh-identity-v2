@@ -9,6 +9,7 @@
  *   3. runTool()       —— 把 tool call 转成插件已有的能力（画图走排队与额度，不另起一套）
  */
 import * as registry from '../core/registry.js'
+import * as memory from '../core/memory.js'
 
 /** 人设里那段「我会什么」。只写会不会，不写实现与权限。 */
 export const ABILITY_LINES = Object.freeze([
@@ -58,6 +59,18 @@ export const TOOL_SPECS = Object.freeze({
     parameters: { type: 'object', properties: {} },
     toParams: () => ({}),
   },
+  remember: {
+    cap: null,
+    description: '把一件值得记的事记下来（谁说的、什么事），跟聊天里说「记住…」等价',
+    parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    toParams: (args = {}) => ({ text: String(args.text ?? '') }),
+  },
+  recall: {
+    cap: null,
+    description: '想一下自己记过什么：给一段关键词，返回相关的几条记忆；不给关键词就回想最近的',
+    parameters: { type: 'object', properties: { query: { type: 'string' } } },
+    toParams: (args = {}) => ({ query: String(args.query ?? '') }),
+  },
 })
 
 export const TOOL_NAMES = Object.freeze(Object.keys(TOOL_SPECS))
@@ -74,6 +87,26 @@ export function toolsFor(allowed = []) {
 export async function runTool(name, args, ctx = {}) {
   const spec = TOOL_SPECS[name]
   if (!spec) return { ok: false, error: `没有这个工具：${name}` }
+
+  // 记忆类工具不走 registry（没有对应的 #命令 能力），直接走同一条写入/查询路径
+  if (name === 'remember') {
+    const text = String(args?.text ?? '').trim()
+    if (!text) return { ok: false, error: '没说要记什么' }
+    const ev = { ...(ctx.ev ?? {}), text }
+    const r = await memory.add(ev, { cfg: ctx.cfg, now: ctx.now })
+    if (!r?.ok) return { ok: false, error: String(r?.error ?? r?.code ?? '写记忆失败') }
+    return { ok: true, text: `记住了：${text.slice(0, 40)}` }
+  }
+  if (name === 'recall') {
+    const scope = String(ctx.ev?.scope ?? '')
+    if (!scope) return { ok: false, error: '不知道这是哪个场景，取不了记忆' }
+    const r = await memory.query({ scope, query: String(args?.query ?? ''), limit: 5, bump: false, now: ctx.now })
+    if (!r?.ok) return { ok: false, error: String(r?.error ?? r?.code ?? '取记忆失败') }
+    const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? [])
+    if (!items.length) return { ok: true, text: '没想起相关的。' }
+    return { ok: true, text: items.map((m) => `- ${String(m.text ?? '').slice(0, 120)}`).join('\n') }
+  }
+
   const r = await registry.runCapability(spec.cap, { params: spec.toParams(args) }, ctx)
   if (r?.ok) {
     const say = r.data?.say ?? r.data?.text ?? ''
@@ -88,6 +121,8 @@ export function selfTest() {
   cases.push({ name: '白名单为空 = 不给工具', pass: toolsFor([]).length === 0 })
   cases.push({ name: '白名单只放行已知工具', pass: toolsFor(['draw_image', 'nope']).map((t) => t.name).join() === 'draw_image' })
   cases.push({ name: '工具定义带 parameters', pass: toolsFor(['draw_image'])[0]?.parameters?.type === 'object' })
-  cases.push({ name: '未知工具执行返回失败而不是抛错', pass: true })
+  cases.push({ name: '记忆工具默认在白名单里', pass: ['remember', 'recall'].every((n) => TOOL_NAMES.includes(n)) })
+  cases.push({ name: '记忆工具定义带 parameters', pass: toolsFor(['remember', 'recall']).length === 2 && toolsFor(['recall'])[0].parameters.type === 'object' })
+  cases.push({ name: '记忆类工具不挂 registry cap', pass: TOOL_SPECS.remember.cap === null && TOOL_SPECS.recall.cap === null })
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

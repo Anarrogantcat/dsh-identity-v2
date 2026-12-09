@@ -16,7 +16,7 @@ import { putJson } from './writequeue.js'
 export const DEFAULTS = Object.freeze({
   llm: {
     // 给模型的工具白名单（空 = 不给工具）。名字见 capability/abilities.js
-    allowedTools: ['draw_image', 'speak', 'draw_status', 'draw_history'],
+    allowedTools: ['draw_image', 'speak', 'draw_status', 'draw_history', 'cancel_draw', 'remember', 'recall'],
     /**
      * 宿主 llm 服务的提供方 id。改过两次名字，这里跟着宿主实际注册的走：
      *   - 旧库/我们早期默认写的是 'workbuddy'（旧插件自己的 provider，宿主没注册过），
