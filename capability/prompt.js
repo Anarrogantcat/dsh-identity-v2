@@ -613,10 +613,10 @@ export function selfTest() {
   cases.push({ name: '默认按 seed 补脸（同 seed 稳定、换 seed 变）', pass: (() => {
     const a = compose({ text: '一位少女', seed: 101 }).data.prompt
     const b = compose({ text: '一位少女', seed: 202 }).data.prompt
-    return /岁/.test(a) && a !== b && a === compose({ text: '一位少女', seed: 101 }).data.prompt
+    return /气质，/.test(a) && /皮肤/.test(a) && a !== b && a === compose({ text: '一位少女', seed: 101 }).data.prompt
   })() })
-  cases.push({ name: '说了脸型/五官就不乱补', pass: compose({ text: '一位鹅蛋脸的少女', seed: 101 }).data.prompt.startsWith('一位鹅蛋脸的少女') && !/岁，/.test(compose({ text: '一位鹅蛋脸的少女', seed: 101 }).data.prompt) })
-  cases.push({ name: 'faceVary=false 可关', pass: !/岁/.test(compose({ text: '一位少女', seed: 101, faceVary: false }).data.prompt) })
+  cases.push({ name: '说了脸型/五官就不乱补', pass: compose({ text: '一位鹅蛋脸的少女', seed: 101 }).data.prompt.startsWith('一位鹅蛋脸的少女') && !/气质，/.test(compose({ text: '一位鹅蛋脸的少女', seed: 101 }).data.prompt) })
+  cases.push({ name: 'faceVary=false 可关', pass: !/气质，/.test(compose({ text: '一位少女', seed: 101, faceVary: false }).data.prompt) })
   cases.push({ name: 'materialRules=false 不补', pass: compose({ text: '黑丝', materialRules: false, faceVary: false }).data.prompt === '黑丝' })
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
