@@ -576,13 +576,20 @@ export function selfTest() {
     })(),
   })
   cases.push({ name: '非姿势描述不补', pass: poseGuides('一只白猫，窗台').length === 0 })
-  cases.push({ name: 'poseRules=false 时整组关掉', pass: compose({ text: '坐在沙发上', poseRules: false }).data.prompt === '坐在沙发上' })
+  cases.push({ name: 'poseRules=false 时整组关掉', pass: compose({ text: '坐在沙发上', poseRules: false, faceVary: false }).data.prompt === '坐在沙发上' })
 
   // 材质守卫（2026-12-09）
   cases.push({ name: '只写黑丝 → 补哑光材质句', pass: materialGuides('黑丝').join() === '丝袜呈哑光尼龙质感，透出自然肤色，没有塑料反光' })
   cases.push({ name: '已经写了哑光就不补', pass: materialGuides('黑丝，哑光尼龙').length === 0 })
   cases.push({ name: '非材质描述不补', pass: materialGuides('白色衬衫').length === 0 })
-  cases.push({ name: 'materialRules=false 不补', pass: compose({ text: '黑丝', materialRules: false }).data.prompt === '黑丝' })
+  cases.push({ name: '默认按 seed 补脸（同 seed 稳定、换 seed 变）', pass: (() => {
+    const a = compose({ text: '一位少女', seed: 101 }).data.prompt
+    const b = compose({ text: '一位少女', seed: 202 }).data.prompt
+    return /岁/.test(a) && a !== b && a === compose({ text: '一位少女', seed: 101 }).data.prompt
+  })() })
+  cases.push({ name: '说了脸型/五官就不乱补', pass: compose({ text: '一位鹅蛋脸的少女', seed: 101 }).data.prompt.startsWith('一位鹅蛋脸的少女') && !/岁，/.test(compose({ text: '一位鹅蛋脸的少女', seed: 101 }).data.prompt) })
+  cases.push({ name: 'faceVary=false 可关', pass: !/岁/.test(compose({ text: '一位少女', seed: 101, faceVary: false }).data.prompt) })
+  cases.push({ name: 'materialRules=false 不补', pass: compose({ text: '黑丝', materialRules: false, faceVary: false }).data.prompt === '黑丝' })
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
