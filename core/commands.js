@@ -551,12 +551,29 @@ async function runCapability(name, args, req) {
  * cfg.draw.loras.overlay，下一张画由 draw 并进 explicit 来源。
  * 不复制旧库的「组合/风格包」，先把「看得见、可指定」补上。
  */
+/** 读压测结论（#lora 压测生成）；没跑过就返回空表，清单照常出。 */
+function loraVerdicts() {
+  try {
+    const url = new URL('../assets/data/lora-probe.json', import.meta.url)
+    const raw = JSON.parse(fs.readFileSync(url, 'utf8'))
+    const items = Array.isArray(raw) ? raw : (raw.items ?? [])
+    const map = new Map()
+    for (const it of items) {
+      if (!it?.name) continue
+      map.set(it.name.replace(/\.safetensors$/, ''), it.verdict ?? '有效')
+    }
+    return map
+  } catch { return new Map() }
+}
+
 async function loraText(entries, cat) {
   const tracked = entries.filter((e) => e.tracked).length
   const head = cat.localOk
     ? `本机 ${cat.total} 条 LoRA，${tracked} 条有说明。`
     : `只读到说明表 ${entries.length} 条（ComfyUI 没连上：${cat.localError}）。`
-  const lines = [head + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；「#lora 图」出清单图卡；「#lora 清空」撤。']
+  const verdicts = loraVerdicts()
+  const bad = [...verdicts.values()].filter((v) => v !== '有效').length
+  const lines = [head + (bad ? `其中 ${bad} 支实测无效（同图/秒回，底座不认，清单里标 ⚠️）。` : '') + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；「#lora 图」出清单图卡；「#lora 压测」出结论卡；「#lora 清空」撤。']
   let group = ''
   entries.forEach((e, i) => {
     if (e.group !== group) {
@@ -564,7 +581,9 @@ async function loraText(entries, cat) {
       lines.push(`【${group}】`)
     }
     const tag = !e.tracked ? '·未登记' : e.arch ? `·${e.arch}` : ''
-    lines.push(`${i + 1}. ${e.label}${tag} — ${e.desc || '（没写说明）'}`)
+    const verdict = verdicts.get(e.label ?? '') ?? verdicts.get(e.name ?? '')
+    const warn = verdict && verdict !== '有效' ? ` ⚠️无效（${verdict}）` : ''
+    lines.push(`${i + 1}. ${e.label}${tag}${warn} — ${e.desc || '（没写说明）'}`)
   })
   return lines.join('\n')
 }
