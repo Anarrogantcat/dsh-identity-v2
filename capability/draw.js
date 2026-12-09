@@ -102,11 +102,16 @@ export function wantsHerFace(text) {
 }
 
 /**
- * 「画我 / 画我自己」——群友说这句时，应该用他自己锁的脸，而不是按描述瞎画。
+ * 「画我 / 画我的角色」——群友说这句时，用他自己锁的角色，而不是按描述瞎画。
+ * 为什么不叫"画我自己"：群友里有很多小说作者，他们要画的是自己写的人物，不是自拍。
+ * 所以「画我」= 从你自己的角色库里挑一个（想画自己的脸，就把自己锁成「我」）。
  * 主人说「画我」不锁脸（他锁的是她那张脸，语义容易打架），保持按描述画。
  */
 export function wantsOwnFace(text) {
-  return /(画我|画我自己|我本人|把我画进|画一下我)/.test(String(text ?? ''))
+  const s = String(text ?? '')
+  // 自拍类：明确说"我的照片/自拍"时不算角色库，留给描述/参考图
+  if (/我的?(照片|自拍|长相|脸)/.test(s)) return false
+  return /(画我|画我自己|我本人|把我画进|画一下我|画我的?角色|画我的?人物|画我的?(女主|男主|主角|人设)|画我的小说)/.test(s)
 }
 
 /**
@@ -1657,7 +1662,7 @@ export async function draw(input = {}) {
           stage: 'input',
           code: 'need_character_choice',
           data: {
-            say: `你锁了 ${mine.length} 个角色：${mine.map((c) => String(c.name)).join(' / ')}。说「画我，${String(mine[0].name)}」或者「画 ${String(mine[0].name)}」就行。`,
+            say: `你锁了 ${mine.length} 个角色：${mine.map((c) => String(c.name)).join(' / ')}。说「画我的角色，${String(mine[0].name)}」或者「画 ${String(mine[0].name)}」就行。`,
           },
         }
       }
@@ -1669,7 +1674,7 @@ export async function draw(input = {}) {
         stage: 'input',
         code: 'need_character',
         data: {
-          say: '你还没锁过自己的脸：先发张图 + 「#定妆 你的名字」，之后说「画我」就用它。',
+          say: '你还没锁过角色：先发张图 + 「#定妆 角色名」，之后说「画我的角色」或直接说角色名。',
         },
       }
     }
