@@ -38,6 +38,7 @@ import { readNotes, checkConflicts, resolveAuto, catalog, classify } from './lor
 import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
+import { checkImage, makePng } from '../core/imagecheck.js'
 
 /** 包根（模板默认路径按它解析，不按进程 cwd） */
 const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -1365,6 +1366,28 @@ async function drawOnce(input = {}) {
     }
   }
 
+  // 7.45 废图判据：接口 200 也可能是纯黑/纯白（实测占失败的一半），这种情况算失败、不能发。
+  let quality = null
+  if (bytes) {
+    quality = checkImage(bytes).data
+    if (quality.blank) {
+      void audit('draw.blank', {
+        reason: quality.reason,
+        width: quality.width,
+        height: quality.height,
+        branch: (resolved.branch ?? branch) || null,
+        eventClass: 'failure',
+      })
+      return {
+        ok: false,
+        stage: 'comfy',
+        code: 'blank',
+        error: `出图是（x），当作失败`,
+        data: { promptId: result.data.promptId, branch: (resolved.branch ?? branch) || null, canvas, quality },
+      }
+    }
+  }
+
   // 7.5 落盘：通道发图只认本地文件（qq-link 的 sendFile 要路径），
   // 所以「图出来了但没落盘」等于「没发出去」—— 必须算失败，不能拿 bytes 糊过去。
   let saved = null
@@ -1433,6 +1456,8 @@ async function drawOnce(input = {}) {
       warn: built.data.warn,
       // 出图偏糊的提示。空串 = 没问题或算不出来
       qualityHint: hint,
+      // 废图判据的结论（png 才有 width/height/mean/spread；jpeg/其它 checked:false）
+      quality,
       // 工作流注入了什么、跳过了什么，一起带出去给审计看。
       // 「画出来不像她」这种问题全靠这个查。
       inject,
@@ -2160,6 +2185,24 @@ export function selfTest() {
       pass: noFile.ok === true && noFile.data?.bytes === null,
     })
 
+    // 废图判据：接口 200 但整张纯黑 → 必须算失败（旧行为会当成功发出去）
+    const blankDraw = await draw({
+      text: '画你',
+      cfg,
+      workflow: () => ({ 1: {} }),
+      client: {
+        baseUrl: 'http://fake',
+        run: async () => ({ ok: true, data: { promptId: 'p9', files: [{ filename: 'b.png' }], primary: { filename: 'b.png' }, ms: 1 } }),
+        fetchFile: async () => ({ ok: true, data: { bytes: makePng({ fill: () => [0, 0, 0] }) } }),
+      },
+      queue: { submit: async (j) => j.run() },
+    })
+    cases.push({
+      name: '纯黑图算失败（不发出去）',
+      pass: blankDraw.ok === false && blankDraw.code === 'blank' && blankDraw.data?.quality?.blank === true,
+      got: blankDraw.error,
+    })
+
     /* ---- 6 真模板注入（不再只能靠调用方给构造器） ---- */
     const tpl = {
       1: { class_type: 'UNETLoader', inputs: { unet_name: 'm.safetensors' } },
@@ -2876,3 +2919,5 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
+
