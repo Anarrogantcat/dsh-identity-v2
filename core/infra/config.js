@@ -107,6 +107,8 @@ export const DEFAULTS = Object.freeze({
     // 开发会话（web/session 等非群非私聊场景）读哪个人的记忆层。
     // 留空 = 开发会话只读自己的 scope 记忆（不跨场景）；填 QQ 号 = 跟群/私聊里是同一份「记得主人」
     devPerson: '',
+    // 同一人（C2）：跟某个人说话时，把人设里「对 TA 的印象」带上（不会说给别人听）；false=关
+    aboutLine: true,
   },
   // R1/R2：叫她必须应、不能装死
   vitality: {
@@ -670,4 +672,5 @@ export function resetConfigCache() {
   cachedMtime = -1
   loadErrors = 0
 }
+
 

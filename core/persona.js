@@ -194,7 +194,9 @@ export function buildPersona(opts = {}) {
     .filter((key) => opts.signals?.[key])
     .flatMap((key) => TRIGGERED_RULES[key])
   // 开发会话（web）里禁止「摸鱼/随缘/被催才动」那一面影响干活（用户 2026-12-09）
-  const devRule = scene === 'web' ? '\n开发会话：直接动手、按答应的时间给结果，别拿「摸鱼/随缘/被催才动」当借口；不确定就问一句再做。' : ''
+  const devRule = scene === 'web'
+    ? '\n开发会话：结论先行、直接动手；要步骤就列点，技术词直接说不寒碜；别演情绪、别用撒娇口吻；不确定就问一句再做，答应的时间照给。'
+    : ''
   const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}${triggered.length ? '\n' + triggered.join('\n') : ''}${devRule}`
 
   // 内核主体：若有 baseText，用 baseText 顶掉内置内核（但底线仍取 baseText 里的）
@@ -221,7 +223,10 @@ export function buildPersona(opts = {}) {
   const stanceLine = String(opts.stanceLine ?? '').trim()
   const ownerLine = String(opts.ownerLine ?? '').trim()
   // 阶段 3.6（v12 §7.7.3）：我认识的人——按「当前消息提到谁」过滤后的一句，没提到就是空串
-  const peopleLine = String(opts.peopleLine ?? '').trim()
+  // 关于「正在说话的人」的印象（同一人 C2）：只给这个人，不说别人的事
+  const peopleLine = [String(opts.peopleLine ?? '').trim(), String(opts.aboutText ?? '').trim()]
+    .filter(Boolean)
+    .join('\n')
   // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
   const promiseLine = String(opts.promiseLine ?? '').trim()
   const recentLine = String(opts.recentLine ?? '').trim()
@@ -509,3 +514,4 @@ export function selfTest() {
     rules,
   }
 }
+

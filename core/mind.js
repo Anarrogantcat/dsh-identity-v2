@@ -1011,6 +1011,19 @@ async function handleInner(raw, opts = {}) {
     peopleLine = ''
   }
 
+  // 关于「正在说话的人」的印象（同一人 C2）：只给这个人，不说给别人听。
+  // 旧行为（2026-12-09 撤掉的 peopleLine 版）会把对 X 的印象错说给 Y，这里按说话人取。
+  let aboutText = ''
+  try {
+    const target = String(ev.who ?? '').trim() || (sceneOf(ev.scope) === 'web' ? String(cfg?.identity?.devPerson ?? '').trim() : '')
+    if (cfg?.identity?.aboutLine !== false && target && typeof impl.people?.about === 'function') {
+      const a = await Promise.resolve(impl.people.about(target))
+      aboutText = a?.ok ? String(a.data?.text ?? '').trim() : ''
+    }
+  } catch {
+    aboutText = ''
+  }
+
   // 立场段（阶段 2 / S2-b）：对「什么事」有态度。没有就空串，不硬凑。
   let stanceLine = ''
   try {
@@ -1047,6 +1060,8 @@ async function handleInner(raw, opts = {}) {
     abilitiesText: abilities.abilitiesText(),
     // 三观层：价值排序 + 红线 + 可被主人改的偏好（config.values.prefer）
     principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }),
+    // 同一人（C2）：对当前说话人的一句印象（不会说给别人听）
+    aboutText,
     budget: cfg?.persona?.maxChars ?? 1400,
     baseText: cfg?.persona?.base ?? '',
   })
@@ -1545,6 +1560,7 @@ export async function health() {
     },
   }
 }
+
 
 
 

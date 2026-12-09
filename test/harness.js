@@ -229,6 +229,15 @@ export async function unitSelfTest() {
   const pvText = String(pv?.data?.text ?? '')
   all = line(pvText.includes('三观：') && pvText.includes('红线：'), '三观句能进人设', `len=${pvText.length}`) && all
 
+  // 同一人 C2：对「正在说话的人」的一句印象进人设，但不串到别人身上
+  const pa = buildPersona({ scope: 'dm:u_1', scene: 'dm', aboutText: '对 u_1：你好像话少', budget: 1400 })
+  all = line(String(pa?.data?.text ?? '').includes('对 u_1：'), '对说话人的印象进人设（C2）') && all
+  const { aboutText: peopleAboutText } = await import('../core/people.js')
+  all = line(peopleAboutText({ who: 'u_2', line: '你在我这儿，靠谱' }) === '对 u_2：你在我这儿，靠谱', '印象按说话人拼、不串人（C2）') && all
+  const devP = buildPersona({ scope: 'web:abc', scene: 'web', budget: 1400 })
+  const devText = String(devP?.data?.text ?? '')
+  all = line(devText.includes('结论先行') && !devText.includes('摸鱼'), '开发会话人设：结论先行、不带摸鱼（C2）') && all
+
   const { selfTest: drawRecentSelfTest } = await import('../core/drawRecent.js')
   const dr = drawRecentSelfTest()
   all = line(dr.ok, `重画记忆 ${dr.count} 条（会话隔离/6 小时过期/空描述不覆盖）`) && all
@@ -7532,6 +7541,7 @@ const mode = process.argv.includes('--smoke')
   console.log(`\n[汇总] ${ok ? '全部通过' : '有不通过项'}`)
   process.exit(ok ? 0 : 1)
 }
+
 
 
 

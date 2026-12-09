@@ -297,6 +297,30 @@ export async function ownerLine(ownerId = 'owner', opts = {}) {
   return { ok: true, data: { who: id, line: `关于你：${parts.join('；')}。` } }
 }
 
+/**
+ * 同一人（C2）：对「正在说话的人」的一句印象——进人设用，第三人称、不带数字。
+ * 与 oneLine 的区别：oneLine 是回给那个人的话（第二人称）；这里是**她自己的笔记**，
+ * 只在跟这个人说话时出现在人设里，不会说给别人听。
+ * @param {string} who
+ */
+export async function about(who) {
+  const id = clean(who, 40)
+  if (!id) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
+  const ol = await oneLine(id)
+  if (!ol.ok) return { ok: false, code: ol.code, error: ol.error }
+  const line = String(ol.data?.line ?? '').trim()
+  if (!line) return { ok: true, data: { who: id, text: '' } }
+  return { ok: true, data: { who: id, text: aboutText({ who: id, line }) } }
+}
+
+/** 拼「对某人：一句话」（纯函数，自检直接用） */
+export function aboutText({ who, line } = {}) {
+  const id = clean(who, 40)
+  const l = clean(line, 70)
+  if (!id || !l) return ''
+  const label = id === 'owner' ? '对你' : `对 ${id}`
+  return `${label}：${l}`
+}
 /** 她认识几个人（测试/面板用，不进人设） */
 // gate:test-only
 export async function count() {
@@ -322,6 +346,10 @@ export function selfTest() {
   c('关系词不报数字（G42 的词表）', BOND_WORDS.every((x) => !/\d/.test(x.word)))
   c('owner 卡片有共同经历与判断两个格子', 'sharedHistory' in blank('owner') && 'judgments' in blank('owner'))
   c('实体层有 facts 格子（阶段 3）', Array.isArray(blank('u_1').facts))
+  c('about 不报数字、第三人称（C2）', aboutText({ who: 'u_1', line: '你好像话少' }) === '对 u_1：你好像话少')
+  c('about 对主人用「对你」', aboutText({ who: 'owner', line: '你在我这儿，靠谱' }) === '对你：你在我这儿，靠谱')
   return { ok: cases.every((x) => x.pass), cases }
 }
+
+
 
