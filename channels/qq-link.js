@@ -263,9 +263,13 @@ export function createLink(opts = {}) {
       // handleFrame 不是 async，而且不能被网络往返卡住（后面还有帧要处理），
       // 所以查证走异步，查完再投递。查不到按 false —— 宁可让人绑一次码，也不凭空放行。
       if (ev.data.scene === 'c2c') {
-        void Promise.all([fromListedGroup(msg), fromFriendList(msg)]).then(([listed, friend]) =>
-          deliver({ inListedGroup: listed, isFriend: friend }),
-        )
+        // 查证失败也**必须投递**：两条查证里任何一条抛错，Promise.all 就整体 reject，
+        // 这条私聊会被彻底吞掉 —— 对方看到的是「她完全不回」，比放错人更难查。
+        // 所以各自兜底，查不到按 false（宁可让人绑一次码，也不凭空放行）。
+        void Promise.all([
+          fromListedGroup(msg).catch(() => false),
+          fromFriendList(msg).catch(() => false),
+        ]).then(([listed, friend]) => deliver({ inListedGroup: listed, isFriend: friend }))
         return
       }
       deliver()

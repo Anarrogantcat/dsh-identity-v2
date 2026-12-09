@@ -32,7 +32,7 @@ function strangerNoticeFor(ev, cfg, now) {
   const last = strangerNoticeShown.get(who) ?? 0
   if (now - last < STRANGER_NOTICE_TTL) return ''
   strangerNoticeShown.set(who, now)
-  return '我不认识你诶，先让主人把我加进名单再聊吧。'
+  return '我不认识你诶。先去跟主人说一声，让他把你加进我的名单，我就能跟你聊了。'
 }
 import { buildPersona } from './persona.js'
 import * as abilities from '../capability/abilities.js'
