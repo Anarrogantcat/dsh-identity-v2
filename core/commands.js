@@ -576,6 +576,21 @@ async function runLora(args, req) {
 
   const drawLoras = cfg.draw && typeof cfg.draw === 'object' ? (cfg.draw.loras ??= {}) : {}
 
+  // 「#lora 压测」：本机 87 支逐支实跑的结论卡（2026-12-09 主人要；与「#底模 压测」同一份数据）
+  if (/压测|probe/i.test(text)) {
+    const { renderProbeCard } = await import('../capability/lora-report.js')
+    const card = await renderProbeCard()
+    if (card.ok) {
+      return {
+        handled: true,
+        ok: true,
+        say: '压测结论在上面：红色是同图/秒回（底座不认，等于没装），绿色是有效。',
+        media: [{ type: 'image', path: card.png, name: 'lora-压测.png' }],
+      }
+    }
+    return { handled: true, ok: false, code: 'card_failed', say: '压测卡没渲染出来：' + card.reason }
+  }
+
   // 「#lora 图」：实时读本机清单、渲染成图卡（失败退回文本清单）
   if (/^(图|图片|卡片|图卡)$/.test(text)) {
     const { renderLoraCard } = await import('../capability/lora-card.js')

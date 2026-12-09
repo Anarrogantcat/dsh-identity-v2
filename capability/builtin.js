@@ -173,6 +173,21 @@ export function capabilityEntries() {
           }
           return { ok: false, code: 'card_failed', data: { say: `底模表没渲染出来：${card.reason}` } }
         }
+        // 「#底模 压测」：本机 87 支 LoRA 逐支实跑的结论（实时卡，2026-12-09 主人要）
+        if (arg === '压测' || arg === 'probe' || /压测|probe/i.test(String(params?.text ?? ''))) {
+          const { renderProbeCard } = await import('./lora-report.js')
+          const probe = await renderProbeCard()
+          if (!probe.ok) {
+            return { ok: false, code: 'probe_failed', data: { say: `压测卡没渲染出来：${probe.reason}` } }
+          }
+          return {
+            ok: true,
+            data: {
+              say: '压测结论在上面：红色是同图/秒回（底座不认，等于没装），绿色是有效。',
+              media: [{ type: 'image', path: probe.png, name: 'LoRA压测.png' }],
+            },
+          }
+        }
         if (animeAlias.includes(arg)) {
           await saveConfig({ draw: { engine: 'krea2', animeModel: 'dedicated' } })
           return { ok: true, data: { say: '好，动漫改走专用底模啦（8+8 步，约 100 秒，纯二次元）。想回半写实就说「用 RedMix 画」。' } }

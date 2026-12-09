@@ -277,6 +277,54 @@ function run(bin, args, timeoutMs = 20000) {
  * 渲染清单图卡。
  * @returns {Promise<{ok:boolean, png?:string, html?:string, reason?:string}>}
  */
+/**
+ * 通用：把一段 HTML 截成 PNG（自带 profile 重试、裁剪空白）。
+ * lora-report 的压测卡走这里，避免复制浏览器代码。
+ */
+export async function renderHtmlToPng(html, opts = {}) {
+  const browser = opts.browser ?? findBrowser(opts.env)
+  if (!browser) return { ok: false, reason: '没找到 Edge/Chrome（可用 DSH_LORA_CARD_BROWSER 指定）' }
+  const height = Math.max(320, Math.min(6000, Number(opts.height) || 1200))
+  const dir = path.join(opts.tmpRoot ?? tmpdir(), `dsh-card-${process.pid}-${Date.now()}`)
+  await mkdir(dir, { recursive: true })
+  const htmlPath = path.join(dir, 'card.html')
+  const pngPath = path.join(dir, 'card.png')
+  let lastErr = ''
+  try {
+    await writeFile(htmlPath, html, 'utf8')
+    const url = `file:///${htmlPath.replace(/\\/g, '/')}`
+    const shot = pngPath.replace(/\\/g, '/')
+    const profile = path.join(dir, 'profile').replace(/\\/g, '/')
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const r = await run(browser, [
+        '--headless',
+        '--disable-gpu',
+        '--no-sandbox',
+        '--hide-scrollbars',
+        '--disable-extensions',
+        `--user-data-dir=${profile}`,
+        `--screenshot=${shot}`,
+        `--window-size=900,${height}`,
+        url,
+      ])
+      if (!r.ok) lastErr = `截图失败（${r.error ?? r.code ?? 'unknown'}）`
+      await new Promise((done) => setTimeout(done, 300))
+      if (files(htmlPath) && existsSync(pngPath)) break
+    }
+    if (!existsSync(pngPath)) return { ok: false, reason: lastErr || '截图没产出（浏览器初始化失败）', html: htmlPath }
+    const raw = await readFile(pngPath)
+    if (!raw?.length) return { ok: false, reason: '截图是空的', html: htmlPath }
+    let png = raw
+    try {
+      png = trimPng(raw)
+      await writeFile(pngPath, png)
+    } catch {}
+    return { ok: true, png: pngPath, html: htmlPath, bytes: png.length, height }
+  } catch (e) {
+    return { ok: false, reason: e?.message ?? String(e), html: htmlPath }
+  }
+}
+
 export async function renderLoraCard(entries, opts = {}) {
   if (!Array.isArray(entries) || !entries.length) return { ok: false, reason: '清单是空的' }
   const browser = opts.browser ?? findBrowser(opts.env)
