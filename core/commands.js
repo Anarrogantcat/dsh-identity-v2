@@ -186,9 +186,17 @@ export async function dispatch(req = {}) {
       const card = helpCard(p.args)
       if (card) return { handled: true, ok: true, say: '', media: [card] }
       if (p.args === '') return { handled: true, ok: true, say: helpText() }
-      // 「#帮助 种子」= 只出一张独立小卡（旧插件行为），这里退化成单条说明
+      // 「#帮助 种子」这类没预置主题图的指令：按 COMMANDS 动态渲一张单条指令小卡；
+      // 渲染失败（没浏览器/截图超时）再退回一行文本，保证帮助始终可用。
       {
         const one = COMMANDS.find((c) => c.name === p.args || (c.alias ?? []).includes(p.args))
+        if (one) {
+          try {
+            const { renderCommandCard } = await import('../capability/help-card.js')
+            const card = await renderCommandCard(one)
+            if (card.ok) return { handled: true, ok: true, say: '', media: [{ type: 'image', path: card.png, name: `${one.name}帮助.png` }] }
+          } catch {}
+        }
         return { handled: true, ok: true, say: one ? `${one.usage}\n  ${one.desc}` : `没有这个命令：${p.args}。发 #帮助 看全部。` }
       }
     }
