@@ -190,6 +190,9 @@ export function decide(ev = {}, opts = {}) {
   const soft = []
   if (QUESTION_PATTERNS.some((re) => re.test(text))) soft.push('像是提问')
   if (relation === 'owner') soft.push('主人在说话')
+  // A5 的「开口」侧：聊到她有立场的事——这也是一个软信号（只加概率，不放宽硬条件）
+  const stanceHit = opts.stanceHit === true && scene === 'group'
+  if (stanceHit) soft.push('碰到我的立场')
 
   // 群聊里别人在正常聊天：她可以偶尔搭一句（用户 2026-12-09：不要变成「不 @ 就哑巴」）。
   // 只在没有别的软信号时启用，概率单独一个旋钮，默认比提问低。
@@ -217,7 +220,9 @@ export function decide(ev = {}, opts = {}) {
   }
 
   const banterP = Number(opts.groupBanterP ?? INTENT.groupBanterP) || 0
-  const p = banterOnly ? Math.min(banterP, INTENT.groupBanterP) : insertProbability({ seven: opts.seven ?? {}, relation })
+  let p = banterOnly ? Math.min(banterP, INTENT.groupBanterP) : insertProbability({ seven: opts.seven ?? {}, relation })
+  // 碰到立场：加成系数（冷却、沉默、硬信号逻辑都不变）
+  if (stanceHit) p = Math.min(1, p * 1.25)
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random
   const roll = rng()
 
@@ -265,15 +270,30 @@ export function selfTest() {
   const r3 = decide({ scope: 'group:1', text: '大肥鱼你说呢' }, {})
   cases.push({ name: '被叫名字必回', pass: r3.data.respond === true })
 
-  // 冷场：窗口里连续 3 条没人接 → 软信号「冷场了」
-  const winCold = { turns: [{ who: 'u1', text: 'a', mine: false }, { who: 'u2', text: 'b', mine: false }, { who: 'u3', text: 'c', mine: false }] }
+  // 冷场：窗口里连续 SILENCE_TURNS 条没人接 → 软信号「冷场了」
+  const coldTurns = Array.from({ length: SILENCE_TURNS }, (_, i) => ({ who: `u${i}`, text: '嗯', mine: false }))
+  const winCold = { turns: coldTurns }
   const rCold = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, rng: () => 0 })
-  cases.push({ name: '窗口里三条没人接 → 冷场插话', pass: rCold.data.reason.includes('冷场') && rCold.data.respond === true, got: rCold.data.reason })
+  cases.push({ name: `窗口里 ${SILENCE_TURNS} 条没人接 → 冷场插话`, pass: rCold.data.reason.includes('冷场') && rCold.data.respond === true, got: rCold.data.reason })
   // 冷却：刚插过就不插
   const rCool = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, now: 1e12, lastInsertAt: 1e12 - 10_000, rng: () => 0 })
   cases.push({ name: '插话冷却内不再插', pass: rCool.data.respond === false && rCool.data.reason.includes('冷却'), got: rCool.data.reason })
   // 概率上限
   cases.push({ name: '软信号概率 ≤ softCap', pass: rCold.data.p <= 0.25 + 1e-9 })
+
+  // A5：「聊到我有立场的事」→ 概率加成、reason 带信号；但冷却照样挡
+  const pBase = decide({ scope: 'group:1', text: '今天聊聊加班' }, { rng: () => 0.99 }).data.p
+  const pHit = decide({ scope: 'group:1', text: '今天聊聊加班' }, { rng: () => 0.99, stanceHit: true }).data
+  cases.push({
+    name: '碰到立场 → 概率加成且 ≤ 1',
+    pass: pHit.p > pBase && pHit.p <= 1 && pHit.reason.includes('碰到我的立场'),
+    got: `${pBase} -> ${pHit.p}`,
+  })
+  const coolHit = decide(
+    { scope: 'group:1', text: '今天聊聊加班' },
+    { rng: () => 0, stanceHit: true, window: winCold, now: 1e12, lastInsertAt: 1e12 - 10_000 },
+  )
+  cases.push({ name: '立场不放宽冷却', pass: coolHit.data.respond === false && coolHit.data.reason.includes('冷却') })
 
   const r4 = decide({ scope: 'dm:9', text: '随便聊聊' }, {})
   cases.push({ name: '私聊必回', pass: r4.data.respond === true })
@@ -333,10 +353,6 @@ export function selfTest() {
     ['出图', 'none'],
     ['开画', 'none'],
     ['画吧', 'none'],
-    // 抽卡：主人 2026-12-08 报「抽卡指令不生效」，根因就是这几句不在白名单里
-    ['抽卡', 'none'],
-    ['抽卡 银发少女在窗边看书', 'none'],
-    ['抽两张 银发少女', 'none'],
     ['来两张 银发少女', 'none'],
   ]
   let yesOk = true
@@ -351,6 +367,18 @@ export function selfTest() {
     }
   }
   cases.push({ name: `该认的 ${yes.length} 句全认对`, pass: yesOk })
+
+  // 抽卡不是我的活（2026-12-09 主人定：那张「染喵·角色池」卡面是另一个 bot 发的）
+  // 判据：isDrawRequest 必须说 no，否则她会抢成「画 2 张」；#抽卡 另由 commands.js 走说明文案
+  const gacha = ['抽卡', '抽卡 银发少女在窗边看书', '抽两张 银发少女']
+  let gOk = true
+  for (const t of gacha) {
+    if (isDrawRequest(t).data.draw) {
+      gOk = false
+      console.log(`     「${t}」是抽卡（别人的 bot），不该判成画图`)
+    }
+  }
+  cases.push({ name: '抽卡不判成画图（不抢别人的活）', pass: gOk })
 
   // 必须排除的：疑问
   const questions = ['你能不能画啊', '画得出来吗', '你会画吗', '画个看看好不好']

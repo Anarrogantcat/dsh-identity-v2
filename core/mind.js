@@ -736,6 +736,21 @@ async function handleInner(raw, opts = {}) {
   const lastInsertAt = recentWin?.turns?.length
     ? [...recentWin.turns].reverse().find((t) => t.mine)?.at ?? 0
     : 0
+  // A5 的「开口」侧：群里聊到她有立场的事，她更想插一句。
+  // 只做加成系数，不改任何硬条件（被 @ 依然是硬信号，冷却照样管）。
+  let stanceHit = false
+  try {
+    if (typeof impl.stance?.all === 'function' && String(ev.scope ?? '').startsWith('group:')) {
+      const sa = await Promise.resolve(impl.stance.all())
+      const topics = (sa?.data?.items ?? [])
+        .map((x) => String(x?.topic ?? '').trim())
+        .filter((x) => x.length >= 1)
+      const text = String(ev.text ?? '')
+      stanceHit = topics.some((x) => text.includes(x))
+    }
+  } catch {
+    stanceHit = false
+  }
   try {
     const decideFn = impl.intent.decideWithScope ?? impl.intent.decide
     const d = await Promise.resolve(
@@ -744,6 +759,7 @@ async function handleInner(raw, opts = {}) {
         now: at,
         relation: ev.relation,
         lastInsertAt,
+        stanceHit,
         seven: opts.seven ?? {},
         groupBanterP: cfg?.intent?.groupBanterP,
         ...(impl.intent.decideWithScope ? {} : { window: recentWin }),

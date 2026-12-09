@@ -273,7 +273,8 @@ export function buildPersona(opts = {}) {
   let bondOut = ''
   if (bondLine) {
     const left = budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + reserve + 5)
-    if (left > 20) bondOut = fit(bondLine, left).text
+    // 好感不是口号：低档时语气要收（别贫嘴、别自来熟），不是把分数念出来
+    if (left > 20) bondOut = fit(`${bondLine}（跟他没那么熟时收着点，别贫嘴、别自来熟）`, left).text
     else dropped.push('bond')
   }
 
@@ -282,7 +283,8 @@ export function buildPersona(opts = {}) {
   if (stanceLine) {
     const left =
       budget - (coreText.length + sceneOut.length + growthOut.length + moodOut.length + bondOut.length + reserve + 5)
-    if (left > 20) stanceOut = fit(stanceLine, left).text
+    // 立场不是复读：遇到这件事先按他的立场想清楚再开口，不是把立场句再念一遍
+    if (left > 20) stanceOut = fit(`${stanceLine}（遇到这些事别和稀泥：先按他这边的立场想，再说）`, left).text
     else dropped.push('stance')
   }
 
@@ -483,6 +485,9 @@ export function selfTest() {
   // 触发层：命中哪种信号就只拼哪种
   const hit = buildPersona({ scope: 'group:1', signals: { insulted: true } }).data.text
   const noHit = buildPersona({ scope: 'group:1', signals: {} }).data.text
+  // A5：立场/好感要变成「语气规则」，不是把分数念一遍
+  const withStance = buildPersona({ scope: 'group:1', stanceLine: '我有自己的立场：我不喜欢「加班」' }).data.text
+  const withBond = buildPersona({ scope: 'group:1', bondLine: '刚把事做砸过，有点不敢接话' }).data.text
   return {
     ok:
       results.every((r) => r.boundariesIntact && r.valuesIntact) &&
@@ -490,7 +495,9 @@ export function selfTest() {
       CORE_RULES.length === 5 &&
       hit.includes('嘴毒') &&
       !noHit.includes('嘴毒') &&
-      !noHit.includes('奉承腔'),
+      !noHit.includes('奉承腔') &&
+      withStance.includes('先按他这边的立场想') &&
+      withBond.includes('别贫嘴、别自来熟'),
     results,
     rules,
   }
