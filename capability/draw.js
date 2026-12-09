@@ -140,20 +140,6 @@ export function pickCharacter(text, characters, who = '') {
  * 「画她自己」的叫法：这些词只认 character（她的脸），永远不抢角色库。
  * 注意不含「画她」——锁过角色之后「画她」指的是角色（见 pickCharacter）。
  */
-/**
- * 「画她」但没有锁脸参考图时挂哪支 LoRA。
- * 为什么要有：大肥鱼本体是 sd15 训的，挂 K2 实测同图（底座不认，等于没装）；
- * 所以 K2 上换 aigirls_krea2（实测有效），MOSS 引擎不挂（架构不同，挂了也不生效）。
- */
-export function herLoraOverlay(cfg) {
-  const d = cfg?.draw ?? {}
-  if (String(d.engine ?? 'krea2') === 'moss') return []
-  const her = d.herLora
-  const name = typeof her === 'string' ? her : her?.name
-  if (!name) return []
-  return [{ name: String(name), weight: Number(her?.strength ?? 0.85) }]
-}
-
 export function wantsHerFace(text) {
   return HER_WORDS.test(String(text ?? ''))
 }
@@ -1775,15 +1761,6 @@ export async function draw(input = {}) {
         void audit('draw.character.missing', { path: anchor, eventClass: 'decision' })
       }
     }
-    if (!anchor && wantsHerFace(text)) {
-      const over = herLoraOverlay(input.cfg)
-      if (process.env.DSH_DEBUG_HER) console.error('[herLora]', JSON.stringify(over), 'engine=', input.cfg?.draw?.engine)
-      if (over.length) {
-        const loras = { ...(input.cfg?.draw?.loras ?? {}) }
-        loras.overlay = [...(Array.isArray(loras.overlay) ? loras.overlay : []), ...over]
-        input = { ...input, cfg: { ...input.cfg, draw: { ...input.cfg.draw, loras } } }
-      }
-    }
     // 角色卡：点名了角色（名字/编号）就拼他的人设；没点名但文里写了卡名也行（小说作者，没锁脸也能用）
     const roleCards = input.cfg?.draw?.characterCards
     const roleCard = (role && findRoleCard(roleCards, role.name, whoKey)) || findRoleCardByText(roleCards, text, whoKey)
@@ -2570,14 +2547,6 @@ export function selfTest() {
       name: '她自己的脸只认「画你 / 大肥鱼」，不抢角色',
       pass: wantFace.every((t) => wantsHerFace(t)) && noFace.every((t) => !wantsHerFace(t)),
       got: `${wantFace.map((t) => wantsHerFace(t)).join(',')} / ${noFace.map((t) => wantsHerFace(t)).join(',')}`,
-    })
-    cases.push({
-      name: 'herLora 按引擎给（K2 有效 / MOSS 不挂）',
-      pass:
-        herLoraOverlay({ draw: { herLora: { name: 'aigirls_krea2 V1.safetensors', strength: 0.85 } } }).length === 1 &&
-        herLoraOverlay({ draw: { engine: 'moss', herLora: { name: 'x' } } }).length === 0 &&
-        herLoraOverlay({ draw: {} }).length === 0,
-      got: JSON.stringify(herLoraOverlay({ draw: { herLora: { name: 'a' } } })),
     })
     {
       const chars = [
