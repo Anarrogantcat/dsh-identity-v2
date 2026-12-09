@@ -43,6 +43,45 @@ export function textBlocks(text) {
 }
 
 /**
+ * 把插件自己的消息形状补成宿主认的样子。
+ *
+ * 为什么必须补：宿主 llm 在派发前会对每条 assistant 消息**无保护**地读
+ *   message.source.replayState
+ * （asar 里 llm 包的 forAdapter 与 toPiAssistant 两处都这么写，没有可选链）。
+ * 插件从前只发 {role:'assistant', content:[...]}，没有 source，于是**只要这一轮带了
+ * 历史（她上一条说过的话）就必然崩**：
+ *   TypeError: Cannot read properties of undefined (reading 'replayState')
+ * 宿主把它包成 finish=error: UNKNOWN ...，插件只能看到「模型没有返回正文」，
+ * 上层再当成「她选择沉默」—— 白天那批 gg 就是这么来的。
+ *
+ * 补的值只用于「历史消息来自哪条路由」的记账，不带 replayState，
+ * 宿主看到 replayState === undefined 就原样放行（不重放、不报错）。
+ * tool 消息的 source 一样是必填（ToolResultMessage.source），顺手补齐。
+ */
+export function hostMessages(messages, { provider, model } = {}) {
+  if (!Array.isArray(messages) || !messages.length) return messages
+  const providerId = String(provider ?? '').trim() || 'dsh-identity'
+  const modelId = String(model ?? '').trim() || 'unknown'
+  return messages.map((m) => {
+    if (!m || typeof m !== 'object') return m
+    if (m.role === 'assistant') {
+      if (m.source && typeof m.source === 'object' && m.source.kind === 'model') return m
+      return { ...m, source: { kind: 'model', provider: providerId, model: modelId } }
+    }
+    if (m.role === 'tool') {
+      const callId = String(m.toolCallId ?? m.source?.callId ?? '')
+      if (m.source && typeof m.source === 'object' && m.source.kind === 'tool') return m
+      return {
+        ...m,
+        ...(callId && !m.toolCallId ? { toolCallId: callId } : {}),
+        source: { kind: 'tool', callId },
+      }
+    }
+    return m
+  })
+}
+
+/**
  * finish.reason 是对象，取出可读的 kind 字符串。
  * 顺带把 failure.code / failure.message 带上，否则分不清 busy 还是别的错。
  */
