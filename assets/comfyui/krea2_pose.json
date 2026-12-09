@@ -1,0 +1,91 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": { "unet_name": "Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors", "weight_dtype": "default" }
+  },
+  "2": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": { "model": ["1", 0], "lora_name": "krea2_turbo_openpose_controlnet.safetensors", "strength_model": 1 }
+  },
+  "3": {
+    "class_type": "Krea2OstrisEditModelPatch",
+    "inputs": { "model": ["2", 0], "kv_cache": true }
+  },
+  "4": {
+    "class_type": "CLIPLoader",
+    "inputs": { "clip_name": "qwen3vl_4b_fp8_scaled.safetensors", "type": "krea2", "device": "default" }
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": { "vae_name": "qwen_image_vae.safetensors" }
+  },
+  "40": {
+    "class_type": "LoadImages",
+    "inputs": { "directory_path": "D:\\tmp\\ui-preview\\draw-test\\pose", "start_index": 0, "cap": 1 }
+  },
+  "7": {
+    "class_type": "DWPreprocessor",
+    "inputs": {
+      "image": ["40", 0],
+      "detect_hand": "enable",
+      "detect_body": "enable",
+      "detect_face": "enable",
+      "resolution": 1024,
+      "bbox_detector": "yolox_l.onnx",
+      "pose_estimator": "dw-ll_ucoco_384_bs5.torchscript.pt",
+      "scale_stick_for_xinsr_cn": "disable"
+    }
+  },
+  "8": {
+    "class_type": "FluxKontextImageScale",
+    "inputs": { "image": ["7", 0] }
+  },
+  "9": {
+    "class_type": "TextEncodeKrea2OstrisEdit",
+    "inputs": {
+      "clip": ["4", 0],
+      "prompt": "一位财阀千金坐在沙发上，二郎腿交叠，穿着黑色西装裙和黑色丝袜，黄昏落地窗，电影感光线，写实照片，皮肤质感细腻",
+      "vae": ["5", 0],
+      "image1": ["8", 0]
+    }
+  },
+  "10": {
+    "class_type": "TextEncodeKrea2OstrisEdit",
+    "inputs": { "clip": ["4", 0], "prompt": "low quality, blurry" }
+  },
+  "11": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": { "conditioning": ["9", 0], "reference_latents_method": "index_timestep_zero" }
+  },
+  "12": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": { "conditioning": ["10", 0], "reference_latents_method": "index_timestep_zero" }
+  },
+  "13": {
+    "class_type": "EmptyLatentImage",
+    "inputs": { "width": 832, "height": 1216, "batch_size": 1 }
+  },
+  "14": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["3", 0],
+      "positive": ["11", 0],
+      "negative": ["12", 0],
+      "latent_image": ["13", 0],
+      "seed": 20261210,
+      "steps": 10,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1
+    }
+  },
+  "15": {
+    "class_type": "VAEDecode",
+    "inputs": { "samples": ["14", 0], "vae": ["5", 0] }
+  },
+  "16": {
+    "class_type": "SaveImage",
+    "inputs": { "images": ["15", 0], "filename_prefix": "krea2/master-pose" }
+  }
+}

@@ -195,6 +195,8 @@ export const BRANCH_FILES = Object.freeze({
   // 2026-12-09 13:1x 主人要求把上游 10 个出口全部接上（这三个模板早就有，之前没接到插件里）
   fastNvfp4: 'assets/comfyui/krea2_master_fast_nvfp4.json',
   depth: 'assets/comfyui/krea2_master_depth.json',
+  // 2026-12-10 姿势控制：真图 → DWPreprocessor 抠骨架 → Krea2 Ostris Edit + openpose controlnet
+  pose: 'assets/comfyui/krea2_pose.json',
 })
 
 /**
@@ -1548,6 +1550,7 @@ function withReferenceBranches(cfg) {
         ...(cfg?.draw?.workflowBranches ?? {}),
         reference: 'assets/comfyui/krea2_master_reference.json',
         img2img: 'assets/comfyui/krea2_master_img2img.json',
+        pose: 'assets/comfyui/krea2_pose.json',
       },
     },
   }
@@ -1706,7 +1709,9 @@ export async function draw(input = {}) {
       const wantsImg2Img = /图生图|img2img|画风|风格|转成|改成|换成/i.test(String(input.text ?? ''))
       // 深度控制也是「吃一张图」的出口：说深度/景深/构图控制就交给 depth（模板内部再接 DepthAnythingV2）
       const wantsDepth = /(深度|景深|深度图|构图控制)/i.test(String(input.text ?? ''))
-      const want = input.branch ?? (wantsDepth ? 'depth' : wantsImg2Img ? 'img2img' : 'reference')
+      // 姿势控制（2026-12-10）：发一张参考图说「摆这个姿势/照这个动作画」→ pose（模板内部 DWPreprocessor 抠骨架）
+      const wantsPose = /(姿势|动作|照着这个姿势|照着这个动作|摆成|摆个|摆这个)/i.test(String(input.text ?? ''))
+      const want = input.branch ?? (wantsPose ? 'pose' : wantsDepth ? 'depth' : wantsImg2Img ? 'img2img' : 'reference')
       input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, mediaFile: path.join(dir, name), branch: want }
       void audit('draw.media.use', { kind: want, src: img, eventClass: 'decision' })
     } else if (input.media.some((m) => m && m.type === 'image')) {
@@ -1725,6 +1730,26 @@ export async function draw(input = {}) {
       stage: 'input',
       code: 'need_media_depth',
       data: { say: '深度控制要一张图：把参考图一起发来（或者直接发图说「按这个构图/景深画」），我再照着控制。' },
+    }
+  }
+
+  // 姿势控制也必须带图（骨架要从图里抠，没有图就没骨架）
+  if (String(input.branch ?? '') === 'pose' && !input.referenceDir) {
+    return {
+      ok: false,
+      stage: 'input',
+      code: 'need_media_pose',
+      data: { say: '姿势控制要一张参考图：把想摆的姿势发来（或者直接发图说「摆成这个姿势/照着这个动作画」），我从图里抠骨架。' },
+    }
+  }
+
+  // 纯文字说「摆成这个姿势/照这个动作」但没带图 → 明说少了图，别当普通文字画出去
+  if (!input.referenceDir && !input.branch && /(摆成|摆个|摆这个姿势|照着这个姿势|照着这个动作|按这个姿势)/i.test(String(input.text ?? ''))) {
+    return {
+      ok: false,
+      stage: 'input',
+      code: 'need_media_pose',
+      data: { say: '这个姿势得配一张图：把参考图发来，我从图里抠骨架，再画成你要的样子。' },
     }
   }
 

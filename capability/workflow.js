@@ -31,7 +31,7 @@ export const NODE_ROLES = Object.freeze({
   /** VAE */
   vae: ['VAELoader', 'CheckpointLoaderSimple', 'CheckpointLoader'],
   /** 文本编码节点 */
-  encode: ['CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode', 'Krea2EncodeRebalance', 'PCTextEncode'],
+  encode: ['CLIPTextEncode', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeSDXLRefiner', 'T5TextEncode', 'Krea2EncodeRebalance', 'PCTextEncode', 'TextEncodeKrea2OstrisEdit'],
   /** 初始空 latent */
   latent: ['EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL', 'EmptyFlux2LatentImage'],
   /** 采样器 */
@@ -83,6 +83,9 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'Krea2EncodeRebalance', 'Krea2EditRebalance', 'Krea2EditRebalanceSteering', 'ConditioningKrea2Rebalance',
   'Krea2LoraLoaderBlock', 'PCTextEncode',
   'LoadImage', 'LoadImages', 'DepthAnythingV2Preprocessor', 'VAEEncode',
+  // 2026-12-10 姿势控制分支：真图骨架 + Krea2 Ostris Edit（openpose controlnet LoRA）
+  'DWPreprocessor', 'FluxKontextImageScale', 'FluxKontextMultiReferenceLatentMethod',
+  'Krea2OstrisEditModelPatch', 'TextEncodeKrea2OstrisEdit',
   // 2026-12-08 19:1x MOSS-Image 出口（主人要求接入新底模）：flux2 latent + bypass LoRA + SLG
   'EmptyFlux2LatentImage', 'LoraLoaderBypassModelOnly', 'LoraLoaderBypass',
   'SkipLayerGuidanceDiTSimple', 'Flux2Scheduler', 'SamplerER_SDE',
@@ -179,7 +182,10 @@ function promptTarget(wf, id, side) {
       }
       return null
     }
-    return { id, field: 'text', kind: 'text' }
+    // 不同编码节点把提示词放在不同字段：CLIPTextEncode 是 text，
+    // TextEncodeKrea2OstrisEdit 是 prompt。认不出字段就返回 null，别写错地方。
+    const field = typeof text === 'string' ? 'text' : typeof node.inputs?.prompt === 'string' ? 'prompt' : null
+    return field ? { id, field, kind: 'text' } : null
   }
   return null
 }
@@ -282,8 +288,19 @@ export function analyze(wf) {
     problems.push(`negative 指向了多个节点（${[...negIds].join(',')}），模板可能被改坏了`)
   }
   const firstOf = (set) => (set.size ? [...set][0] : null)
-  const posId = firstOf(posIds)
-  const negId = firstOf(negIds)
+  // 有的模板在采样器与文本节点之间夹了一层条件包装（比如姿势分支的
+  // FluxKontextMultiReferenceLatentMethod），positive/negative 先指向包装节点，
+  // 包装节点再用 conditioning 连到真正的文本编码。顺着链往下找，找到能写提示词的为止。
+  const COND_PASSTHROUGH = new Set(['FluxKontextMultiReferenceLatentMethod'])
+  const followCond = (id, depth = 0) => {
+    if (!id || depth > 4) return id
+    const n = wf[id]
+    if (!n || !COND_PASSTHROUGH.has(n.class_type)) return id
+    const ref = n.inputs?.conditioning
+    return isLink(ref) ? followCond(ref[0], depth + 1) : id
+  }
+  const posId = followCond(firstOf(posIds))
+  const negId = followCond(firstOf(negIds))
 
   // 提示词不一定写在 CLIPTextEncode 上：duo 写在 Composer，scene 写进 FramingV1Prompt。
   // 认不出是 null（注入层记 skipped + problem），不是「随便挑个节点写」。
