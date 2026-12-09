@@ -189,12 +189,22 @@ export function buildPersona(opts = {}) {
   const triggered = Object.keys(TRIGGERED_RULES)
     .filter((key) => opts.signals?.[key])
     .flatMap((key) => TRIGGERED_RULES[key])
-  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}${triggered.length ? '\n' + triggered.join('\n') : ''}`
+  // 开发会话（web）里禁止「摸鱼/随缘/被催才动」那一面影响干活（用户 2026-12-09）
+  const devRule = scene === 'web' ? '\n开发会话：直接动手、按答应的时间给结果，别拿「摸鱼/随缘/被催才动」当借口；不确定就问一句再做。' : ''
+  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}${triggered.length ? '\n' + triggered.join('\n') : ''}${devRule}`
 
   // 内核主体：若有 baseText，用 baseText 顶掉内置内核（但底线仍取 baseText 里的）
-  const coreBody = base
+  let coreBody = base
     ? base.replace(boundaries, '').replace(values, '').trim()
     : [k.blocks.head, k.blocks.habits, k.blocks.speech].join('\n')
+  // 开发会话里把「吃饭积极、干活随缘（会摸鱼/会偷懒/被催才动）」那条拿掉——
+  // 那是聊天时的性格梗，带进开发会话会真耽误事（用户 2026-12-09「禁止影响到开发会话」）
+  if (scene === 'web') {
+    coreBody = coreBody
+      .split('\n')
+      .filter((line) => !/摸鱼|偷懒|被催了才动/.test(line))
+      .join('\n')
+  }
 
   // 生长段
   const growth = buildGrowth(opts.traits)
