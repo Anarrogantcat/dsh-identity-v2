@@ -838,7 +838,9 @@ async function handleInner(raw, opts = {}) {
       )
     }
     if (isRedrawAsk(ev.text)) {
-      const none = makeReply({ text: '还没画过什么呢。先说想画什么呀？' })
+      // T1：这句也是「会被重复看到」的话，别写死一条
+      const lines = ['还没画过什么呢。先说想画什么呀？', '画过啥都不记得了——你想画什么，说来听听。']
+      const none = makeReply({ text: lines[Math.floor(Math.random() * lines.length)] })
       return { ok: true, data: none.ok ? none.data : null }
     }
 
