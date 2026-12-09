@@ -51,9 +51,13 @@ export const DEFAULTS = Object.freeze({
     apologyDiscount: 0.3, // 道歉让 anger/sorrow 降 30%
     baseline: 0.3, // 冷启动基线
   },
+  // 三观层（core/values.js）：排序与红线写死在代码里，这里只放「可被主人改的偏好」。
+  // 留空 = 用 values.js 的 DEFAULT_PREFER；填了整体替换（最多取前 3 条）。
+  values: {
+    prefer: [],
+  },
   memory: {
-    maxItems: 1200,
-    pruneTo: 1100, // 淘汰时留 100 缓冲
+    maxItems: 1200,    pruneTo: 1100, // 淘汰时留 100 缓冲
     baseHalfLifeDays: 30,
     emotionHalfLifeDays: 7,
     dormantAfterDays: 90,

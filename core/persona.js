@@ -227,6 +227,8 @@ export function buildPersona(opts = {}) {
   const recentLine = String(opts.recentLine ?? '').trim()
   // 能力段（G-1：她得知道自己会什么；由 capability/abilities.js 生成）
   const abilityLine = String(opts.abilitiesText ?? '').trim()
+  // 三观层（core/values.js）：价值排序 + 红线 + 可被主人改的偏好
+  const principlesText = String(opts.principlesText ?? '').trim()
 
   // 分配：reserve 先扣，剩下给 core / scene / growth / mood
   let remaining = budget - reserve
@@ -243,8 +245,9 @@ export function buildPersona(opts = {}) {
 
   // 2) 内核主体（可截断，但至少留出主体）
   const coreTake = fit(coreBody, Math.max(0, remainingForCore - sceneText.length - 1))
-  const coreWithAbility = abilityLine
-    ? fit(`${coreTake.text}\n${abilityLine}`, Math.max(0, remainingForCore - sceneText.length - 1))
+  const extras = [abilityLine, principlesText].filter(Boolean).join('\n')
+  const coreWithAbility = extras
+    ? fit(`${coreTake.text}\n${extras}`, Math.max(0, remainingForCore - sceneText.length - 1))
     : coreTake
   const coreText = coreWithAbility.text
   if (coreTake.truncated) dropped.push('core:举例')

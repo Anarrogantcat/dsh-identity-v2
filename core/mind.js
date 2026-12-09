@@ -45,6 +45,7 @@ function strangerNoticeFor(ev, cfg, now) {
 }
 import { buildPersona } from './persona.js'
 import * as abilities from '../capability/abilities.js'
+import * as principles from './principles.js'
 import { redactOutbound } from './infra/redact.js'
 import * as mood from './mood.js'
 import * as memory from './memory.js'
@@ -1044,6 +1045,8 @@ async function handleInner(raw, opts = {}) {
     // 「她得知道自己会什么」（用户 m11462 第二点）：能力段由 capability/abilities.js 生成，
     // 白名单里有哪几个工具，就只说哪几个 —— 说了却调不动，比不说更糟。
     abilitiesText: abilities.abilitiesText(),
+    // 三观层：价值排序 + 红线 + 可被主人改的偏好（config.values.prefer）
+    principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }),
     budget: cfg?.persona?.maxChars ?? 1400,
     baseText: cfg?.persona?.base ?? '',
   })

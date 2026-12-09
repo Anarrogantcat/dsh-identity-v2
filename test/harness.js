@@ -221,6 +221,14 @@ export async function unitSelfTest() {
   const tight = p.results.find((x) => x.budget === 400)
   all = line(p.ok, 'persona 底线在各档预算下都完整', `400 字时 used=${tight?.used}`) && all
 
+  const { selfTest: valuesSelfTest, valuesText: valuesLine } = await import('../core/principles.js')
+  const vs = valuesSelfTest()
+  all = line(vs.every((x) => x.ok), `三观层 ${vs.length} 条（排序/红线/偏好可改/长度）`, vs.filter((x) => !x.ok).map((x) => x.name).join(',')) && all
+  const vt = valuesLine()
+  const pv = buildPersona({ scope: 'group:g1', principlesText: vt, budget: 1400 })
+  const pvText = String(pv?.data?.text ?? '')
+  all = line(pvText.includes('三观：') && pvText.includes('红线：'), '三观句能进人设', `len=${pvText.length}`) && all
+
   const { selfTest: drawRecentSelfTest } = await import('../core/drawRecent.js')
   const dr = drawRecentSelfTest()
   all = line(dr.ok, `重画记忆 ${dr.count} 条（会话隔离/6 小时过期/空描述不覆盖）`) && all
@@ -6123,7 +6131,7 @@ export async function stage44Test() {
     const h = await createHarness()
     try {
       const traits = await import('../core/traits.js')
-      const values = await import('../core/values.js')
+      const values = await import('../core/principles.js')
       const r1 = await traits.observe({ source: 'chat', topic: '吃饭', judgment: '我觉得吃饭要慢点', quote: '我觉得吃饭要慢点', text: '我觉得吃饭要慢点', confidence: 0.9, relation: 'owner', seven: {}, at: BASE })
       all = line(r1.data.item?.type === 'judgment', '第一人称判断 → type=judgment', `type=${r1.data.item?.type}`) && all
       const r2 = await traits.observe({ source: 'chat', topic: '开发', judgment: '听说开发明天放假', quote: '听说开发明天放假', text: '听说开发明天放假', confidence: 0.9, relation: 'owner', seven: {}, at: BASE })
@@ -6144,7 +6152,7 @@ export async function stage44Test() {
   {
     const h = await createHarness()
     try {
-      const values = await import('../core/values.js')
+      const values = await import('../core/principles.js')
       const traits = await import('../core/traits.js')
       const T = BASE - 1000
       await values.noteBehavior({ event: 'reply', aggressive: true, at: T })
@@ -6179,7 +6187,7 @@ export async function stage44Test() {
   {
     const h = await createHarness()
     try {
-      const values = await import('../core/values.js')
+      const values = await import('../core/principles.js')
       all = line(values.detectConflict('我这方案行吗')?.conflict === 'honesty_vs_kindness', '方案行吗 → 说实话/不伤人', 'ok') && all
       all = line(values.pickChoice('honesty_vs_kindness', { emo: { delta: { anger: 0.3 } } }).chose === 'b', '他烦 → 先不打击', 'ok') && all
       all = line(values.pickChoice('honesty_vs_kindness', { emo: { delta: { joy: 0.2 } } }).chose === 'a', '他高兴 → 直说', 'ok') && all
@@ -6208,7 +6216,7 @@ export async function stage44Test() {
     })
     try {
       h.cfg.roles.owners = ['boss']
-      const values = await import('../core/values.js')
+      const values = await import('../core/principles.js')
       const auditMod = await import('../core/infra/audit.js')
       const dashboard = await import('../core/dashboard.js')
       const where = { groupId: 'g44', who: 'boss', mentionsMe: true }
