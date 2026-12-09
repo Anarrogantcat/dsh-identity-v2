@@ -940,6 +940,26 @@ async function drawOnce(input = {}) {
         })
       }
       if (autoLoras.length) {
+        // 自动补的几条自己也可能互相打架（一次说了「超写实」又说了「动漫平涂」）：
+        // 规则/意图命中多了就会同时挂上写实和动漫两条，画面会变成半写实怪图。
+        // 这里只剪「自动补的这几条之间」的硬冲突，不碰面板默认（默认组本身的口径由主人定）。
+        const autoClash = checkConflicts(autoLoras, catEntries)
+        if (autoClash.hard.length) {
+          const drop = new Set()
+          for (const c of autoClash.hard) {
+            // 留先命中的那条（规则在意图前面），后来的让位
+            drop.add(c.b)
+          }
+          const dropped = autoLoras.filter((x) => drop.has(x.name))
+          if (dropped.length) {
+            autoLoras = autoLoras.filter((x) => !drop.has(x.name))
+            void audit('draw.loraDrop', {
+              drop: dropped.map((x) => ({ name: x.name, why: '自动补的几条之间硬冲突，后命中的让位' })),
+              total: dropped.length,
+              eventClass: 'decision',
+            })
+          }
+        }
         void audit('draw.autoLora', {
           names: autoLoras.map((x) => x.name),
           strengths: autoLoras.map((x) => x.strength),
