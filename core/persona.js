@@ -257,11 +257,15 @@ export function buildPersona(opts = {}) {
   else if (growthTake.truncated) dropped.push('growth:部分')
 
   // 5) 情绪段（第一个被砍）
+  //    情绪不是台词：它应该改「话的松紧和长度」，不是把心情念一遍。
+  //    这条规则和 moodLine 一起进人设，省得模型把「有点累」写成一句情绪报告。
   let moodOut = ''
   if (moodLine) {
     const left = budget - (coreText.length + sceneOut.length + growthOut.length + reserve + 5)
-    if (left > 20) moodOut = fit(moodLine, left).text
-    else dropped.push('mood')
+    if (left > 20) {
+      const rule = '（情绪别当台词念，让它改你说话的长短、温度和敢不敢接话）'
+      moodOut = fit(`${moodLine}${rule}`, left).text
+    } else dropped.push('mood')
   }
 
   // 5.5) 好感段（S1-f）：她刚做砸过事时出现一句「有点不敢接话」——

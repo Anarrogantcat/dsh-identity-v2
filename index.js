@@ -796,10 +796,15 @@ export async function apply(ctx, config = {}) {
     try {
       const { startProactive } = await import('./core/proactive.js')
       const { window: experienceWindow } = await import('./core/experience.js')
+      const moodMod = await import('./core/mood.js').catch(() => null)
       proactive = startProactive({
         logger,
         onFire: (ev) => handleOne(ev),
         windowOf: (scope) => experienceWindow(scope),
+        // G-4 第三个消费者：当下的情绪会调「想不想开口」（低落时懒一点，兴头时更想说话）
+        sevenOf: moodMod?.snapshot
+          ? async () => ((await moodMod.snapshot())?.data?.seven ?? null)
+          : null,
       })
       started.push('proactive')
     } catch (err) {

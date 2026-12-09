@@ -51,10 +51,21 @@ export function knobs(cfg = {}) {
 }
 
 /**
+ * 情绪对「想不想开口」的系数（G-4 的第三个消费者）：
+ * 兴头（desire/joy 高）更想说话，低落时更懒。0.7 ~ 1.3，夹在 1 以内。
+ * @param {object} seven mood 七维快照
+ */
+export function moodFactor(seven = {}) {
+  const d = Math.max(0, Math.min(1, Number(seven?.desire) || 0))
+  const j = Math.max(0, Math.min(1, Number(seven?.joy) || 0))
+  return 0.7 + 0.6 * ((d + j) / 2)
+}
+
+/**
  * 单个 scope 该不该开口（纯函数，方便测）。
  * @returns {boolean}
  */
-export function eligible({ cfg = {}, scope = '', st = null, turns = null, now = Date.now(), rng = Math.random } = {}) {
+export function eligible({ cfg = {}, scope = '', st = null, turns = null, now = Date.now(), rng = Math.random, seven = null } = {}) {
   const k = knobs(cfg)
   if (!k.enabled) return false
   if (!st || !st.lastEventAt) return false // 这个群从没说过话：不硬开口
@@ -64,7 +75,9 @@ export function eligible({ cfg = {}, scope = '', st = null, turns = null, now = 
   if (list.length < k.minTurns) return false
   const lastMineAt = [...list].reverse().find((t) => t.mine)?.at ?? 0
   if (now - lastMineAt < k.silenceMs) return false // 她刚说过，别没话找话
-  return rng() < k.chance
+  // 情绪只调系数，不放宽上面任何一条硬条件（不兴奋也不硬开口）
+  const chance = Math.min(1, k.chance * (seven ? moodFactor(seven) : 1))
+  return rng() < chance
 }
 
 /**
@@ -72,8 +85,14 @@ export function eligible({ cfg = {}, scope = '', st = null, turns = null, now = 
  * @param {{cfg:object, now?:number, windowOf?:(scope:string)=>Promise<object|null>, rng?:()=>number}} opts
  * @returns {Promise<string[]>}
  */
-export async function pickTargets({ cfg = {}, now = Date.now(), windowOf = null, rng = Math.random } = {}) {
+export async function pickTargets({ cfg = {}, now = Date.now(), windowOf = null, rng = Math.random, sevenOf = null } = {}) {
   const groups = Array.isArray(cfg.scope?.groups) ? cfg.scope.groups.map(String) : []
+  let seven = null
+  try {
+    seven = sevenOf ? await sevenOf() : null
+  } catch {
+    seven = null
+  }
   const out = []
   for (const gid of groups) {
     const scope = `group:${gid}`
@@ -84,13 +103,13 @@ export async function pickTargets({ cfg = {}, now = Date.now(), windowOf = null,
     } catch {
       win = null
     }
-    if (eligible({ cfg, scope, st, turns: win?.turns ?? null, now, rng })) out.push(scope)
+    if (eligible({ cfg, scope, st, turns: win?.turns ?? null, now, rng, seven })) out.push(scope)
   }
   return out
 }
 
 /** 起定时器。返回 { stop, tick }。 */
-export function startProactive({ onFire, getCfg = null, windowOf = null, logger = null, intervalMs = 60 * 1000, rng = Math.random } = {}) {
+export function startProactive({ onFire, getCfg = null, windowOf = null, logger = null, intervalMs = 60 * 1000, rng = Math.random, sevenOf = null } = {}) {
   if (typeof onFire !== 'function') throw new Error('onFire 必须是函数')
   let timer = null
   let running = false
@@ -100,7 +119,7 @@ export function startProactive({ onFire, getCfg = null, windowOf = null, logger 
     running = true
     try {
       const cfg = getCfg ? await getCfg() : await loadConfig()
-      const scopes = await pickTargets({ cfg, now: Date.now(), windowOf, rng })
+      const scopes = await pickTargets({ cfg, now: Date.now(), windowOf, rng, sevenOf })
       for (const scope of scopes) {
         const gid = scope.slice('group:'.length)
         noteFired(scope, Date.now())
@@ -150,6 +169,21 @@ export function selfTest() {
   cases.push({ name: '她刚说过不开口', pass: eligible({ cfg, st: { lastEventAt: 1 }, turns: [...turns, { mine: true, at: now - 1000 }], now, rng: () => 0 }) === false })
   cases.push({ name: '够冷够久 + 概率中 → 开口', pass: eligible({ cfg, st: { lastEventAt: 1 }, turns, now, rng: () => 0 }) === true })
   cases.push({ name: '概率不中 → 不开口', pass: eligible({ cfg: { ...cfg, proactive: { ...cfg.proactive, chance: 0.2 } }, st: { lastEventAt: 1 }, turns, now, rng: () => 0.9 }) === false })
+
+  // G-4 第三个消费者：情绪只调系数，不放宽硬条件
+  const hot = { desire: 1, joy: 1 }
+  const low = { desire: 0, joy: 0 }
+  cases.push({ name: '兴头系数 > 1、低落系数 < 1', pass: moodFactor(hot) > 1 && moodFactor(low) < 1 })
+  cases.push({
+    name: '同一 roll，低落 → 不开口、兴头 → 开口',
+    pass:
+      eligible({ cfg, st: { lastEventAt: 1 }, turns, now, rng: () => 0.55, seven: low }) === false &&
+      eligible({ cfg, st: { lastEventAt: 1 }, turns, now, rng: () => 0.55, seven: hot }) === true,
+  })
+  cases.push({
+    name: '情绪不放宽硬条件（沉默不够久仍不开口）',
+    pass: eligible({ cfg, st: { lastEventAt: now - 1000 }, turns, now, rng: () => 0, seven: hot }) === false,
+  })
 
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }
