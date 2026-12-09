@@ -76,6 +76,7 @@ export async function record(t = {}) {
     who: t.who ?? null,
     text: String(t.text ?? '').slice(0, 500),
     mine: Boolean(t.mine),
+    name: t.name ? String(t.name).slice(0, 40) : null,
     at,
     emotion: t.emotion ?? null,
   })
@@ -120,12 +121,20 @@ export async function window(scope, opts = {}) {
 export async function contextLine(scope, opts = {}) {
   const { data } = await window(scope, opts)
   if (data.stale || !data.turns.length) return ''
-  const limit = Math.max(1, Number(opts.limit) || 6)
+  const limit = Math.max(1, Number(opts.limit) || 12)
   const recent = data.turns.slice(-limit)
+  const now = Number(opts.now) || Date.now()
+  const ago = (ts) => {
+    const mins = Math.round((now - Number(ts ?? 0)) / 60000)
+    if (!Number.isFinite(mins) || mins < 0) return ''
+    if (mins < 1) return '[刚刚]'
+    if (mins < 60) return `[${mins}分钟前]`
+    return `[${Math.round(mins / 60)}小时前]`
+  }
   const parts = recent.map((t) => {
-    const who = t.mine ? '我' : t.who || '有人'
-    const text = String(t.text ?? '').slice(0, 40)
-    return `${who}：${text}`
+    const who = t.mine ? '我' : t.name || t.who || '有人'
+    const text = String(t.text ?? '').slice(0, 80)
+    return `${ago(t.at)}${who}：${text}`
   })
   return `刚才的对话：${parts.join(' / ')}`
 }

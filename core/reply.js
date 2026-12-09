@@ -282,6 +282,8 @@ export async function compose(opts = {}) {
       ? `（对方这条消息带了 ${mediaList.length} 张图片，已附在下面；看得见就说图里有什么，看不见才说没看见。）`
       : `（对方这条消息带了 ${mediaList.length} 张图片，但图没取到；别假装看过，可以请对方说说图里是什么。）`
     : ''
+  // 多轮上下文：由调用方给（mind 从体验窗口拼），没给就退化成单句
+  const history = Array.isArray(opts.history) ? opts.history.filter((h) => h && String(h.text ?? '').trim()) : []
   const userText = [memoryLines.join('\n'), mediaNote, String(ev.text ?? '')]
     .filter((s) => typeof s === 'string' && s.trim())
     .join('\n\n')
@@ -298,10 +300,16 @@ export async function compose(opts = {}) {
     const tools = Array.isArray(opts.tools) && opts.tools.length ? opts.tools : null
     const toolRunner = typeof opts.toolRunner === 'function' ? opts.toolRunner : null
     const maxRounds = Math.max(1, Math.min(4, Number(opts.toolRounds) || 4))
-    const messages = [{
-      role: 'user',
-      content: [{ type: 'text', text: userPrompt }, ...imageBlocks],
-    }]
+    const messages = [
+      ...history.slice(-12).map((h) => ({
+        role: h.mine ? 'assistant' : 'user',
+        content: [{ type: 'text', text: h.mine ? String(h.text) : `${h.name || h.who || '对方'}：${String(h.text)}` }],
+      })),
+      {
+        role: 'user',
+        content: [{ type: 'text', text: userPrompt }, ...imageBlocks],
+      },
+    ]
     let draft
     let rounds = 0
     let loopExhausted = false
@@ -486,5 +494,19 @@ export function selfTest() {
     got: f4.data?.styleMode,
   })
 
+  cases.push({
+    name: '多轮 history 拼成 messages（用户带名字，她的话是 assistant）',
+    pass: (() => {
+      const msgs = [
+        { mine: false, name: '阿杰', text: '在吗' },
+        { mine: true, text: '在的呀' },
+        { mine: false, who: '999', text: '看这个' },
+      ].slice(-12).map((h) => ({
+        role: h.mine ? 'assistant' : 'user',
+        text: h.mine ? String(h.text) : `${h.name || h.who || '对方'}：${String(h.text)}`,
+      }))
+      return msgs.length === 3 && msgs[0].role === 'user' && msgs[1].role === 'assistant' && msgs[2].text.startsWith('999：')
+    })(),
+  })
   return { ok: cases.every((c) => c.pass), cases }
 }

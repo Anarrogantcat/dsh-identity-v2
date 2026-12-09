@@ -115,7 +115,7 @@ export const IMPORTANCE = Object.freeze({
 /* ---------------- 意图（方案 §4.6） ---------------- */
 
 export const INTENT = Object.freeze({
-  softCap: 0.5, // 软信号最多一半机会插话
+  softCap: 0.25, // 软信号最多 1/4 机会插话（原 0.5：主人一说话就刷屏）
   cooldownMs: 120_000, // 同一 peer 插话后 120 秒内不再软信号插
   bondBoost: Object.freeze({ owner: 1.0, familiar: 0.8, stranger: 0.4 }),
 })
@@ -123,7 +123,7 @@ export const INTENT = Object.freeze({
 /* ---------------- 回复（方案 §4.7） ---------------- */
 
 export const REPLY = Object.freeze({
-  identicalRatio: 0.75, // 相似度 ≥ 0.75 算太像
+  identicalRatio: 0.85, // 相似度 ≥ 0.85 算太像（原 0.75：短句几乎必判重 → 三次后自我禁言）
   headSameChars: 8, // 或开头 8 个字完全相同
   compareRecent: 20, // 比本 peer 最近 20 条自己说的话
 })

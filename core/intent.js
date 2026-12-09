@@ -259,6 +259,16 @@ export function selfTest() {
   const r3 = decide({ scope: 'group:1', text: '大肥鱼你说呢' }, {})
   cases.push({ name: '被叫名字必回', pass: r3.data.respond === true })
 
+  // 冷场：窗口里连续 3 条没人接 → 软信号「冷场了」
+  const winCold = { turns: [{ who: 'u1', text: 'a', mine: false }, { who: 'u2', text: 'b', mine: false }, { who: 'u3', text: 'c', mine: false }] }
+  const rCold = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, rng: () => 0 })
+  cases.push({ name: '窗口里三条没人接 → 冷场插话', pass: rCold.data.reason.includes('冷场') && rCold.data.respond === true, got: rCold.data.reason })
+  // 冷却：刚插过就不插
+  const rCool = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, now: 1e12, lastInsertAt: 1e12 - 10_000, rng: () => 0 })
+  cases.push({ name: '插话冷却内不再插', pass: rCool.data.respond === false && rCool.data.reason.includes('冷却'), got: rCool.data.reason })
+  // 概率上限
+  cases.push({ name: '软信号概率 ≤ softCap', pass: rCold.data.p <= 0.25 + 1e-9 })
+
   const r4 = decide({ scope: 'dm:9', text: '随便聊聊' }, {})
   cases.push({ name: '私聊必回', pass: r4.data.respond === true })
 

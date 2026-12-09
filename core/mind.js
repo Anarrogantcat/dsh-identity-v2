@@ -689,8 +689,28 @@ async function handleInner(raw, opts = {}) {
   // 免得「模块换了但调用点还按旧形状读」这种静默失效（踩过一次）。
   let wantReply = true
   let intentReason = 'default'
+  // 意图要看到「体验窗口」和「上次插话时间」，否则冷场/冷却两个旋钮全断（审计 P0-2/P0-3）
+  let recentWin = null
   try {
-    const d = await Promise.resolve(impl.intent.decide(ev, { cfg, now: at, relation: ev.relation }))
+    recentWin = (await impl.experience.window?.(ev.scope, { now: at }))?.data ?? null
+  } catch {
+    recentWin = null
+  }
+  const lastInsertAt = recentWin?.turns?.length
+    ? [...recentWin.turns].reverse().find((t) => t.mine)?.at ?? 0
+    : 0
+  try {
+    const decideFn = impl.intent.decideWithScope ?? impl.intent.decide
+    const d = await Promise.resolve(
+      decideFn(ev, {
+        cfg,
+        now: at,
+        relation: ev.relation,
+        lastInsertAt,
+        seven: opts.seven ?? {},
+        ...(impl.intent.decideWithScope ? {} : { window: recentWin }),
+      }),
+    )
     if (d && typeof d.data?.respond === 'boolean') {
       wantReply = d.data.respond
       intentReason = d.data.reason ?? 'intent'
@@ -710,7 +730,14 @@ async function handleInner(raw, opts = {}) {
     void audit('reply.silent', { reason: intentReason, scope: ev.scope }, { eventClass: 'decision' })
     // 不回的也要进体验窗口，否则她永远不知道刚才发生过什么
     try {
-      await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
+      await impl.experience.record({
+        scope: ev.scope,
+        who: ev.who,
+        name: ev.senderName ?? ev.name ?? null,
+        text: ev.text,
+        mine: false,
+        at,
+      })
     } catch {
       /* ignore */
     }
@@ -851,7 +878,7 @@ async function handleInner(raw, opts = {}) {
 
   let recentLine = ''
   try {
-    recentLine = (await impl.experience.contextLine?.(ev.scope, { now: at, limit: 6 })) ?? ''
+    recentLine = (await impl.experience.contextLine?.(ev.scope, { now: at, limit: 12 })) ?? ''
     if (typeof recentLine !== 'string') recentLine = ''
   } catch {
     recentLine = ''
@@ -992,6 +1019,10 @@ async function handleInner(raw, opts = {}) {
       traits,
       memoryLines,
       impl,
+      // 多轮：最近几轮原样给模型（当前这条已在 ev 里，剔掉避免重复）
+      history: (recentWin?.turns ?? [])
+        .filter((t) => !(t.at === at && String(t.text ?? '') === String(ev.text ?? '')))
+        .slice(-10),
       // v12 §8.3/§8.4：工具清单 + 单次模型时限（不超总预算余量）
       tools: opts.tools ?? toolsFor(cfg),
       toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
