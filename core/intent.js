@@ -191,6 +191,11 @@ export function decide(ev = {}, opts = {}) {
   if (QUESTION_PATTERNS.some((re) => re.test(text))) soft.push('像是提问')
   if (relation === 'owner') soft.push('主人在说话')
 
+  // 群聊里别人在正常聊天：她可以偶尔搭一句（用户 2026-12-09：不要变成「不 @ 就哑巴」）。
+  // 只在没有别的软信号时启用，概率单独一个旋钮，默认比提问低。
+  const banterOnly = !soft.length && scene === 'group' && text.trim().length >= 6
+  if (banterOnly) soft.push('群里在聊')
+
   const win = opts.window
   if (win && Array.isArray(win.turns)) {
     const sinceMine = countSinceMine(win.turns)
@@ -211,7 +216,8 @@ export function decide(ev = {}, opts = {}) {
     }
   }
 
-  const p = insertProbability({ seven: opts.seven ?? {}, relation })
+  const banterP = Number(opts.groupBanterP ?? INTENT.groupBanterP) || 0
+  const p = banterOnly ? Math.min(banterP, INTENT.groupBanterP) : insertProbability({ seven: opts.seven ?? {}, relation })
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random
   const roll = rng()
 
@@ -271,6 +277,18 @@ export function selfTest() {
 
   const r4 = decide({ scope: 'dm:9', text: '随便聊聊' }, {})
   cases.push({ name: '私聊必回', pass: r4.data.respond === true })
+
+  // 不 @ 的群里闲聊：偶尔接一句（用户 2026-12-09「不要变成不@就哑巴」）
+  const banter = decide({ scope: 'group:1', text: '今天服务器又抽风了' }, { rng: () => 0.05 })
+  cases.push({
+    name: '群里闲聊 → 低概率接话',
+    pass: banter.data.reason.includes('群里在聊') && banter.data.respond === true && banter.data.p <= 0.2,
+    got: `${banter.data.reason} p=${banter.data.p}`,
+  })
+  const banterOff = decide({ scope: 'group:1', text: '今天服务器又抽风了' }, { groupBanterP: 0, rng: () => 0 })
+  cases.push({ name: 'groupBanterP=0 → 不接闲聊', pass: banterOff.data.respond === false, got: banterOff.data.reason })
+  const short = decide({ scope: 'group:1', text: '在吗' }, { rng: () => 0 })
+  cases.push({ name: '太短的句子不当闲聊', pass: short.data.reason.includes('提问'), got: short.data.reason })
 
   const r5 = decide({ scope: 'web:1', text: '改个代码' }, {})
   cases.push({ name: 'web 会话必回', pass: r5.data.respond === true })

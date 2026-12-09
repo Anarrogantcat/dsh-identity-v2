@@ -116,6 +116,7 @@ export const IMPORTANCE = Object.freeze({
 
 export const INTENT = Object.freeze({
   softCap: 0.25, // 软信号最多 1/4 机会插话（原 0.5：主人一说话就刷屏）
+  groupBanterP: 0.18, // 群里别人在闲聊时的接话率（不 @ 也偶尔搭一句；0 = 恢复「不叫就不说」）
   cooldownMs: 120_000, // 同一 peer 插话后 120 秒内不再软信号插
   bondBoost: Object.freeze({ owner: 1.0, familiar: 0.8, stranger: 0.4 }),
 })

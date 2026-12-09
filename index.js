@@ -729,7 +729,12 @@ async function handleNotice(n) {
       if (!targetIsSelf(n, me) && !targetIsMe) return
       const reply = n.groupId ? { groupId: n.groupId } : { userId: n.userId }
       if (reply.userId || reply.groupId) {
-        await activeLink?.send?.({ text: '戳我干嘛。' }, reply)
+        // 戳一戳不是命令，别每次都同一句（T1 不机械）；按会话+分钟轮换
+        const POKE_LINES = ['戳我干嘛。', '干嘛戳我。', '呜——别戳。', '又戳？', '摸一下要收白饭的。']
+        const seed = `${n.groupId ?? n.userId ?? ''}:${Math.floor(Date.now() / 60000)}`
+        let h = 0
+        for (const ch of seed) h = (h * 31 + ch.codePointAt(0)) >>> 0
+        await activeLink?.send?.({ text: POKE_LINES[h % POKE_LINES.length] }, reply)
       }
     }
   } catch (err) {

@@ -24,6 +24,12 @@ export function resetStrangerNotices() {
 }
 
 /** 陌生人第一次私聊时，给一句能感知的提示；群里一律保持静默（乱群不能刷）。 */
+const STRANGER_NOTICE_LINES = [
+  '我不认识你诶。先去跟主人说一声，让他把我加进名单，我就能跟你聊了。',
+  '诶，你是谁呀？名单里没有你——让主人加一下再来嘛。',
+  '陌生面孔哦。先让主人把我放进你的会话，不然我只能装没看见。',
+]
+
 function strangerNoticeFor(ev, cfg, now) {
   if (cfg?.scope?.strangerNotice === false) return ''
   if (!String(ev?.scope ?? '').startsWith('dm:')) return ''
@@ -32,7 +38,10 @@ function strangerNoticeFor(ev, cfg, now) {
   const last = strangerNoticeShown.get(who) ?? 0
   if (now - last < STRANGER_NOTICE_TTL) return ''
   strangerNoticeShown.set(who, now)
-  return '我不认识你诶。先去跟主人说一声，让他把你加进我的名单，我就能跟你聊了。'
+  // 按人轮换：不同陌生人不重样，同一个 24h 内只会看到一次（T1 不机械）
+  let h = 0
+  for (const ch of who) h = (h * 31 + ch.codePointAt(0)) >>> 0
+  return STRANGER_NOTICE_LINES[h % STRANGER_NOTICE_LINES.length]
 }
 import { buildPersona } from './persona.js'
 import * as abilities from '../capability/abilities.js'
@@ -736,6 +745,7 @@ async function handleInner(raw, opts = {}) {
         relation: ev.relation,
         lastInsertAt,
         seven: opts.seven ?? {},
+        groupBanterP: cfg?.intent?.groupBanterP,
         ...(impl.intent.decideWithScope ? {} : { window: recentWin }),
       }),
     )
