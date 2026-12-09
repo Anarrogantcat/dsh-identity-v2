@@ -573,7 +573,7 @@ async function loraText(entries, cat) {
     : `只读到说明表 ${entries.length} 条（ComfyUI 没连上：${cat.localError}）。`
   const verdicts = loraVerdicts()
   const bad = [...verdicts.values()].filter((v) => v !== '有效').length
-  const lines = [head + (bad ? `其中 ${bad} 支实测无效（同图/秒回，底座不认，清单里标 ⚠️）。` : '') + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；「#lora 图」出清单图卡；「#lora 压测」出结论卡；「#lora 清空」撤。']
+  const lines = [head + (bad ? `其中 ${bad} 支实测无效（同图/秒回，底座不认，清单里标 ⚠️）。` : '') + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；不带参数发「#lora」出清单图卡、「#lora 文本」发这份文本；「#lora 压测」出结论卡；「#lora 清空」撤。']
   let group = ''
   entries.forEach((e, i) => {
     if (e.group !== group) {
@@ -615,8 +615,9 @@ async function runLora(args, req) {
     return { handled: true, ok: false, code: 'card_failed', say: '压测卡没渲染出来：' + card.reason }
   }
 
-  // 「#lora 图」：实时读本机清单、渲染成图卡（失败退回文本清单）
-  if (/^(图|图片|卡片|图卡)$/.test(text)) {
+  // 默认就是图卡（「#lora」不带参数）：实时读本机清单、渲染成图卡；渲染失败退回文本清单。
+  // 想看文本（方便复制编号/存到别处）：发「#lora 文本」。
+  if (!text || /^(图|图片|卡片|图卡)$/.test(text)) {
     const { renderLoraCard } = await import('../capability/lora-card.js')
     const card = await renderLoraCard(entries, { title: '本机 LoRA 清单' })
     if (card.ok) {
@@ -629,10 +630,13 @@ async function runLora(args, req) {
     }
     return {
       handled: true,
-      ok: false,
-      code: 'card_failed',
-      say: `清单图没渲染出来：${card.reason}。先用文本清单撑着：\n` + (await loraText(entries, cat)),
+      ok: true,
+      say: `（清单图没渲染出来：${card.reason}，先把文本清单发你）\n` + (await loraText(entries, cat)),
     }
+  }
+
+  if (/^(文本|清单|列表|text)$/.test(text)) {
+    return { handled: true, ok: true, say: await loraText(entries, cat) }
   }
 
   if (!text) {

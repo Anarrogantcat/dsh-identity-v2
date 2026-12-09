@@ -15,6 +15,23 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 const NOTES_URL = new URL('../assets/comfyui/lora-notes.json', import.meta.url)
+// 2026-12-09 的 87 支全压测结果（逐支实跑：有效 / 同图 / 秒回）
+const PROBE_URL = new URL('../assets/data/lora-probe.json', import.meta.url)
+
+/** 读压测结果：name → {verdict, sec}；读不到就是空表（不抛） */
+async function readProbe() {
+  try {
+    const raw = await readFile(fileURLToPath(PROBE_URL), 'utf8')
+    const data = JSON.parse(raw)
+    const map = new Map()
+    for (const it of Array.isArray(data?.items) ? data.items : []) {
+      if (it?.name) map.set(String(it.name), { verdict: String(it.verdict || ''), sec: Number(it.sec) || 0 })
+    }
+    return map
+  } catch {
+    return new Map()
+  }
+}
 
 /** 读说明表；读不到返回空数组（不抛） */
 export async function readNotes() {
@@ -49,21 +66,27 @@ export async function localLoraNames(baseUrl, timeoutMs = 5000) {
  */
 export async function catalog(baseUrl) {
   const notes = await readNotes()
+  const probe = await readProbe()
   const local = await localLoraNames(baseUrl)
 
   const entries = []
   const seen = new Set()
   for (const n of notes) {
-    const name = String(n?.name ?? '').trim()
-    if (!name || name === '__nsfw__') continue
+    if (!n?.name || n.name === '__nsfw__') continue
+    const name = String(n.name)
     seen.add(name)
+    const pr = probe.get(name)
+    const invalid = pr ? pr.verdict !== '有效' : n.invalid === true
     entries.push({
       name,
-      label: String(n?.label || name.replace(/\.safetensors$/, '')),
-      group: String(n?.group || '其它'),
-      desc: String(n?.desc || ''),
-      arch: String(n?.arch || ''),
+      label: String(n.label || name.replace(/\.safetensors$/, '')),
+      group: String(n.group || '其它'),
+      desc: String(n.desc || ''),
+      arch: String(n.arch || ''),
       tracked: true,
+      // 压测结论（有就带）：有效 / 同图 / 秒回
+      probe: pr?.verdict ?? n.probe ?? null,
+      invalid,
     })
   }
 
@@ -74,9 +97,14 @@ export async function catalog(baseUrl) {
         name,
         label: name.replace(/\.safetensors$/, ''),
         group: '未登记',
-        desc: '本机有，说明还没写',
+        // 未登记也要有压测结论：能用的先说能用，挂了的不让人白试一次
+        desc: probe.has(name)
+          ? `本机有，说明还没写（12-09 实测：${probe.get(name).verdict}，${probe.get(name).sec}s）`
+          : '本机有，说明还没写',
         arch: '',
         tracked: false,
+        probe: probe.get(name)?.verdict ?? null,
+        invalid: probe.has(name) ? probe.get(name).verdict !== '有效' : false,
       }))
       .sort((a, b) => a.name.localeCompare(b.name))
     entries.push(...untracked)
