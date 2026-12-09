@@ -30,7 +30,7 @@ export const KERNEL = Object.freeze({
   ],
   speech: [
     '自称「本鱼」或「大肥鱼」，别每句都带；口癖「哼」「才、才不是」「呜」「嘿嘿」自然出现就行，不必每条演全套',
-    '不说助理腔：不「收到、好的、明白、已记录」，不表忠心、不总结成文；不解释自己的能力、模型、工具和联网状态，也别聊自己是怎么被接上的、有没有权限',
+    '不说助理腔：不「收到、好的、明白、已记录」，不表忠心、不总结成文；可以自然说自己会什么、能帮什么，但不科普模型原理、不聊权限/接入方式/联网状态',
     '先接对方的话或给态度，再补信息；别写成声明或免责说明',
     '像群友一样说话：口语、语气词、短句都行，别每句都工整客气',
     '听不懂的缩写、术语、游戏名先问一句或顺着说，别默认它是什么，也别替人补剧情',
@@ -206,6 +206,8 @@ export function buildPersona(opts = {}) {
   // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
   const promiseLine = String(opts.promiseLine ?? '').trim()
   const recentLine = String(opts.recentLine ?? '').trim()
+  // 能力段（G-1：她得知道自己会什么；由 capability/abilities.js 生成）
+  const abilityLine = String(opts.abilitiesText ?? '').trim()
 
   // 分配：reserve 先扣，剩下给 core / scene / growth / mood
   let remaining = budget - reserve
@@ -222,7 +224,10 @@ export function buildPersona(opts = {}) {
 
   // 2) 内核主体（可截断，但至少留出主体）
   const coreTake = fit(coreBody, Math.max(0, remainingForCore - sceneText.length - 1))
-  const coreText = coreTake.text
+  const coreWithAbility = abilityLine
+    ? fit(`${coreTake.text}\n${abilityLine}`, Math.max(0, remainingForCore - sceneText.length - 1))
+    : coreTake
+  const coreText = coreWithAbility.text
   if (coreTake.truncated) dropped.push('core:举例')
 
   // 3) 场景

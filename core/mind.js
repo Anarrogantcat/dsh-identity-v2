@@ -14,6 +14,7 @@ import { loadConfig, saveConfig } from './infra/config.js'
 import { auditSync, audit } from './infra/audit.js'
 import { check as gateCheck, claimOwner } from './gate.js'
 import { buildPersona } from './persona.js'
+import * as abilities from '../capability/abilities.js'
 import { redactOutbound } from './infra/redact.js'
 import * as mood from './mood.js'
 import * as memory from './memory.js'
@@ -360,8 +361,7 @@ function toolRunnerFor(cfg) {
   if (!allowed.length) return null
   return async (name, args) => {
     if (!allowed.includes(name)) throw new Error(`工具没放行：${name}`)
-    const r = await registry.runCapability(name, { params: args ?? {} }, { cfg })
-    return r
+    return abilities.runTool(name, args ?? {}, { cfg })
   }
 }
 
@@ -369,10 +369,7 @@ function toolRunnerFor(cfg) {
 function toolsFor(cfg) {
   const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === 'string' && x) : []
   if (!allowed.length) return null
-  return registry
-    .listCapabilities()
-    .filter((c) => allowed.includes(c.id))
-    .map((c) => ({ name: c.id, description: c.provider ? `${c.id}（${c.provider}）` : String(c.id), parameters: { type: 'object', properties: {} } }))
+  return abilities.toolsFor(allowed)
 }
 
 async function runDraw(ev, opts = {}) {
