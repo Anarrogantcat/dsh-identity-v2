@@ -113,6 +113,14 @@ export function wantsOwnFace(text) {
  * 脸库里的 owner 键：默认就是 QQ 号，跨群共享；开了 characterPerScope 才带上会话维度。
  * @param {object} cfg @param {string} who @param {string} [scope]
  */
+export function myCharacters(characters, who = '') {
+  const me = String(who ?? '')
+  const list = Array.isArray(characters) ? characters.filter((c) => c && c.name && c.path) : []
+  return list
+    .filter((c) => !c.owner || String(c.owner) === me)
+    .sort((a, b) => Number(b.at ?? 0) - Number(a.at ?? 0))
+}
+
 export function characterKeyOf(cfg, who, scope = '') {
   const w = String(who ?? '')
   if (!w) return ''
@@ -1639,7 +1647,22 @@ export async function draw(input = {}) {
     const whoKey = characterKeyOf(input.cfg, whoRaw, input.scope)
     let role = pickCharacter(text, chars, whoKey)
     // 群友说「画我」→ 用他自己最近锁的那张脸；没有就明确要他去锁，别按描述瞎画
-    if (!role && !isOwner && wantsOwnFace(text)) role = pickCharacter('画这个角色', chars, whoKey)
+    if (!role && !isOwner && wantsOwnFace(text)) {
+      // 一位群友可以锁多个角色（#定妆 名字 可以锁很多条）。
+      // 「画我」如果只锁了一个 → 就用它；锁了多个又没点名 → 让他选，别默默挑"最近那个"（会画错人）。
+      const mine = myCharacters(chars, whoKey)
+      if (mine.length > 1) {
+        return {
+          ok: false,
+          stage: 'input',
+          code: 'need_character_choice',
+          data: {
+            say: `你锁了 ${mine.length} 个角色：${mine.map((c) => String(c.name)).join(' / ')}。说「画我，${String(mine[0].name)}」或者「画 ${String(mine[0].name)}」就行。`,
+          },
+        }
+      }
+      role = mine[0] ?? null
+    }
     if (!role && !isOwner && wantsOwnFace(text)) {
       return {
         ok: false,
