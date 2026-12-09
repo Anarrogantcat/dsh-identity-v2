@@ -21,3 +21,5 @@ runtime/
 
 # 帮助卡要跟着仓库走（*.png 默认忽略，这里开例外）
 !assets/help/*.png
+
+docs/

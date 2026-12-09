@@ -6756,7 +6756,7 @@ async function stage47Test() {
     const { createRequire } = await import('node:module')
     const { join: pjoin } = await import('node:path')
     const require = createRequire(import.meta.url)
-    const gate = require('../docs/gate.cjs')
+    const gate = require('../scripts/gate.cjs')
     const src = {
       bootstrap: fs.readFileSync(fileURLToPath(new URL('../core/bootstrap.js', import.meta.url)), 'utf8'),
       outbound: fs.readFileSync(fileURLToPath(new URL('../core/outbound.js', import.meta.url)), 'utf8'),
@@ -6812,7 +6812,7 @@ async function stage48Test() {
   const { fileURLToPath } = await import('node:url')
   const { join: pjoin } = await import('node:path')
   const f2p = (u) => fileURLToPath(u)
-  const gateMod = await import('../docs/gate.cjs')
+  const gateMod = await import('../scripts/gate.cjs')
   const gate = gateMod.default ?? gateMod
   const draw48 = await import('../capability/draw.js')
   const { loadWorkflow, saveDrawing } = draw48
