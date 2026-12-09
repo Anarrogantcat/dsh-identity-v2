@@ -189,7 +189,11 @@ export const BRANCH_FILES = Object.freeze({
   // Turbo Anime 快档（2026-12-09 03:0x 主人要）：8 步 1024 骨架 + latent 1.5× 放大 → 1536x2048，实测 34s
   animeFast: 'assets/comfyui/krea2_anime_fast.json',
   duo: 'assets/comfyui/krea2_master_duo.json',
+  duoFine: 'assets/comfyui/krea2_master_duo_fine.json',
   scene: 'assets/comfyui/krea2_master_scene.json',
+  // 2026-12-09 13:1x 主人要求把上游 10 个出口全部接上（这三个模板早就有，之前没接到插件里）
+  fastNvfp4: 'assets/comfyui/krea2_master_fast_nvfp4.json',
+  depth: 'assets/comfyui/krea2_master_depth.json',
 })
 
 /**
@@ -260,21 +264,24 @@ async function loadLoraArch() {
  * 自然语言选出口：句子里的说法 → 分支名（没有就返回 null）。
  *
  * 只做「说了才切」，不猜：猜错的代价是一张图白画。
- * 五个内置（fast/fine/anime/duo/scene）+ 可选的 fast_nvfp4；
- * 参考图/深度/图生图要带图，这里不碰（阶段 10 接媒体后再开）。
+ * 内置九个出口：fast / fine / anime / animeFast / duo / duoFine / scene / fastNvfp4 / depth。
+ * 「参考图 / 图生图 / 深度」要带图，这里只给出名字，真正吃图在 draw() 的媒体落盘那段。
  */
 export function branchFromText(text) {
   const s = String(text ?? '')
   if (!s) return null
-  if (/(nvfp4|加速)/i.test(s)) return 'fast_nvfp4'
-  if (/(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)) {
-    // 「动漫快出/快动漫/动漫加速」→ Turbo Anime 快档（8 步 + 1.5× 放大）
-    if (/(快出|快画|快点|加速|快档|quick|fast|几秒|秒出)/i.test(s)) return 'animeFast'
-    return 'anime'
-  }
-  if (/(双人|两个人|两人|情侣)/.test(s)) return 'duo'
-  if (/(分镜|文字场景|场景图|镜头脚本)/.test(s)) return 'scene'
-  if (/(精修|高清|两段|细修|高质量)/.test(s)) return 'fine'
+  const anime = /(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)
+  const duo = /(双人|两个人|两人|情侣)/.test(s)
+  const fine = /(精修|高清|两段|细修|高质量)/.test(s)
+  const quick = /(快出|快画|快点|加速|快档|quick|fast|几秒|秒出)/i.test(s)
+  // 显存/省资源：只在不是动漫时切 nvfp4 底模（动漫有自己那套快档）
+  if (!anime && /(nvfp4|显存小|省显存|低显存|小显存)/i.test(s)) return 'fastNvfp4'
+  // 深度/构图控制：吃一张图（draw() 里没图会明确要图，不会静默换分支）
+  if (/(深度|景深|深度图|姿态参考|构图控制)/i.test(s)) return 'depth'
+  if (anime) return quick ? 'animeFast' : 'anime'
+  if (duo) return fine ? 'duoFine' : 'duo'
+  if (/(分镜|文字场景|场景图|镜头脚本)/i.test(s)) return 'scene'
+  if (fine) return 'fine'
   return null
 }
 
@@ -1065,7 +1072,7 @@ async function drawOnce(input = {}) {
     input.twoStage !== undefined
       ? Boolean(input.twoStage)
       : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
-  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double'].includes(String(resolved.branch || input.branch || ''))
+  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene'].includes(String(resolved.branch || input.branch || ''))
   const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
   if (twoStageAsk) {
@@ -1672,7 +1679,9 @@ export async function draw(input = {}) {
       await copyFile(img, path.join(dir, name))
       // 带图默认走参考图；说「改成…画风 / 图生图 / 转风格」这类要求保留构图的重画走 img2img。
       const wantsImg2Img = /图生图|img2img|画风|风格|转成|改成|换成/i.test(String(input.text ?? ''))
-      const want = input.branch ?? (wantsImg2Img ? 'img2img' : 'reference')
+      // 深度控制也是「吃一张图」的出口：说深度/景深/构图控制就交给 depth（模板内部再接 DepthAnythingV2）
+      const wantsDepth = /(深度|景深|深度图|构图控制)/i.test(String(input.text ?? ''))
+      const want = input.branch ?? (wantsDepth ? 'depth' : wantsImg2Img ? 'img2img' : 'reference')
       input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, mediaFile: path.join(dir, name), branch: want }
       void audit('draw.media.use', { kind: want, src: img, eventClass: 'decision' })
     } else if (input.media.some((m) => m && m.type === 'image')) {
@@ -1681,6 +1690,16 @@ export async function draw(input = {}) {
         media: input.media.filter((m) => m && m.type === 'image').map((m) => m.ref ?? m.file ?? ''),
         eventClass: 'decision',
       })
+    }
+  }
+
+  // 深度控制必须带图：没图就说清楚（不然模板里的 LoadImages 会空跑，报一句看不懂的错）
+  if (String(input.branch ?? '') === 'depth' && !input.referenceDir) {
+    return {
+      ok: false,
+      stage: 'input',
+      code: 'need_media_depth',
+      data: { say: '深度控制要一张图：把参考图一起发来（或者直接发图说「按这个构图/景深画」），我再照着控制。' },
     }
   }
 

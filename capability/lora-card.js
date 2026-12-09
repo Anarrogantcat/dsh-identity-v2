@@ -10,6 +10,7 @@
  * 运行时开销：一次 headless 截图约 2-4s（900px 宽、高度按条目数算）。
  */
 import { spawn } from 'node:child_process'
+import { runHeadless } from './render-runner.js'
 import { existsSync } from 'node:fs'
 const files = (p) => existsSync(p)
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -247,30 +248,11 @@ function stampLocal(d = new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function run(bin, args, timeoutMs = 20000) {
-  return new Promise((resolve) => {
-    let child
-    try {
-      child = spawn(bin, args, { stdio: 'ignore', windowsHide: true })
-    } catch (e) {
-      resolve({ ok: false, error: e?.message ?? String(e) })
-      return
-    }
-    const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {}
-      resolve({ ok: false, error: 'timeout' })
-    }, timeoutMs)
-    child.on('error', (e) => {
-      clearTimeout(timer)
-      resolve({ ok: false, error: e?.message ?? String(e) })
-    })
-    child.on('exit', (code) => {
-      clearTimeout(timer)
-      resolve({ ok: code === 0, code })
-    })
-  })
+async function run(bin, args, timeoutMs = 20000) {
+  // 走统一入口：spawn 前清残留、跑完 taskkill 整棵树（2026-12-09 421 个 chrome 事故）
+  const profile = (args.find((a) => a.startsWith('--user-data-dir=')) ?? '').replace('--user-data-dir=', '')
+  const shot = (args.find((a) => a.startsWith('--screenshot=')) ?? '').replace('--screenshot=', '')
+  return runHeadless({ bin, args, profile, shot: shot || undefined, timeoutMs })
 }
 
 /**

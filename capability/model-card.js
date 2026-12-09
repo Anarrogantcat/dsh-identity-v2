@@ -3,6 +3,7 @@
  * 复用 `capability/lora-card.js` 的浏览器探测 / 截图 / 纯 JS PNG 裁剪管线。
  */
 import { spawn } from 'node:child_process'
+import { runHeadless } from './render-runner.js'
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import os from 'node:os'
@@ -68,17 +69,9 @@ export function buildHtml(rows = modelRows(), opts = {}) {
 }
 
 function run(bin, args, timeoutMs = 25000) {
-  return new Promise((done) => {
-    let out = ''
-    let err = ''
-    let settled = false
-    const child = spawn(bin, args, { windowsHide: true })
-    const timer = setTimeout(() => { if (!settled) { settled = true; try { child.kill() } catch {} ; done({ ok: false, error: 'timeout' }) } }, timeoutMs)
-    child.stdout?.on('data', (b) => { out += String(b) })
-    child.stderr?.on('data', (b) => { err += String(b) })
-    child.on('error', (e) => { if (!settled) { settled = true; clearTimeout(timer); done({ ok: false, error: e.message }) } })
-    child.on('close', (code) => { if (!settled) { settled = true; clearTimeout(timer); done({ ok: code === 0, code, out, err }) } })
-  })
+  const profile = (args.find((a) => a.startsWith('--user-data-dir=')) ?? '').replace('--user-data-dir=', '')
+  const shot = (args.find((a) => a.startsWith('--screenshot=')) ?? '').replace('--screenshot=', '')
+  return runHeadless({ bin, args, profile, shot: shot || undefined, timeoutMs })
 }
 
 function stampLocal(d = new Date()) {

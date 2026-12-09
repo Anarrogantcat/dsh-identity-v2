@@ -270,6 +270,49 @@ export function materialGuides(text) {
   return ['材质哑光自然，没有塑料反光']
 }
 
+
+/**
+ * 脸不要每张都一样（2026-12-09 13:2x 主人问「出的图脸都差不多」）：
+ * Krea2 同一底模 + 同一组写实 LoRA 时，脸会往同一个审美先验收敛（模型先验，不是 bug）。
+ * 做法：每次出图按种子从池子里抽 2-3 个「脸的特征」拼进正向提示词——
+ * 同 seed 抽到同一组（抽卡多张也一致），换 seed 就换一张脸。
+ */
+export const FACE_POOL = Object.freeze({
+  shape: ['鹅蛋脸', '圆润脸', '瓜子脸', '小方脸', '长鹅蛋脸', '短圆脸'],
+  eyes: ['杏眼', '丹凤眼', '圆眼', '内双细长眼', '上挑眼', '下垂眼'],
+  brow: ['细平眉', '微挑的眉', '浓眉', '柳叶眉', '野生眉'],
+  nose: ['小巧挺鼻', '低鼻梁', '微翘鼻头', '直鼻梁'],
+  lips: ['薄唇', '微厚唇', '唇峰明显', '小嘴'],
+  age: ['20 岁', '23 岁', '26 岁', '29 岁', '三十出头'],
+  vibe: ['清冷', '甜美', '御姐', '英气', '邻家', '厌世感'],
+})
+
+/** 用种子做伪随机（同 seed 同结果，便于复现与抽卡一致）。 */
+function seedPick(list, seed, salt) {
+  let h = 2166136261
+  const s = String(seed ?? '') + salt
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return list[Math.abs(h) % list.length]
+}
+
+/**
+ * 抽一组脸的特征。seed 不变 → 结果不变；seed 变 → 脸变。
+ * style 可指定一个固定气质（如「御姐」），其余随机。
+ */
+export function faceVariation(seed, style = '') {
+  const shape = seedPick(FACE_POOL.shape, seed, 'shape')
+  const eyes = seedPick(FACE_POOL.eyes, seed, 'eyes')
+  const brow = seedPick(FACE_POOL.brow, seed, 'brow')
+  const nose = seedPick(FACE_POOL.nose, seed, 'nose')
+  const lips = seedPick(FACE_POOL.lips, seed, 'lips')
+  const age = seedPick(FACE_POOL.age, seed, 'age')
+  const vibe = style && FACE_POOL.vibe.includes(style) ? style : seedPick(FACE_POOL.vibe, seed, 'vibe')
+  return { shape, eyes, brow, nose, lips, age, vibe, text: `${age}，${vibe}气质，${shape}，${eyes}，${brow}，${nose}，${lips}` }
+}
+
 export function compose(input = {}) {
   const text = String(input.text ?? '').trim()
   if (!text) {
@@ -281,6 +324,10 @@ export function compose(input = {}) {
   const posGuards = input.poseRules === false ? [] : poseGuides(posedText)
   const matGuards = input.materialRules === false ? [] : materialGuides(posedText)
   const main = segments(posedText)
+  // 脸不要每张都一样：这句话没写脸型/五官/年龄/气质时，按 seed 补一组随机脸特征。
+  // 同 seed 抽到同一组（抽卡多张一致、可复现）；换 seed 就换一张脸。faceVary=false 可关。
+  const faceSaid = /(脸|五官|眼|眉|鼻|唇|嘴|\d+\s*岁|气质|长相|清冷|甜美|御姐|英气)/.test(posedText)
+  const faceVary = input.faceVary === false || faceSaid ? null : faceVariation(input.seed, String(input.faceStyle ?? ''))
   const quality = (input.quality ?? []).filter(Boolean)
   const styleWords = (input.styleWords ?? []).filter(Boolean)
   const triggers = (input.triggers ?? []).filter(Boolean)
@@ -301,7 +348,7 @@ export function compose(input = {}) {
   }
 
   // 主段落最先登记，避免后面的画质词把用户写的词挤掉
-  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards)]
+  const merged = [...uniq(main), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards), ...(faceVary ? [faceVary.text] : [])]
 
   const trimmed = trimByBudget(merged, {
     maxTokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,

@@ -247,7 +247,7 @@ export function capabilityEntries() {
       provider: 'comfyui',
       desc: '锁角色脸（每人一个脸库）：#定妆 林月（带图或取最近一张）→ 之后画林月/画这个角色都带上它；#定妆 列表；#定妆 林月 清空',
       async run({ cfg, params }) {
-        const text = String(params?.text ?? '').trim()
+        let text = String(params?.text ?? '').trim()
         const ev = params?.ev ?? {}
         const me = String(ev.who ?? '')
         const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
@@ -319,6 +319,14 @@ export function capabilityEntries() {
             : { ok: false, code: 'save_failed', error: '没能清掉定妆图（配置没写进去）' }
         }
 
+        // 「#定妆 林月 2」/「#定妆 林月 第2张」= 最近这批里第 2 张（抽卡一次出几张时挑一张）
+        let pickIndex = 0
+        const pickM = text.match(/^(.*?)\s*(?:第\s*)?(\d{1,2})\s*张?$/)
+        if (pickM && /[\u4e00-\u9fa5A-Za-z]/.test(pickM[1])) {
+          pickIndex = Number(pickM[2])
+          text = pickM[1].trim()
+        }
+
         // 名字：去掉「锁住 / 记住 / 叫」这类口头词
         let name = text
           .replace(/^(?:锁住|锁定|记住|记下|保存|存下|把|将)\s*/, '')
@@ -356,7 +364,24 @@ export function capabilityEntries() {
           }
           await walk(root, 1)
           found.sort((a, b) => b.t - a.t)
-          if (found[0]) src = found[0].p
+          // 同一批（30 分钟内）按时间正序：1 = 最早那张，默认 = 最新那张
+          if (found.length) {
+            if (pickIndex >= 1) {
+              const batch = found.filter((f) => Math.abs(found[0].t - f.t) <= 30 * 60 * 1000)
+              const ordered = [...batch].sort((a, b) => a.t - b.t)
+              const hit = ordered[pickIndex - 1]
+              if (!hit) {
+                return {
+                  ok: false,
+                  code: 'no_image',
+                  error: `这批图只有 ${ordered.length} 张，没有第 ${pickIndex} 张`,
+                }
+              }
+              src = hit.p
+            } else {
+              src = found[0].p
+            }
+          }
         }
         if (!src) {
           return { ok: false, code: 'no_image', error: '没找到图：先画一张，或者带上图再 #定妆。' }
