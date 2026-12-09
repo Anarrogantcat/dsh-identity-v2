@@ -5600,6 +5600,41 @@ export async function stage40Test() {
   const hitsAfter = (await readJson(scopeFile(F), null)).data.items[0].hits ?? 0
   line(hitsAfter === hitsBefore, '注入不改 hits、不重置半衰（bump:false）', `${hitsBefore} → ${hitsAfter}`)
 
+  // ---------- 人物层（C 方案第一刀）：场景隔离不变，只多一层「她记得这个人」 ----------
+  console.log('  —— 人物层：同一个人跨场景 ----------')
+  const P = 'group:P'
+  const Pperson = 'u42'
+  const Pscope = memory.personScopeOf(Pperson)
+  const pCfg = { memory: { personLayer: true } }
+  await memory.add(
+    { scope: P, text: '我下个月要去杭州出差', who: Pperson, at: now - 3600_000 },
+    { cfg: pCfg, at: now - 3600_000 },
+  )
+  const pBucket = await readJson(scopeFile(Pscope), null)
+  line(
+    Array.isArray(pBucket.data?.items) && pBucket.data.items.some((m) => m.text === '我下个月要去杭州出差'),
+    '人物层：群里说的话另存一份到 person:u42',
+    String(pBucket.data?.items?.length ?? -1),
+  )
+  const rP = await memory.pickInject({ scope: 'dm:u42', query: '杭州出差', person: Pperson, cfg: pCfg, now })
+  line(
+    rP.ok && rP.data.items.some((x) => x.text === '我下个月要去杭州出差'),
+    '人物层：私聊 scope 也读得到群里那句',
+    JSON.stringify(rP.data.items.map((x) => x.text)),
+  )
+  const rPoff = await memory.pickInject({
+    scope: 'dm:u42',
+    query: '杭州出差',
+    person: Pperson,
+    cfg: { memory: { personLayer: false } },
+    now,
+  })
+  line(
+    rPoff.ok && !rPoff.data.items.some((x) => x.text === '我下个月要去杭州出差'),
+    '回退开关：personLayer=false 读不到人物层',
+    String(rPoff.data.count),
+  )
+
   // ---------- B 真链路：注入进 user 侧 ----------
   console.log('  —— 注入真进回复（S3-b）——')
   const calls = []

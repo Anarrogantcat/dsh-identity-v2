@@ -59,6 +59,10 @@ export const DEFAULTS = Object.freeze({
     dormantAfterDays: 90,
     protectImportance: 0.8, // importance 超过它且有 about 的不淘汰
     protectNewDays: 30,
+    // C 方案（同一人）第一刀：场景记忆照旧按 scope 隔离，
+    // 另存一份 person:<uid> 人物层——同一个人换群/换私聊/进开发会话，她读到的还是同一份「记得这个人」。
+    // 想退回纯 scope 记忆：设成 false。
+    personLayer: true,
   },
   traits: {
     durableCap: 12, // UI 进度条 durable/12 的上限
@@ -93,6 +97,12 @@ export const DEFAULTS = Object.freeze({
   priv: {
     redactOutbound: true,
     auditDays: 7, // 审计保留天数（旧库是 30，这里按方案 §3.6.4 改 7）
+  },
+  // C 方案（同一人）：开发会话按这个人的记忆来读
+  identity: {
+    // 开发会话（web/session 等非群非私聊场景）读哪个人的记忆层。
+    // 留空 = 开发会话只读自己的 scope 记忆（不跨场景）；填 QQ 号 = 跟群/私聊里是同一份「记得主人」
+    devPerson: '',
   },
   // R1/R2：叫她必须应、不能装死
   vitality: {

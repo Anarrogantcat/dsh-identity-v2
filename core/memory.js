@@ -30,6 +30,29 @@ export function scopeFile(scope) {
   return dataPath('memory', `${safe}.json`)
 }
 
+/* ---------------- 人物层（C 方案：同一个人一份记忆，跨场景读） ---------------- */
+
+/**
+ * 人物层的作用：群聊 / 私聊 / 开发会话的**场景记忆各留一份**（scope 不变、隔离不变），
+ * 另外把同一句话再写一份到 `person:<uid>`。
+ *
+ * 为什么另起一层而不是直接共用 scope：
+ *   1 场景记忆还是要分（群里说的不适合原样搬到私聊里播报）；
+ *   2 「她记得这个人」要跟场景无关——同一个人换个群、换个窗口，还是同一份记忆。
+ */
+export const PERSON_PREFIX = 'person:'
+
+/** 谁说的话 → 人物层 scope；没有 who 就没有人物层 */
+export function personScopeOf(who) {
+  const w = String(who ?? '').trim()
+  return w ? `${PERSON_PREFIX}${w}` : ''
+}
+
+/** 人物层开关（默认开；设 memory.personLayer=false 可退回纯 scope 记忆） */
+export function personLayerOn(cfg) {
+  return cfg?.memory?.personLayer !== false
+}
+
 let seq = 0
 function nextId() {
   seq = (seq + 1) % 1e9
@@ -182,6 +205,22 @@ export async function add(ev, opts = {}) {
   bucket.items.push(item)
   await saveBucket(scope, bucket)
 
+  // 人物层：同一条再写一份到 person:<who>（跨场景读）。
+  // 失败不影响主流程——场景记忆已经落盘了，人物层只是「换个场景还记得你」。
+  const pscope = personScopeOf(ev?.who)
+  if (personLayerOn(opts?.cfg) && pscope && pscope !== scope) {
+    try {
+      const pb = await loadBucket(pscope)
+      const dupP = pb.items.find((m) => m?.text === text && Math.abs(Number(m.at) - at) < DUP_WINDOW_MS)
+      if (!dupP) {
+        pb.items.push({ ...item, id: nextId(), scope: pscope })
+        await saveBucket(pscope, pb)
+      }
+    } catch {
+      // 人物层是可选的，写失败不报错
+    }
+  }
+
   void audit('memory.add', {
     id: item.id,
     scope,
@@ -287,10 +326,26 @@ export async function pickInject(q = {}) {
   const bucket = await loadBucket(scope)
   const halfLife = Number((await loadConfig())?.memory?.baseHalfLifeDays) || MEMORY.baseHalfLifeDays
 
+  // 人物层：把 person:<who> 也读进来——同一个人换群、换私聊、进开发会话时还是同一份记忆。
+  // 场景记忆仍然按 scope 隔离，这里只是「再读一层」，不改写任何人的记忆。
+  const allowedScopes = new Set([scope])
+  if (personLayerOn(q?.cfg) && q?.person) {
+    const pscope = personScopeOf(q.person)
+    if (pscope && pscope !== scope) {
+      try {
+        const pb = await loadBucket(pscope)
+        for (const m of pb.items) if (m && m.scope === pscope) bucket.items.push(m)
+        allowedScopes.add(pscope)
+      } catch {
+        // 读不到人物层就当没有
+      }
+    }
+  }
+
   const dropped = { filter: 0, relevance: 0, cliff: 0, cap: 0 }
   const scored = []
   for (const m of bucket.items) {
-    if (!m || m.scope !== scope) continue
+    if (!m || !allowedScopes.has(m.scope)) continue
     if (m.status !== 'active') {
       dropped.filter++
       continue
@@ -601,6 +656,12 @@ export function selfTest() {
   const line = injectLine({ text: '我养了只猫', at: t0 - 3 * 86400_000 }, { now: t0 })
   cases.push({ name: '注入行带「好像」与时间', pass: /好像/.test(line) && /3 天前/.test(line) })
   cases.push({ name: '注入行单条正文截 40 字', pass: injectLine({ text: '猫'.repeat(80), at: t0 }, { now: t0 }).length <= 60 })
+
+  // 人物层（C 方案）
+  cases.push({ name: '人物层 scope 前缀', pass: personScopeOf('u7') === 'person:u7' })
+  cases.push({ name: '没有 who 就没有人物层', pass: personScopeOf('') === '' })
+  cases.push({ name: '人物层默认开', pass: personLayerOn({}) === true })
+  cases.push({ name: 'personLayer=false 可回退', pass: personLayerOn({ memory: { personLayer: false } }) === false })
 
   return { ok: cases.every((c) => c.pass), cases }
 }

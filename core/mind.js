@@ -68,6 +68,23 @@ import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
 
+/**
+ * C 方案（内存层）：这次该读「谁」的人物记忆。
+ *
+ * 规则：
+ *   1 群聊 / 私聊 → 说话人 `ev.who`（同一个人在别的群、别的私聊里也是同一份人物记忆）；
+ *   2 开发会话（web/dev/session 等非群非私聊）→ 用 `identity.devPerson` 指的 uid，
+ *      这样「在 Web 里跟她聊」和「在群里跟她聊」读的是同一个人的记忆；
+ *   3 `memory.personLayer=false` → 一律 null（退回纯 scope 行为）。
+ */
+function personForScope(ev, cfg) {
+  if (cfg?.memory?.personLayer === false) return null
+  const scope = String(ev?.scope ?? '')
+  const devPerson = String(cfg?.identity?.devPerson ?? '').trim()
+  if (devPerson && !scope.startsWith('group:') && !scope.startsWith('dm:')) return devPerson
+  return String(ev?.who ?? '').trim() || null
+}
+
 /* ---------------- 阶段 1~4 的 stub 区 ----------------
  * 这些函数现在都是空实现。接口在、链路通，就算阶段 0 达标。
  * 真实现放到对应阶段，不允许提前注册空的 tick。
@@ -1049,6 +1066,8 @@ async function handleInner(raw, opts = {}) {
           scope: ev.scope,
           query: ev.text,
           who: ev.who,
+          // 人物层（C 方案第一刀）：同一个人换群/换私聊/进开发会话，读的是同一份「她记得这个人」
+          person: personForScope(ev, cfg),
           name: ev.relation === 'owner' ? '你' : '他',
           now: at,
           cfg,
