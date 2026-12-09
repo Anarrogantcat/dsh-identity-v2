@@ -32,6 +32,7 @@ export const FINISH_CODES = Object.freeze({
   busy: { retry: true, label: '对方繁忙' },
   unsupported_effort: { retry: true, label: '宿主不认这个 effort' },
   max_tokens: { retry: true, label: '预算被思考吃光' },
+  transport: { retry: true, label: '通道传输失败' },
   error: { retry: false, label: '模型报错' },
   abort: { retry: false, label: '被取消' },
   empty: { retry: false, label: '返回空内容' },
@@ -113,6 +114,8 @@ export function classifyFinish(finish) {
   if (/busy|rate|too many|429|503|overload|限流/i.test(s)) return { ok: false, code: 'busy' }
   if (/UNSUPPORTED_REASONING_EFFORT/i.test(s)) return { ok: false, code: 'unsupported_effort' }
   if (/max-tokens|max_tokens/i.test(s)) return { ok: false, code: 'max_tokens' }
+  // 网络抖动/上下文超长之类宿主管线抛的 TRANSPORT 不是模型判断错误，值得再来一次
+  if (/\bTRANSPORT\b/i.test(s)) return { ok: false, code: 'transport' }
   if (/^aborted\b/i.test(s)) return { ok: false, code: 'abort' }
   if (/^error\b/i.test(s) || /^error:/i.test(s)) return { ok: false, code: 'error' }
   return { ok: true, code: null }
@@ -158,7 +161,9 @@ export function createTransport(opts = {}) {
     const payload = {
       provider: req.provider,
       model: req.model,
-      messages,
+      // 必须过一遍 hostMessages：assistant/tool 消息缺 source 时，
+      // 宿主 forAdapter() 会在 dispatch 里同步 TypeError（见 hostMessages 注释）
+      messages: hostMessages(messages, { provider: req.provider, model: req.model }),
       maxTokens,
     }
     if (req.system) payload.system = String(req.system)
@@ -577,6 +582,69 @@ export function selfTest() {
     cases.push({ name: '429 归成 busy', pass: classifyFinish('error: 429 too many').code === 'busy' })
     cases.push({ name: '正常 stop 不算失败', pass: classifyFinish('stop').ok === true })
     cases.push({ name: '空 finish 不算失败', pass: classifyFinish('').ok === true })
+    // TRANSPORT 是宿主管线的瞬时失败，必须归成可重试；不能落进 error(retry:false)
+    cases.push({
+      name: 'TRANSPORT 归成 transport 且可重试',
+      pass: classifyFinish('error: TRANSPORT DeepSeek Messages transport failed').code === 'transport'
+        && FINISH_CODES.transport.retry === true,
+    })
+
+    // ---- 消息形状：宿主 dispatch 前会读每条 assistant 的 source.replayState ----
+    // 这里用一个只检查形状的宿主：只要 assistant 缺 source，就复刻宿主那句 TypeError。
+    const strict = {
+      async *stream(payload) {
+        lastPayload = payload
+        for (const m of payload.messages) {
+          if (m.role === 'assistant' && m.source === undefined) {
+            throw new TypeError("Cannot read properties of undefined (reading 'replayState')")
+          }
+          if (m.role === 'tool' && m.source === undefined) {
+            throw new TypeError('tool message 缺 source')
+          }
+        }
+        yield { type: 'text-delta', text: 'ok' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }
+    lastPayload = null
+    const rmixed = await createTransport({ llm: strict }).chat({
+      user: '在吗',
+      provider: 'deepseek-account',
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'user', content: textBlocks('主人：在吗') },
+        { role: 'assistant', content: textBlocks('在的') },
+        { role: 'tool', toolCallId: 'c1', content: textBlocks('{"ok":true}') },
+        { role: 'user', content: textBlocks('在吗') },
+      ],
+    })
+    const sent = lastPayload?.messages ?? []
+    cases.push({
+      name: 'assistant/tool 消息都补上了 source（否则宿主 reading replayState 崩）',
+      pass: rmixed.ok === true
+        && sent[1]?.source?.kind === 'model'
+        && sent[1]?.source?.provider === 'deepseek-account'
+        && sent[1]?.source?.model === 'deepseek-flash'
+        && sent[2]?.source?.kind === 'tool'
+        && sent[2]?.source?.callId === 'c1',
+      got: rmixed.ok ? 'ok' : rmixed.error,
+    })
+
+    // 已有来源不被覆盖（跨路由历史由宿主的 forAdapter 自己判）
+    const keep = hostMessages([
+      { role: 'assistant', content: textBlocks('x'), source: { kind: 'model', provider: 'other', model: 'm2' } },
+      { role: 'tool', toolCallId: 'c9', content: textBlocks('y'), source: { kind: 'tool', callId: 'c9' } },
+    ], { provider: 'deepseek-account', model: 'deepseek-flash' })
+    cases.push({
+      name: '已有 source 不覆盖',
+      pass: keep[0].source.provider === 'other' && keep[1].source.callId === 'c9',
+    })
+    // 没人告诉 provider/model 时也不能留空 source
+    const bare = hostMessages([{ role: 'assistant', content: textBlocks('z') }])
+    cases.push({
+      name: '缺 provider/model 时兜底成非空 source',
+      pass: bare[0].source?.provider === 'dsh-identity' && bare[0].source?.model === 'unknown',
+    })
 
     return { ok: cases.every((c) => c.pass), cases }
   })
