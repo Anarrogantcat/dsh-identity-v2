@@ -108,12 +108,8 @@ export function parse(text) {
   return { ok: false, code: 'unknown-command', name: head, raw }
 }
 
-/** 帮助文本 */
-export function helpText() {
-  const lines = ['可用命令：']
-  for (const c of COMMANDS) lines.push(`  ${c.usage}  — ${c.desc}`)
-  return lines.join('\n')
-}
+/** 帮助只出图卡，不再有文字版（主人 2026-12-10：不要文字版帮助） */
+const HELP_HINT = '发 #帮助 看图。'
 
 /** 主题 → 帮助图卡（assets/help/*.png，由 docs/help/build-cards.mjs 生成） */
 const HELP_CARDS = Object.freeze({
@@ -171,7 +167,7 @@ export async function dispatch(req = {}) {
     // 「带了 # 但名字不认识」仍然是指令 —— 要回帮助，不能当聊天放过去，
     // 否则用户打错命令会得到一段莫名其妙的闲聊回复。
     if (p.code === 'unknown-command') {
-      return { handled: true, ok: false, code: 'unknown-command', say: `不认识的命令。${helpText()}` }
+      return { handled: true, ok: false, code: 'unknown-command', say: `不认识的命令。${HELP_HINT}` }
     }
     return { handled: false, ok: false, code: p.code }
   }
@@ -185,7 +181,7 @@ export async function dispatch(req = {}) {
       // 有图卡就回图卡（主人 2026-12-08：对应指令也要有帮助图）。
       const card = helpCard(p.args)
       if (card) return { handled: true, ok: true, say: '', media: [card] }
-      if (p.args === '') return { handled: true, ok: true, say: helpText() }
+      if (p.args === '') return { handled: true, ok: true, say: HELP_HINT }
       // 「#帮助 种子」这类没预置主题图的指令：按 COMMANDS 动态渲一张单条指令小卡；
       // 渲染失败（没浏览器/截图超时）再退回一行文本，保证帮助始终可用。
       {
@@ -313,7 +309,7 @@ export async function dispatch(req = {}) {
     case '画帮助': {
       const png = fileURLToPath(new URL('../assets/help/draw-help.png', import.meta.url))
       if (!existsSync(png)) {
-        return { handled: true, ok: true, say: helpText() }
+        return { handled: true, ok: true, say: '画帮助图没生成，发 #帮助 看总图。' }
       }
       return {
         handled: true,
@@ -829,7 +825,7 @@ export async function selfTest() {
   c('只有井号', parse('#').code === 'no-name')
 
   // ---- 帮助 ----
-  c('帮助里有绑定和状态', /#绑定/.test(helpText()) && /#状态/.test(helpText()))
+  c('帮助里有绑定和状态', COMMANDS.some((x) => x.name === '绑定') && COMMANDS.some((x) => x.name === '状态'))
 
   // ---- dispatch：不需要配置的 ----
   {
@@ -849,14 +845,14 @@ export async function selfTest() {
   {
     const r = await dispatch({ ev: { text: '#重画', scope: 'g-none' }, cfg: {} })
     c('#重画 没画过时给提示', r.ok === false && /还没画过/.test(r.say ?? ''), r.say)
-    c('帮助里有重画', /#重画/.test(helpText()))
+    c('帮助里有重画', COMMANDS.some((x) => x.name === '重画'))
   }
 
   // ---- 定妆只给主人 ----
   {
     const cfg = { roles: { owners: ['boss'] } }
     c('#定妆 能认（带参数）', parse('#定妆').ok === true && parse('#定妆 清空').args === '清空')
-    c('帮助里有定妆', /#定妆/.test(helpText()))
+    c('帮助里有定妆', COMMANDS.some((x) => x.name === '定妆'))
     const other = await dispatch({ ev: { text: '#定妆', who: 'stranger' }, cfg })
     c('陌生人不能定妆', other.ok === false && /主人/.test(other.say ?? ''), other.say)
   }
