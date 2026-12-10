@@ -33,7 +33,7 @@ export function abilitiesText() {
 export const TOOL_SPECS = Object.freeze({
   draw_image: {
     cap: '画',
-    description: '画一张图。text 里写画面描述；count 可指定张数（默认 1）',
+    description: '画一张图。text 里写画面描述（主体/动作/场景/光线/镜头/风格/质感七项，各一句，别堆形容词）；用户发了参考图并说照着/仿/同款时，先按这七项把参考图拆出来再写 text。count 可指定张数（默认 1）',
     parameters: { type: 'object', properties: { text: { type: 'string' }, count: { type: 'integer' } }, required: ['text'] },
     toParams: (args = {}) => ({ text: String(args.text ?? ''), count: Number(args.count ?? 1) || 1 }),
   },

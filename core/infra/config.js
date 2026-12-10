@@ -252,6 +252,14 @@ export const DEFAULTS = Object.freeze({
     // 没写服饰时是否自动补日常装（2026-12-10 23:0x 主人说多余，默认关；需要时设 true）
     clothGuard: false,
     /**
+     * 出图自检（第 1 层：画完自己先看一眼）。
+     * true（默认）= 每张出图后让视觉模型按用户原话判一次，不合格重画一次；
+     * false = 不检查（省一次视觉调用，适合 API 按量计费时关掉）。
+     */
+    selfCheck: true,
+    selfCheckRetry: true,
+    selfCheckTimeoutMs: 20000,
+    /**
      * 定妆图（她的脸）：#定妆 会把一张图记到这里，之后「画你 / 画大肥鱼」自动带上它走参考图。
      * 空 = 没定过妆。路径必须是 privacy.fileRoots 允许的根（#定妆 自己会登记）。
      */

@@ -524,6 +524,37 @@ async function runDraw(ev, opts = {}) {
     return { ok: false, code: 'error', error: `出图异常：${err?.message ?? err}` }
   }
 
+  // 2026-12-11 第 4 层：失败自愈。ComfyUI 没起、端口断、请求超时这类「等一会儿就好」的错，
+  // 自动重试一次（4s 后）；排队/被拦/主动取消不重试（那不是故障）。
+  const transient = (() => {
+    const err = String(r?.error ?? '')
+    const stage = String(r?.stage ?? '')
+    if (['queue'].includes(stage)) return false
+    return /ECONNREFUSED|ECONNRESET|fetch failed|socket hang up|timed out|timeout|502|503|504/i.test(err)
+  })()
+  if (!r?.ok && transient && opts._retried !== true) {
+    void audit('draw.retry', { scope: ev.scope, stage: r?.stage, error: String(r?.error ?? '').slice(0, 120), eventClass: 'decision' })
+    await new Promise((resolve) => setTimeout(resolve, 4000))
+    const retry = await draw({
+      text: ev.text,
+      cfg,
+      scene,
+      userKey,
+      who: userKey,
+      groupKey,
+      seed,
+      style: opts.style,
+      media: Array.isArray(ev.media) ? ev.media : undefined,
+      variantIndex: Number.isFinite(Number(opts.variantIndex)) ? Number(opts.variantIndex) : 0,
+      variantTotal: Number.isFinite(Number(opts.variantTotal)) ? Number(opts.variantTotal) : 1,
+      onTurn: typeof opts.onTurn === 'function' ? opts.onTurn : undefined,
+      onDefer: typeof opts.onDefer === 'function' ? opts.onDefer : undefined,
+      _retried: true,
+    }).catch(() => null)
+    void audit('draw.retry', { scope: ev.scope, ok: Boolean(retry?.ok), error: String(retry?.error ?? '').slice(0, 120), eventClass: 'state-change' })
+    if (retry?.ok) r = retry
+  }
+
   if (!r?.ok) {
     const stage = r?.stage ?? 'run'
     void audit('draw.fail', {
@@ -557,17 +588,96 @@ async function runDraw(ev, opts = {}) {
 
   // 成功：记一笔，回一句带图的回复
   const d = r.data ?? {}
+
+  // 2026-12-11 第 1 层：画完自己先看一眼（不合格重画一次，仍不行就如实说）。
+  // 自检本身失败（没通道/超时）只当「没检查」，绝不影响发图。
+  let checkLine = ''
+  let checkInfo = null
+  if (cfg?.draw?.selfCheck !== false) {
+    const path0 = String(d.saved?.path ?? '')
+    let check = null
+    try {
+      const [{ judgeDraw }, { generate }] = await Promise.all([
+        import('./drawCheck.js'),
+        import('../llm/index.js'),
+      ])
+      check = await judgeDraw({
+        generate,
+        imagePath: path0,
+        text: ev.text,
+        canvas: d.canvas,
+        timeoutMs: Number(cfg?.draw?.selfCheckTimeoutMs) || 20000,
+      })
+    } catch (err) {
+      check = { ok: false, error: String(err?.message ?? err).slice(0, 80) }
+    }
+    if (check?.ok) {
+      checkInfo = { ok: check.data.ok, issues: check.data.issues, fix: check.data.fix }
+      if (check.data.ok === false) {
+        void audit('draw.check', {
+          scope: ev.scope,
+          ok: false,
+          issues: check.data.issues,
+          fix: check.data.fix,
+          eventClass: 'decision',
+        })
+        let retried = false
+        let retryOk = false
+        if (cfg?.draw?.selfCheckRetry !== false) {
+          retried = true
+          const fix = check.data.fix || ''
+          const retry = await draw({
+            text: fix ? `${ev.text}，${fix}` : String(ev.text ?? ''),
+            cfg,
+            scene,
+            userKey,
+            who: userKey,
+            groupKey,
+            style: opts.style,
+            media: Array.isArray(ev.media) ? ev.media : undefined,
+            variantIndex: Number.isFinite(Number(opts.variantIndex)) ? Number(opts.variantIndex) : 0,
+            variantTotal: Number.isFinite(Number(opts.variantTotal)) ? Number(opts.variantTotal) : 1,
+            onTurn: typeof opts.onTurn === 'function' ? opts.onTurn : undefined,
+            onDefer: typeof opts.onDefer === 'function' ? opts.onDefer : undefined,
+          }).catch(() => null)
+          if (retry?.ok && retry.data?.saved?.path) {
+            r = retry
+            retryOk = true
+            void audit('draw.check', { scope: ev.scope, ok: true, action: 'retried', eventClass: 'state-change' })
+          } else {
+            checkLine = '这张没画好，本鱼重画了一次也没救回来。'
+          }
+        } else {
+          checkLine = '这张可能不太对，凑合看看。'
+        }
+        void audit('draw.check', {
+          scope: ev.scope,
+          retried,
+          retryOk,
+          issues: check.data.issues,
+          eventClass: 'decision',
+        })
+      } else {
+        void audit('draw.check', { scope: ev.scope, ok: true, eventClass: 'decision' })
+      }
+    } else {
+      void audit('draw.check', { scope: ev.scope, skipped: String(check?.error ?? 'unknown').slice(0, 60), eventClass: 'decision' })
+    }
+  }
+  const dFinal = r.data ?? d
+
   // 「画得不行，重画一张」不用让用户再把提示词说一遍：记下这次的原话，
   // 重画/再来一张走同一条链路。只记内存，见 core/drawRecent.js。
   rememberDraw(ev.scope, { text: ev.text, target: opts.target })
   void audit('draw.ok', {
     scope: ev.scope,
     scene,
-    seed: d.seed,
-    canvas: d.canvas,
-    loras: (d.loras ?? []).map((x) => x.name),
-    locked: d.locked,
-    ms: d.ms,
+    seed: dFinal.seed,
+    canvas: dFinal.canvas,
+    loras: (dFinal.loras ?? []).map((x) => x.name),
+    locked: dFinal.locked,
+    ms: dFinal.ms,
+    checked: checkInfo ? (checkInfo.ok ? 'pass' : 'fail') : 'skipped',
     eventClass: 'state-change',
   })
 
