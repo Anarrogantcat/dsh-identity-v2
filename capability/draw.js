@@ -1167,7 +1167,8 @@ async function drawOnce(input = {}) {
     singleSubjectGuard ? single.positive : '',
     sceneMode.positive,
     ambient.positive,
-    clothGuardFor(text),
+    // 2026-12-10 23:0x 主人：「自动加衣服多余了」——默认不再补，留 draw.clothGuard 开关给需要时
+    d.clothGuard === true ? clothGuardFor(text) : '',
     STYLE_HINTS[styleName] ?? '',
     skill.suffix,
   ].filter(Boolean).join('，')
@@ -3364,6 +3365,7 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
 
 
 
