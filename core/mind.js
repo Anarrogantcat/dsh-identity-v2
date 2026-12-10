@@ -634,6 +634,9 @@ async function handleInner(raw, opts = {}) {
   const ev = made.data
   // 主动开口：makeEvent 只搬白名单字段，proactive 会被丢掉，这里显式带上。
   if (raw?.proactive === true) ev.proactive = true
+  // 自画：同理，selfDraw 不在 makeEvent 的白名单里。
+  // 不带这一步，生产里（handleOne 直接把带 flag 的事件传进来）3.4c 永远走不到。
+  if (raw?.selfDraw === true) ev.selfDraw = true
   const v = validateEvent(ev)
   if (!v.ok) {
     void audit('reply.blocked', { reason: v.error, code: v.code, eventClass: 'decision' })
