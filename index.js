@@ -790,6 +790,18 @@ export async function apply(ctx, config = {}) {
 
     if (b.started?.length) started.push(...b.started)
     if (b.problems?.length) problems.push(...b.problems)
+    // ---- 忙闲探针接进生产链路（2026-12-10）----
+    // 以前「打游戏时先不画」只有测试传 busyProbe，生产 submit 拿 undefined → 永远判不忙。
+    // 这里在宿主启动时注册真探针：前台全屏/游戏进程名单一命中，所有画图（含群友请求、主动画）都排队等。
+    try {
+      if (process.platform === 'win32') {
+        const { probeWindows } = await import('./sources/busyguard.js')
+        const { setDefaultBusyProbe } = await import('./capability/queue.js')
+        setDefaultBusyProbe(() => probeWindows())
+      }
+    } catch (err) {
+      void audit('busyguard.wire.fail', { error: String(err?.message ?? err), eventClass: 'decision' })
+    }
     // ---- P0-2 主动开口调度器：冷场够久就让她自己说一句 ----
     // 只在有连接时才有意义（没连接发不出去，还白烧模型调用）。
     let proactive = null

@@ -38,7 +38,7 @@ export function noteFired(scope, at = Date.now()) {
   state.set(key, st)
 }
 
-/** 读配置里的四个旋钮（缺省值都写在这儿，别散在调用点）。 */
+/** 读配置里的旋钮（缺省值都写在这儿，别散在调用点）。 */
 export function knobs(cfg = {}) {
   const p = cfg.proactive ?? {}
   return {
@@ -47,7 +47,54 @@ export function knobs(cfg = {}) {
     cooldownMs: Math.max(1, Number(p.cooldownMinutes) || 120) * 60 * 1000,
     chance: Math.max(0, Math.min(1, p.chance == null ? 0.4 : Number(p.chance))),
     minTurns: Math.max(1, Number(p.minTurns) || 6),
+    // 2026-12-10 主人要「A」：主动开口时，有一定概率自己画一张发群里。
+    // 概率很低、每天限 1 张（要花钱、要排队），默认开。
+    drawChance: Math.max(0, Math.min(1, p.drawChance == null ? 0.25 : Number(p.drawChance))),
+    drawMaxPerDay: Math.max(0, Math.min(10, p.drawMaxPerDay == null ? 1 : Number(p.drawMaxPerDay))),
   }
+}
+
+/** 本地日期键（跨天要重置自画配额） */
+export function dayKey(at = Date.now()) {
+  const d = new Date(Number(at) || Date.now())
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+}
+
+/** 今天已经自己画了几张 */
+export function drawnToday(st = null, at = Date.now()) {
+  if (!st || st.drawDay !== dayKey(at)) return 0
+  return Math.max(0, Number(st.drawN) || 0)
+}
+
+/** 记一笔自画（配额用掉一张） */
+export function noteDrawn(scope, at = Date.now()) {
+  const key = String(scope ?? '')
+  if (!key) return
+  const st = state.get(key) ?? { lastEventAt: 0, lastFireAt: 0 }
+  const day = dayKey(at)
+  if (st.drawDay !== day) {
+    st.drawDay = day
+    st.drawN = 0
+  }
+  st.drawN = Math.max(0, Number(st.drawN) || 0) + 1
+  state.set(key, st)
+}
+
+/**
+ * 这次「主动开口」要不要自己画一张（纯函数）。
+ *
+ * 条件：生图开着、模型工具里确实有 draw_image（没工具就画不了）、今日配额未用完、概率中了。
+ * 注意：打游戏时由排队层 busyguard 拦，不在这里判断——主动画和被动画走同一条队列。
+ */
+export function selfDrawWanted({ cfg = {}, st = null, now = Date.now(), rng = Math.random } = {}) {
+  const k = knobs(cfg)
+  if (!k.enabled) return { ok: false, reason: 'proactive-off' }
+  if (cfg.draw?.enabled === false) return { ok: false, reason: 'draw-off' }
+  const tools = Array.isArray(cfg.llm?.allowedTools) ? cfg.llm.allowedTools : []
+  if (!tools.includes('draw_image')) return { ok: false, reason: 'no-draw-tool' }
+  if (drawnToday(st, now) >= k.drawMaxPerDay) return { ok: false, reason: 'daily-quota' }
+  if (k.drawChance <= 0 || rng() >= k.drawChance) return { ok: false, reason: 'not-lucky' }
+  return { ok: true, reason: 'lucky' }
 }
 
 /**
@@ -123,7 +170,9 @@ export function startProactive({ onFire, getCfg = null, windowOf = null, logger 
       for (const scope of scopes) {
         const gid = scope.slice('group:'.length)
         noteFired(scope, Date.now())
-        void audit('proactive.fire', { scope, eventClass: 'decision' })
+        const st = state.get(scope) ?? null
+        const draw = selfDrawWanted({ cfg, st, now: Date.now(), rng })
+        void audit('proactive.fire', { scope, eventClass: 'decision', selfDraw: draw.ok, drawWhy: draw.reason })
         try {
           await onFire({
             channel: 'qq-group',
@@ -134,7 +183,9 @@ export function startProactive({ onFire, getCfg = null, windowOf = null, logger 
             text: '',
             at: Date.now(),
             proactive: true,
+            selfDraw: draw.ok,
           })
+          if (draw.ok) noteDrawn(scope, Date.now())
         } catch (err) {
           void audit('proactive.fail', { scope, error: String(err?.message ?? err), eventClass: 'decision' })
         }
@@ -176,14 +227,28 @@ export function selfTest() {
   cases.push({ name: '兴头系数 > 1、低落系数 < 1', pass: moodFactor(hot) > 1 && moodFactor(low) < 1 })
   cases.push({
     name: '同一 roll，低落 → 不开口、兴头 → 开口',
-    pass:
-      eligible({ cfg, st: { lastEventAt: 1 }, turns, now, rng: () => 0.55, seven: low }) === false &&
-      eligible({ cfg, st: { lastEventAt: 1 }, turns, now, rng: () => 0.55, seven: hot }) === true,
+    pass: (() => {
+      // 注意：基础 cfg.chance=1，低落系数 0.7 仍会 >0.5 被放行，所以这里用 0.4 的基准
+      const m = { ...cfg, proactive: { ...cfg.proactive, chance: 0.4 } }
+      return (
+        eligible({ cfg: m, st: { lastEventAt: 1 }, turns, now, rng: () => 0.5, seven: low }) === false &&
+        eligible({ cfg: m, st: { lastEventAt: 1 }, turns, now, rng: () => 0.5, seven: hot }) === true
+      )
+    })(),
   })
   cases.push({
     name: '情绪不放宽硬条件（沉默不够久仍不开口）',
     pass: eligible({ cfg, st: { lastEventAt: now - 1000 }, turns, now, rng: () => 0, seven: hot }) === false,
   })
+
+  // A：主动开口时自己画一张（概率 + 每日配额 + 必须有 draw_image 工具）
+  const drawCfg = { scope: { groups: ['g1'] }, llm: { allowedTools: ['draw_image'] }, proactive: { enabled: true, silenceMinutes: 1, cooldownMinutes: 1, chance: 1, minTurns: 2, drawChance: 1, drawMaxPerDay: 1 } }
+  cases.push({ name: '自画：没 draw_image 工具就不画', pass: selfDrawWanted({ cfg: { ...drawCfg, llm: { allowedTools: [] } }, st: { lastEventAt: 1 }, now, rng: () => 0 }).ok === false })
+  cases.push({ name: '自画：生图关着就不画', pass: selfDrawWanted({ cfg: { ...drawCfg, draw: { enabled: false } }, st: { lastEventAt: 1 }, now, rng: () => 0 }).ok === false })
+  cases.push({ name: '自画：概率中、配额没用 → 画', pass: selfDrawWanted({ cfg: drawCfg, st: { lastEventAt: 1 }, now, rng: () => 0 }).ok === true })
+  cases.push({ name: '自画：今天已经画过 → 不画', pass: selfDrawWanted({ cfg: drawCfg, st: { lastEventAt: 1, drawDay: dayKey(now), drawN: 1 }, now, rng: () => 0 }).ok === false })
+  cases.push({ name: '自画：跨天配额重置', pass: selfDrawWanted({ cfg: drawCfg, st: { lastEventAt: 1, drawDay: '2000-1-1', drawN: 1 }, now, rng: () => 0 }).ok === true })
+  cases.push({ name: '自画：概率没中 → 不画', pass: selfDrawWanted({ cfg: { ...drawCfg, proactive: { ...drawCfg.proactive, drawChance: 0.1 } }, st: { lastEventAt: 1 }, now, rng: () => 0.9 }).ok === false })
 
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

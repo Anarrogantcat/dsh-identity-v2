@@ -2123,6 +2123,14 @@ export async function stage13Test() {
     const u = prompt.selfTest()
     all = line(u.ok, `提示词组件 ${u.count} 条自检`) && all
 
+    // 2026-12-10：只说张数/风格时她自己挑题材（不反问），主动开口也能自己画
+    const ideasMod = await import('../core/drawIdeas.js')
+    const ideaChecks = ideasMod.selfTest()
+    all = line(ideaChecks.ok, `自画点子库 ${ideaChecks.count} 条自检`) && all
+    const proMod = await import('../core/proactive.js')
+    const proChecks = proMod.selfTest()
+    all = line(proChecks.ok, `主动开口 ${proChecks.count} 条自检`) && all
+
     /* ---- 2 H2：中文原句一字不改 ---- */
     const raw = '鲸鱼娘在雪地里回头笑哭'
     const built = prompt.compose({ text: raw })

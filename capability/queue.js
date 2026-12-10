@@ -34,6 +34,19 @@ export const QUOTA_FILE = 'draw-quota.json'
 export const QUOTA_KEEP_MS = 86_400_000
 
 /**
+ * 生产用的忙闲探针（2026-12-10）。
+ *
+ * 以前只在测试里传 busyProbe，生产 submit 拿到 undefined 就永远「不忙」，
+ * 「打游戏不画」形同虚设。宿主启动时注册一次，之后所有队列（含主动画）都吃它。
+ */
+let defaultBusyProbe = null
+
+/** 宿主启动时注册真探针；传 null 清掉（测试用）。 */
+export function setDefaultBusyProbe(fn) {
+  defaultBusyProbe = typeof fn === 'function' ? fn : null
+}
+
+/**
  * 读频次文件。
  *
  * 同步读，因为 createQueue 是同步的。这个文件很小（几百个时间戳），
@@ -369,7 +382,12 @@ export function createQueue(opts = {}) {
     if (aheadLocal > 0) onDefer?.({ reason: 'local-queued', ahead: aheadLocal, at: now() })
 
     // 3 本地忙闲（打游戏/全屏）
-    const probe = job.busyProbe ?? (opts.busyProbe ? await opts.busyProbe() : undefined)
+    // 2026-12-10：生产链路以前根本没传 busyProbe（只有测试传），所以「打游戏不画」
+    // 只在测试里成立。现在宿主启动时用 setDefaultBusyProbe 注册真探针，这里兜底。
+    let probe
+    if (job.busyProbe) probe = job.busyProbe
+    else if (opts.busyProbe) probe = await opts.busyProbe()
+    else if (defaultBusyProbe) probe = await defaultBusyProbe()
     const busy = busyCheck({ cfg: opts.cfg, probe }).data
     if (busy.busy) {
       if (c.onBusy === 'drop') {

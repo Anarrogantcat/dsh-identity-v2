@@ -66,6 +66,7 @@ import * as voice from './voice.js'
 import * as commands from './commands.js'
 import * as vitality from './vitality.js'
 import { isDrawRequest, lockIntent } from './intent.js'
+import { pickIdea } from './drawIdeas.js'
 import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
@@ -830,6 +831,25 @@ async function handleInner(raw, opts = {}) {
     return { ok: true, data: null }
   }
 
+  // 3.4c) 主动开口时自己画一张（主人 2026-12-10 要的「A」）。
+  //       调度器决定「这次开口顺便自己画」后，提示词由题材库自己挑——没人给她题目。
+  //       打游戏时会被排队层 busyguard 拦掉，这里不重复判断。
+  if (ev.selfDraw === true) {
+    const idea = pickIdea('')
+    void audit('draw.selfIdea', { scope: ev.scope, style: idea.style, subject: idea.subject, why: idea.why })
+    return replyDrawInBackground(
+      { ...ev, text: idea.text },
+      {
+        cfg,
+        at,
+        target: idea.target === 'her' ? 'her' : undefined,
+        draw: opts.draw ?? impl.draw,
+        deliver: opts.deliver,
+        count: idea.count,
+      },
+    )
+  }
+
   // 3.5) 画图请求：走生图链路，不走聊天。
   //
   // 位置很关键：必须在意图判定之后（不回的话就不用画）、
@@ -903,21 +923,24 @@ async function handleInner(raw, opts = {}) {
     }
 
     const d = isDrawRequest(ev.text)
-    if (d.data.draw) {      // 没说尺寸/快慢/张数 → 先问，不直接画（主人 2026-12-08 定）
-      if (!spec) {
-        drawAsk.set(askKey, { text: ev.text, at: Date.now(), target: d.data.target })
-        const asked = makeReply({ text: ASK_LINE })
-        return { ok: true, data: asked.ok ? asked.data : null }
+    if (d.data.draw) {
+      // 2026-12-10（主人要「她想主题、数量、风格」）：没写尺寸/档位（spec）就由她补全。
+      //   只说了张数/风格 → 主体+场景+光线+尺寸全都她自己挑；
+      //   说了主体（「画一张赛博朋克少女」）→ 沿用主体，只补风格/场景/尺寸。
+      // 不再反问「1K 还是 2K」。写了尺寸/档位的照样用主人给的。
+      const idea = spec ? null : pickIdea(ev.text)
+      if (idea) {
+        void audit('draw.selfIdea', { scope: ev.scope, style: idea.style, subject: idea.subject, why: idea.why })
       }
       // v12 §8.4：25 秒说的是「回一句话」的预算，画一张图要几十秒。
       // 先回一句「我去画」，图转到后台画完再发 —— 不许把整条回复卡在生图上。
-      return replyDrawInBackground(ev, {
+      return replyDrawInBackground(idea ? { ...ev, text: idea.text } : ev, {
         cfg,
         at,
-        target: d.data.target,
+        target: idea ? (idea.target === 'her' ? 'her' : d.data.target) : d.data.target,
         draw: opts.draw ?? impl.draw,
         deliver: opts.deliver,
-        count: countOf(ev.text),
+        count: countOf(ev.text) || idea?.count,
       })
     }
   }
