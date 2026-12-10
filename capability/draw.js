@@ -1039,7 +1039,7 @@ async function drawOnce(input = {}) {
   try {
     const rules = Array.isArray(d.loraRules) ? d.loraRules : []
     const intentOn = d.autoLoraPick !== false
-    const autoMax = Math.max(0, Math.min(4, Number(d.autoLoraMax ?? 2) || 2))
+    const autoMax = Math.max(0, Math.min(6, Number(d.autoLoraMax ?? 4) || 4))
     if (rules.length || intentOn) {
       const cat = await catalog({})
       catEntries = cat.entries ?? []

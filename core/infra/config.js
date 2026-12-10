@@ -527,7 +527,7 @@ export const DEFAULTS = Object.freeze({
     workflowBranches: {},
     // 一句话自动挑 LoRA（2026-12-10 主人要）：语义意图表 + 压实测有效的条目，上限 2
     autoLoraPick: true,
-    autoLoraMax: 2,
+    autoLoraMax: 4, // 2026-12-11 主人要求提高上限：默认 4、最多 6
     // 提示词技能包（2026-12-10）：面板「技能」页可开关/改触发词；内置包在 capability/promptPacks.js
     promptPacks: [],
     loraRules: [
