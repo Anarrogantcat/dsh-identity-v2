@@ -360,8 +360,9 @@ async function replyDrawInBackground(ev, opts = {}) {
       if (opts.author.fallback) fallbackText = opts.author.fallback
       void audit('draw.author', {
         scope: ev.scope,
-        by: ai.ok ? 'llm' : 'bank',
+        by: ai.ok ? String(ai.data.by ?? 'host') : 'bank',
         style: String(ai.ok ? ai.data.style : opts.author.style ?? '').slice(0, 40),
+        prompts: (prompts ?? []).slice(0, 2).map((x) => String(x).slice(0, 120)),
         count,
         error: ai.ok ? '' : String(ai.error ?? '').slice(0, 80),
         eventClass: 'decision',
@@ -1655,6 +1656,7 @@ export async function health() {
     },
   }
 }
+
 
 
 

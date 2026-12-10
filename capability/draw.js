@@ -1202,6 +1202,14 @@ async function drawOnce(input = {}) {
   if (!built.ok) {
     return { ok: false, stage: 'prompt', code: built.code, error: built.error }
   }
+  // 2026-12-10 23:0x 主人问「怎么分辨模型自己想词、怎么保证质量」：把最终提示词写进审计，
+  // 复盘时能对照 draw.author（谁写的、什么风格）与这张图实际的词。
+  void audit('draw.prompt', {
+    text: String(built.data.prompt ?? '').slice(0, 180),
+    style: styleName || '',
+    branch: String(branch ?? ''),
+    eventClass: 'action',
+  })
 
   // 3 画布：显式指定 > 提示词里的 2K/1K/构图 > 配置长边（默认 2K）
   let canvas = pickCanvas(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
@@ -3365,6 +3373,7 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
 
 
 

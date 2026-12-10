@@ -40,16 +40,21 @@ export function parseDirector(text = '') {
   const raw = Array.isArray(obj?.prompts) ? obj.prompts : []
   const seen = new Set()
   const prompts = []
+  // 质量闸门（2026-12-10 23:0x 主人问「怎么保证提示词质量」）：
+  // 指令词混进来会污染画面（「生成一张 2K 壁纸」这类词模型会当内容画），直接判不合格；
+  // 太短（<20 字）信息量不够，也丢掉；重复只留一条。
+  const BAD = /(生成一张|分辨率|2K|4K|壁纸|提示词|prompt)/i
   for (const p of raw) {
     const t = String(p ?? '')
       .replace(/\s+/g, ' ')
       .trim()
-    if (t.length < 12 || t.length > 240) continue
+    if (t.length < 20 || t.length > 240) continue
+    if (BAD.test(t)) continue
     if (seen.has(t)) continue
     seen.add(t)
     prompts.push(t)
   }
-  if (!prompts.length) return { ok: false, error: '没有可用的 prompt' }
+  if (!prompts.length) return { ok: false, error: '没有可用的 prompt（太短/带指令词/全重复）' }
   const style = STYLE_NAMES.includes(String(obj?.style ?? '')) ? String(obj.style) : ''
   return { ok: true, data: { style, prompts } }
 }
