@@ -527,7 +527,9 @@ export const DEFAULTS = Object.freeze({
     workflowBranches: {},
     // 一句话自动挑 LoRA（2026-12-10 主人要）：语义意图表 + 压实测有效的条目，上限 2
     autoLoraPick: true,
-    autoLoraMax: 4, // 2026-12-11 主人要求提高上限：默认 4、最多 6
+    // 2026-12-11 主人「调整为最佳上限，允许联网查询」：社区/ComfyUI 文档一致口径是同时 2~3 条最稳，
+    // 4 条开始互相抢风格，5 条以上容易出伪影；所以自动挑默认 3、上限 4，整组硬上限 6。
+    autoLoraMax: 3,
     // 提示词技能包（2026-12-10）：面板「技能」页可开关/改触发词；内置包在 capability/promptPacks.js
     promptPacks: [],
     loraRules: [

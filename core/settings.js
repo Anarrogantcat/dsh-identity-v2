@@ -540,9 +540,9 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'number',
     label: '自动挑几条上限',
-    hint: '一句话自动挑的 LoRA 条数上限（0-6，默认 4）；手写规则命中的不占这个名额',
+    hint: '一句话自动挑的 LoRA 条数上限（0-4，默认 3）；手写规则命中的不占这个名额，整组硬上限 6（社区建议同时 2~3 条最稳）',
     min: 0,
-    max: 6,
+    max: 4,
     int: true,
   },
   {

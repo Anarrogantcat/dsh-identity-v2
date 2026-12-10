@@ -31,7 +31,7 @@ export const PRIORITY = Object.freeze({
 
 /** 默认配额 */
 export const LORA_DEFAULTS = Object.freeze({
-  max: 8, // 条数上限
+  max: 6, // 条数上限：社区口径 2~3 条最稳，4 条已偏多；6 是硬上限不是推荐值
   maxTotal: 7, // 强度总和上限（不是 GB）；默认组 6.45 全挂上不丢条
 })
 
