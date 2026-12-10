@@ -68,7 +68,7 @@ import * as vitality from './vitality.js'
 import { isDrawRequest, lockIntent } from './intent.js'
 import { pickIdea } from './drawIdeas.js'
 import { authorPrompts } from './drawDirector.js'
-import { topExamples } from './drawExperience.js'
+import { topExamples, topNegatives } from './drawExperience.js'
 import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
@@ -354,6 +354,7 @@ async function replyDrawInBackground(ev, opts = {}) {
         style: opts.author.style,
         cfg: opts.cfg,
         examples: topExamples(opts.cfg?.draw?.experience, 2),
+        negatives: topNegatives(opts.cfg?.draw?.experienceNegatives, 2),
       })
       if (ai.ok) {
         prompts = ai.data.prompts
@@ -682,9 +683,16 @@ async function runDraw(ev, opts = {}) {
     checked: checkInfo ? (checkInfo.ok ? 'pass' : 'fail') : 'skipped',
     eventClass: 'state-change',
   })
-  // 经验库：记「哪句话 + 什么风格 + 自检结果」，导演层以后可当少样本用（不存图、不存人）
+  // 经验库：记「哪句话 + 什么风格 + 自检结果」，导演层以后可当少样本用（不存图、不存人）；
+  // 自检没过时同时记反例（问题清单），下次写词会被提示「别重复这种写法」。
   try {
-    const { recordExperience } = await import('./drawExperience.js')
+    const { recordExperience, recordFailure } = await import('./drawExperience.js')
+    if (checkInfo && checkInfo.ok === false) {
+      void recordFailure({
+        text: ev.text,
+        issues: Array.isArray(checkInfo.issues) ? checkInfo.issues.slice(0, 4) : [],
+      })
+    }
     void recordExperience({
       text: ev.text,
       style: opts.style ?? '',
@@ -692,6 +700,9 @@ async function runDraw(ev, opts = {}) {
       checked: checkInfo ? (checkInfo.ok ? 'pass' : 'fail') : 'skipped',
       scope: ev.scope,
     })
+    // 经验攒够了就提炼一次「经验卡片」（模型调用，后台跑，不阻塞出图）
+    const { shouldDistill, distill } = await import('./drawLearn.js')
+    if (shouldDistill(cfg)) void distill({ cfg })
   } catch { /* 经验库失败不影响出图 */ }
 
   // 体验记账：她也该记得自己刚才画了什么
@@ -1002,7 +1013,7 @@ async function handleInner(raw, opts = {}) {
     const n = Math.max(1, Math.min(3, Number(idea.count) || 1))
     // 2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」。
     // 先让模型当导演写（有画面感的自然语言 + 自己选风格），写不出来再回退题材库。
-    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg, examples: topExamples(cfg?.draw?.experience, 2) })
+    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg, examples: topExamples(cfg?.draw?.experience, 2), negatives: topNegatives(cfg?.draw?.experienceNegatives, 2) })
     void audit('draw.selfIdea', {
       scope: ev.scope,
       by: ai.ok ? 'llm' : 'bank',

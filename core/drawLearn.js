@@ -1,0 +1,171 @@
+/**
+ * 经验「规则提炼」层（2026-12-11 主人：「收集经验，那会学习吗？」→ 按建议做规则提炼）。
+ *
+ * 经验库是例句本：会照例句写，还不会总结规律。这一层每隔 N 条成功经验，
+ * 让模型读一遍经验（+ 失败反例），提炼成可复用的「经验卡片」：
+ *   {name, keywords[], styleWords}
+ * 存进 config.draw.learnedPacks，命中关键词就像提示词包一样加进提示词。
+ *
+ * 约束：
+ *  - 只从给到的例子里提炼，不许编造；
+ *  - 每条 1~4 个关键词（1~8 字），styleWords 30~80 字，必须能直接塞进提示词；
+ *  - 模型没通道/超时/JSON 烂 → 返回 {ok:false}，不影响出图；
+ *  - 卡片数量上限 8，id 由名字生成，重复名字合并（保最新）。
+ */
+import { generate } from '../llm/index.js'
+import { loadConfig, saveConfig } from './infra/config.js'
+import { audit } from './infra/audit.js'
+
+export const MAX_RULES = 8
+
+const SYSTEM = `你是「大肥鱼」的提示词经验提炼器。给你若干条「出图验收通过」的提示词和若干条「验收没过」的反例，请提炼出 2~6 条可复用的写作规则。
+
+输出严格 JSON 数组，不要代码块、不要解释：
+[{"name":"晚上霓虹","keywords":["雨夜","霓虹","夜景"],"desc":"夜景人像的光线写法"}]
+
+要求：
+- keywords 每个 1~4 个，每个 1~8 个字，必须是用户原话里真的会出现的词；
+- styleWords 30~80 字，是能直接拼进中文提示词的具体写法（镜头/光线/材质/构图），不要写「高质量」「写实」这种空泛词；
+- 规则必须能从给的例子里看出来，不许编造；例子不够就少给几条；
+- 同一条规则不要换个名字重复。`
+
+function normRules(raw, max = MAX_RULES) {
+  const list = Array.isArray(raw) ? raw : []
+  const out = []
+  const seen = new Set()
+  for (const item of list) {
+    const name = String(item?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 20)
+    const keywords = (Array.isArray(item?.keywords) ? item.keywords : [])
+      .map((k) => String(k ?? '').replace(/\s+/g, '').trim().slice(0, 8))
+      .filter((k) => k.length >= 1)
+      .slice(0, 4)
+    const styleWords = String(item?.styleWords ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (!name || !keywords.length || styleWords.length < 10) continue
+    const key = keywords[0]
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ name, keywords, styleWords, desc: String(item?.desc ?? '').slice(0, 80) })
+    if (out.length >= max) break
+  }
+  return out
+}
+
+/** 从模型输出里取出 JSON 数组（容忍前后夹字/代码块） */
+export function parseRules(text = '') {
+  let s = String(text ?? '').trim()
+  s = s.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim()
+  const a = s.indexOf('[')
+  const b = s.lastIndexOf(']')
+  if (a < 0 || b <= a) return { ok: false, error: '不是 JSON 数组' }
+  let raw
+  try {
+    raw = JSON.parse(s.slice(a, b + 1))
+  } catch (err) {
+    return { ok: false, error: 'JSON 解析失败' }
+  }
+  const rules = normRules(raw)
+  if (!rules.length) return { ok: false, error: '没有可用规则' }
+  return { ok: true, data: { rules } }
+}
+
+export async function authorRules({ experiences = [], negatives = [], gen = generate, timeoutMs = 20000 } = {}) {
+  const good = (Array.isArray(experiences) ? experiences : [])
+    .map((x) => String(x?.text ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 10)
+  const bad = (Array.isArray(negatives) ? negatives : [])
+    .map((x) => `${String(x?.prompt || x?.text || '').trim()}${Array.isArray(x?.issues) && x.issues.length ? `（问题：${x.issues.join('、')}）` : ''}`)
+    .filter((x) => x.trim())
+    .slice(0, 6)
+  if (good.length < 4) return { ok: false, error: '成功样例太少' }
+  const user = [
+    '【验收通过】',
+    ...good.map((x, i) => `${i + 1}. ${x}`),
+    bad.length ? '【验收没通过】' : '',
+    ...bad.map((x, i) => `${i + 1}. ${x}`),
+  ]
+    .filter(Boolean)
+    .join('\n')
+  try {
+    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, timeoutMs })
+    if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
+    const parsed = parseRules(res.text ?? '')
+    if (!parsed.ok) return { ok: false, error: parsed.error }
+    return { ok: true, data: parsed.data }
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err).slice(0, 160) }
+  }
+}
+
+const idOf = (rule) => 'learn-' + String(rule.name).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-').replace(/^-|-$/g, '').slice(0, 24)
+
+/** 把经验提炼成卡片写进配置（失败不抛） */
+export async function distill({ cfg } = {}) {
+  try {
+    const c = cfg ?? (await loadConfig({ fresh: true }))
+    const d = c?.draw ?? {}
+    const got = await authorRules({
+      experiences: d.experience,
+      negatives: d.experienceNegatives,
+      timeoutMs: Math.max(8000, Number(d.distillTimeoutMs) || 20000),
+    })
+    if (!got.ok) return { ok: false, error: got.error }
+    const prev = Array.isArray(d.learnedPacks) ? d.learnedPacks : []
+    const learned = got.data.rules.map((r) => ({ ...r, id: idOf(r), src: 'learned', enabled: true }))
+    const seen = new Set(learned.map((x) => x.id))
+    const merged = [...learned, ...prev.filter((x) => !seen.has(x.id))].slice(0, MAX_RULES)
+    await saveConfig({ draw: { learnedPacks: merged, lastDistillAt: Date.now() } })
+    void audit('draw.distill', { added: learned.length, total: merged.length, eventClass: 'action' })
+    return { ok: true, data: { rules: learned, total: merged.length } }
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err).slice(0, 160) }
+  }
+}
+
+/** 该不该提炼：开关开 + 经验够数 + 距上次超过 6 小时（避免每张图都调一次模型） */
+export function shouldDistill(cfg) {
+  const d = cfg?.draw ?? {}
+  if (d.learnEnabled === false) return false
+  const n = Array.isArray(d.experience) ? d.experience.length : 0
+  if (n < Math.max(4, Number(d.distillEvery) || 12)) return false
+  const last = Number(d.lastDistillAt) || 0
+  return Date.now() - last > 6 * 3600 * 1000
+}
+
+export function selfTest() {
+  const cases = []
+  const t = (name, fn) => {
+    try {
+      cases.push({ name, pass: Boolean(fn()) })
+    } catch (err) {
+      cases.push({ name, pass: false, error: String(err?.message ?? err).slice(0, 80) })
+    }
+  }
+  t('解析正常 JSON 数组', () => {
+    const r = parseRules('[{"name":"夜景","keywords":["雨夜","霓虹"],"styleWords":"f/1.4 大光圈浅景深，湿地面反光，霓虹在积水里拉出彩条"}]')
+    return r.ok && r.data.rules[0].name === '夜景' && r.data.rules[0].keywords.length === 2
+  })
+  t('容忍前后夹字', () => {
+    const r = parseRules('好的，规则如下：[{"name":"逆光","keywords":["逆光"],"styleWords":"低角度逆光勾出轮廓，镜头光晕轻微，背景过曝一档"}] 以上。')
+    return r.ok && r.data.rules.length === 1
+  })
+  t('坏 JSON 拒绝', () => parseRules('[{"name": 1, ]').ok === false)
+  t('缺 keyword 的规则被丢', () => {
+    const r = parseRules('[{"name":"空","keywords":[],"styleWords":"一段足够长的写法描述在这里"}]')
+    return r.ok === false
+  })
+  t('短 styleWords 被丢', () => parseRules('[{"name":"短","keywords":["x"],"styleWords":"太短"}]').ok === false)
+  t('同关键词去重', () => {
+    const r = parseRules('[{"name":"A","keywords":["雨"],"styleWords":"一段足够长的写法描述在这里呀"},{"name":"B","keywords":["雨"],"styleWords":"另一段足够长的写法描述在这里呀"}]')
+    return r.ok && r.data.rules.length === 1
+  })
+  t('shouldDistill 受开关与数量约束', () => {
+    const base = { experience: Array.from({ length: 12 }, (_, i) => ({ text: `s${i}` })), lastDistillAt: 0 }
+    return shouldDistill({ draw: base }) === true && shouldDistill({ draw: { ...base, learnEnabled: false } }) === false
+  })
+  t('id 稳定且合法', () => {
+    const a = idOf({ name: '夜景 霓虹!' })
+    return /^learn-[a-z0-9\u4e00-\u9fa5-]+$/.test(a) && !a.endsWith('-')
+  })
+  return { ok: cases.every((c) => c.pass), count: cases.length, cases }
+}

@@ -123,6 +123,19 @@ export async function authorPrompts(opts = {}) {
     user.push('下面几句是过去出图后验收通过的写法，只学它的结构和具体度（镜头参数、光线方向、构图），不要照抄内容、不要重复同一个主题：')
     examples.forEach((x, i) => user.push(`${i + 1}. ${x}`))
   }
+  const bad = (Array.isArray(opts.negatives) ? opts.negatives : [])
+    .map((x) => {
+      const p = String(x?.prompt || x?.text || '').trim()
+      if (!p) return ''
+      const issues = Array.isArray(x?.issues) ? x.issues.filter(Boolean).slice(0, 4) : []
+      return `${p}${issues.length ? `（问题：${issues.join('、')}）` : ''}`
+    })
+    .filter(Boolean)
+    .slice(0, 3)
+  if (bad.length) {
+    user.push('下面几句验收没过，别重复同样的写法：')
+    bad.forEach((x, i) => user.push(`${i + 1}. ${x}`))
+  }
   user.push('每条 60~140 字，别写「写实摄影」这类空泛标签堆砌。')
   const userText = user.join('\n')
   // 1) 本地端点优先（配置了才走）

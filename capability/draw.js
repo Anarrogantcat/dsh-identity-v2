@@ -1088,7 +1088,7 @@ async function drawOnce(input = {}) {
   // 命中就补风格词/收尾句/反向词，不命中零成本；模板类（三视图）还会改写张数。
   let skill = { ids: [], names: [], styleWords: '', suffix: '', negative: [], size: '', count: 0 }
   try {
-    skill = resolvePacks(input.text ?? '', d.promptPacks)
+    skill = resolvePacks(input.text ?? '', [...(d.promptPacks ?? []), ...(Array.isArray(d.learnedPacks) ? d.learnedPacks.filter((p) => p && p.enabled !== false) : [])])
     if (skill.ids.length) {
       void audit('draw.skill', {
         ids: skill.ids,

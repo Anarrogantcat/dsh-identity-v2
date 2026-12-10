@@ -570,6 +570,23 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'draw.learnEnabled',
+    group: 'draw',
+    type: 'bool',
+    label: '从出图里学经验',
+    hint: '开（默认）：成功的提示词当少样本、失败的当反例；攒够经验后让模型提炼「经验卡片」，命中关键词自动套用。只存文字，不存图',
+  },
+  {
+    id: 'draw.distillEvery',
+    group: 'draw',
+    type: 'number',
+    label: '每多少条经验提炼一次',
+    hint: '默认 12；经验库攒到这么多条后（且距上次超过 6 小时）才提炼一次，避免频繁调用模型',
+    min: 4,
+    max: 60,
+    int: true,
+  },
+  {
     id: 'draw.workflowBranches',
     group: 'draw',
     type: 'map',

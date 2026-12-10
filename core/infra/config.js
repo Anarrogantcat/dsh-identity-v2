@@ -259,6 +259,15 @@ export const DEFAULTS = Object.freeze({
     selfCheck: true,
     selfCheckRetry: true,
     selfCheckTimeoutMs: 20000,
+    // 出图经验库/规则提炼（2026-12-11）：成功的提示词当少样本，失败的反例当负样本，
+    // 每 distillEvery 条经验提炼一次「经验卡片」写进 learnedPacks（命中关键词自动生效）
+    experience: [],
+    experienceNegatives: [],
+    learnEnabled: true,
+    distillEvery: 12,
+    lastDistillAt: 0,
+    distillTimeoutMs: 20000,
+    learnedPacks: [],
     /**
      * 定妆图（她的脸）：#定妆 会把一张图记到这里，之后「画你 / 画大肥鱼」自动带上它走参考图。
      * 空 = 没定过妆。路径必须是 privacy.fileRoots 允许的根（#定妆 自己会登记）。

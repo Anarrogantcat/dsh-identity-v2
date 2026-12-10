@@ -58,6 +58,48 @@ export async function recordExperience(entry = {}) {
   }
 }
 
+export const MAX_NEGATIVES = 12
+
+/** 纯函数：记一条「验收没过」的写法（提示词 + 问题），同句去重、上限裁剪 */
+export function pushNegative(list, entry = {}, max = MAX_NEGATIVES) {
+  const text = String(entry.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const prompt = String(entry.prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+  if (!text && !prompt) return Array.isArray(list) ? list.slice(0, max) : []
+  const issues = (Array.isArray(entry.issues) ? entry.issues : [entry.issues])
+    .map((x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 6)
+  const cur = Array.isArray(list) ? list : []
+  // 只在对应字段非空时比较：空 prompt 不能把别的条目全判成重复（2026-12-11 实测）
+  const rest = cur.filter((x) => {
+    if (text && String(x?.text ?? '') === text) return false
+    if (prompt && String(x?.prompt ?? '') === prompt) return false
+    return true
+  })
+  return [{ text, prompt, issues, at: now() }, ...rest].slice(0, max)
+}
+
+/** 给导演层用的反例：最近失败写法 + 问题（最多 n 条） */
+export function topNegatives(list, n = 2) {
+  const cur = Array.isArray(list) ? list : []
+  return cur
+    .filter((x) => x && (x.text || x.prompt))
+    .slice(0, n)
+    .map((x) => ({ text: String(x.text ?? ''), prompt: String(x.prompt ?? ''), issues: Array.isArray(x.issues) ? x.issues : [] }))
+}
+
+/** 记一条失败（同 recordExperience，失败不抛） */
+export async function recordFailure(entry = {}) {
+  try {
+    const cfg = await loadConfig({ fresh: true })
+    const next = pushNegative(cfg?.draw?.experienceNegatives, entry)
+    await saveConfig({ draw: { experienceNegatives: next } })
+    return { ok: true, size: next.length }
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
+  }
+}
+
 export function selfTest() {
   const cases = []
   const t = (name, fn) => {
@@ -90,5 +132,24 @@ export function selfTest() {
     return picked.includes('A') && picked.includes('C') && !picked.includes('B')
   })
   t('rating 非法值被清成空', () => pushEntry([], { text: 'X', rating: 'meh' })[0].rating === '')
+  t('反例入库存问题且去重', () => {
+    const a = pushNegative([], { text: '糊的句子', issues: ['糊'] })
+    const b = pushNegative(a, { text: '糊的句子', issues: ['更糊'] })
+    return b.length === 1 && b[0].issues[0] === '更糊'
+  })
+  t('反例保留 prompt 原文', () => {
+    const a = pushNegative([], { text: '短句', prompt: '一段很长的最终提示词' })
+    return a[0].prompt.includes('最终提示词')
+  })
+  t('topNegatives 只取前 n 条', () => {
+    let l = []
+    for (let i = 0; i < 5; i++) l = pushNegative(l, { text: `坏${i}` })
+    return topNegatives(l, 2).length === 2
+  })
+  t('反例超上限裁旧', () => {
+    let l = []
+    for (let i = 0; i < MAX_NEGATIVES + 3; i++) l = pushNegative(l, { text: `坏句${i}` })
+    return l.length === MAX_NEGATIVES && l[0].text === `坏句${MAX_NEGATIVES + 2}`
+  })
   return { ok: cases.every((c) => c.pass), count: cases.length, cases }
 }
