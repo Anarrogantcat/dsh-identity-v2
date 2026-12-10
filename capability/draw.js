@@ -1201,6 +1201,9 @@ async function drawOnce(input = {}) {
     skill.suffix,
   ].filter(Boolean).join('，')
 
+  // 脸随机：同一 seed 同一张脸、换 seed 换脸（2026-12-11 主人问「能保证随机性吗」）
+  // 之前 seed 在 compose 之后才算，faceVariation 拿到 undefined → 每张都是同一张脸（实测 3 连抽同脸）
+  const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
   const built = compose({
     // 尺寸副词（1K/2560x1440/16:9）只给 pickCanvas 用，不进正向提示词
     // 动漫快档（Turbo Anime）：模板是写实口径的 fast，正向必须显式给二次元收尾词，
@@ -1222,6 +1225,7 @@ async function drawOnce(input = {}) {
     // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景；
     // 非人物主体（猫/风景/静物）也不注入脸——2026-12-10 22:5x 实测「雨后的书店和橘猫」
     // 被注入了人脸词，结果硬加了一个女孩进来。
+    seed,
     faceVary: !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her') && !respectUserPrompt(text, cfg),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
@@ -1298,8 +1302,6 @@ async function drawOnce(input = {}) {
       data: { prompt: built.data.prompt, canvas },
     }
   }
-
-  const seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : randomSeed()
 
   // 画布：二采会先在"一半画布"上采、再由 Steppe 2× 放大回来（减半由
   // capability/workflow.js 的 applyTwoStage 做，只在一处减半，避免叠两次）。
