@@ -125,6 +125,18 @@ export const REGISTERED_EVENTS = Object.freeze({
   'draw.fail': 'decision',
   'draw.blocked': 'decision',
   'draw.loraDrop': 'decision',
+  // 2026-12-11：以下事件一直在写、但没登记，被静默丢弃（复盘时查不到）
+  'draw.prompt': 'decision',
+  'draw.author': 'decision',
+  'draw.check': 'decision',
+  'draw.selfIdea': 'decision',
+  'draw.skill': 'decision',
+  'draw.autoLora': 'decision',
+  'draw.retry': 'decision',
+  'draw.dropped': 'decision',
+  'draw.queued': 'noise',
+  'draw.heal': 'decision',
+  'experience.record': 'decision',
   'llm.call': 'decision',
   // 她调工具（联网/看图/记账/画图…）每次一条：成功失败都留，失败原因要能查。
   // 以前一条都没有，22:59 联网失败只能靠她的话猜。

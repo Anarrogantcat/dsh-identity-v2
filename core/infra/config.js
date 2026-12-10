@@ -532,6 +532,8 @@ export const DEFAULTS = Object.freeze({
     autoLoraMax: 3,
     // 去塑料感（2026-12-11）：真人/画她时自动补「未修图肤质」正向词；不想要就设 false
     skinRealism: true,
+    // 用户写得够细时别再随机补脸（原话优先）；false = 每条都补脸
+    respectUserPrompt: true,
     // ComfyUI 挂了/没起时的自愈命令（如 "python main.py --listen"）；留空=只重试不拉起
     comfyStartCmd: '',
     // 提示词技能包（2026-12-10）：面板「技能」页可开关/改触发词；内置包在 capability/promptPacks.js

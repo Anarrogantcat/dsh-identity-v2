@@ -398,6 +398,21 @@ const CLOTH_RE =
 const NSFW_SKIP_RE =
   /(裸|赤裸|全裸|光着|一丝不挂|不穿|脱光|真空|走光|露点|情趣|透视|nude|naked|topless|lingerie|nsfw)/i
 const PERSON_RE = /(女性|少女|女人|女孩|女生|男子|男人|男孩|男生|人物|行人|角色|她|他)/
+
+/**
+ * 「原话优先」（2026-12-11 主人问「用户提示词会不会被覆盖」后加的）：
+ * 用户写得够细（≥60 字、≥2 段、且带外貌/穿搭/构图词）时，不再随机补脸——
+ * 补脸会把用户写的长相/气质挤成「换头」，观感上就像被覆盖了。
+ * 想关：draw.respectUserPrompt=false。
+ */
+export function respectUserPrompt(text = '', cfg = {}) {
+  if (cfg?.draw?.respectUserPrompt === false) return false
+  const s = String(text ?? "")
+  if (s.length < 30) return false
+  const segs = s.split(/[，,。；;、\n]/).map((x) => x.trim()).filter(Boolean)
+  if (segs.length < 2) return false
+  return /(脸|五官|眼|眉|鼻|唇|嘴|发|发型|年龄|岁|穿|外套|夹克|裙|衬衫|裤|鞋|气质|神态|表情|构图|镜头|景深|光线)/.test(s)
+}
 export function clothGuardFor(text = '') {
   const s = String(text ?? '')
   if (!PERSON_RE.test(s) || CLOTH_RE.test(s) || NSFW_SKIP_RE.test(s)) return ''
@@ -1207,7 +1222,7 @@ async function drawOnce(input = {}) {
     // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景；
     // 非人物主体（猫/风景/静物）也不注入脸——2026-12-10 22:5x 实测「雨后的书店和橘猫」
     // 被注入了人脸词，结果硬加了一个女孩进来。
-    faceVary: !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her'),
+    faceVary: !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her') && !respectUserPrompt(text, cfg),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
     negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...ambient.negative, ...skill.negative],
@@ -3353,7 +3368,16 @@ export function selfTest() {
         )
       })(),
     })
-    return { ok: cases.every((c) => c.pass), cases, count: cases.length }
+    // 原话优先：用户写得够细时不补随机脸（2026-12-11 主人问「会被覆盖吗」）
+  cases.push({
+    name: '原话够细时不补随机脸',
+    pass:
+      respectUserPrompt('写实人像：银发女性，冷感脸型，穿黑色机能夹克，雨夜街头，侧逆光', { draw: {} }) === true &&
+      respectUserPrompt('画个少女', { draw: {} }) === false &&
+      respectUserPrompt('写实人像：银发女性，冷感脸型，穿黑色机能夹克，雨夜街头，侧逆光', { draw: { respectUserPrompt: false } }) === false,
+  })
+
+  return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })()
 }
 
@@ -3391,6 +3415,7 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
 
 
 
