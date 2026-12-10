@@ -1,0 +1,106 @@
+/**
+ * 「她自己写提示词」的导演层（2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」）。
+ *
+ * 以前 pickIdea 是**拼词**：从题材库挑一条模板 + 风格库拼一句。字数是够了，但味道是固定的，
+ * 也不会顺着聊天上下文换构图。真人/别的 agent 的做法都是：让模型当导演写一小段自然语言，
+ * 再交给画图模型 —— 这里就补这一层。
+ *
+ * 约束：
+ *  - 只输出 JSON：{style, prompts[]}，不夹解说；
+ *  - 每条 prompt 是「一段自然语言」，写主体/场景/动作/光线/镜头/季节/材质，
+ *    不写「生成一张/2K/分辨率」这类指令词，不写负面词（K2 cfg=1 负向无效）；
+ *  - 多条之间场景/时间/角度必须不同，不能换皮同一张；
+ *  - 模型写不出来（没通道/超时/JSON 烂）时返回 {ok:false}，调用方回退题材库，绝不阻塞画图。
+ */
+import { generate } from '../llm/index.js'
+
+export const DIRECTOR_SYSTEM = `你是「大肥鱼」的出图导演。根据用户的一句话，写 1 到 4 条**可以直接交给绘画模型**的中文自然语言提示词。
+输出严格 JSON，不要代码块、不要解释：
+{"style":"写实摄影|日系胶片|动漫插画|水彩手绘|电影感|国风国潮|赛博朋克","prompts":["…"]}
+
+每条提示词 60~140 字，必须写清：主体（谁/什么、外貌与穿着）、场景（哪里、季节/天气/时间）、动作神态、光线、镜头与构图（远景/中景/特写、景深、留白）；
+可以带一点故事感，但不要写成小说。不要出现「生成一张」「2K」「分辨率」「壁纸」「提示词」这些指令词；不要写「不要/避免/负面」类词。
+多条之间必须换场景、换时间或换镜头，不要只换形容词。用户没给内容时，你自己想一个具体、有画面感的主题。`
+
+const STYLE_NAMES = ['写实摄影', '日系胶片', '动漫插画', '水彩手绘', '电影感', '国风国潮', '赛博朋克']
+
+export function parseDirector(text = '') {
+  let s = String(text ?? '').trim()
+  s = s.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim()
+  const start = s.indexOf('{')
+  const end = s.lastIndexOf('}')
+  if (start < 0 || end <= start) return { ok: false, error: '不是 JSON' }
+  let obj
+  try {
+    obj = JSON.parse(s.slice(start, end + 1))
+  } catch {
+    return { ok: false, error: 'JSON 解析失败' }
+  }
+  const raw = Array.isArray(obj?.prompts) ? obj.prompts : []
+  const seen = new Set()
+  const prompts = []
+  for (const p of raw) {
+    const t = String(p ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (t.length < 12 || t.length > 240) continue
+    if (seen.has(t)) continue
+    seen.add(t)
+    prompts.push(t)
+  }
+  if (!prompts.length) return { ok: false, error: '没有可用的 prompt' }
+  const style = STYLE_NAMES.includes(String(obj?.style ?? '')) ? String(obj.style) : ''
+  return { ok: true, data: { style, prompts } }
+}
+
+/**
+ * 让模型写提示词。
+ * @returns {Promise<{ok:boolean, data?:{style:string,prompts:string[]}, error?:string}>}
+ */
+export async function authorPrompts(opts = {}) {
+  const text = String(opts.text ?? '').trim()
+  const count = Math.max(1, Math.min(4, Number(opts.count) || 1))
+  const style = String(opts.style ?? '').trim()
+  const gen = typeof opts.generate === 'function' ? opts.generate : generate
+  const user = [
+    `用户原话：${text || '（没写具体内容，你自己想）'}`,
+    `要 ${count} 张，每条 prompt 对应一张。`,
+    style ? `风格倾向：${style}（可以微调，但别跑太远）。` : '风格你自己选一个最合适的。',
+    '用户没写主体/场景时，你自己想一个具体、有画面感的主题；用户写了主体就沿用，只补场景、光线、镜头。',
+  ].join('\n')
+  try {
+    const res = await gen({
+      system: DIRECTOR_SYSTEM,
+      user,
+      cfg: opts.cfg ?? undefined,
+      ev: { scene: 'draw' },
+      timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,
+    })
+    if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
+    const parsed = parseDirector(res.text ?? '')
+    if (!parsed.ok) return { ok: false, error: parsed.error }
+    return { ok: true, data: { style: parsed.data.style, prompts: parsed.data.prompts.slice(0, count) } }
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err) }
+  }
+}
+
+export function selfTest() {
+  const cases = []
+  cases.push({
+    name: '解析正常 JSON（去重、过滤太短）',
+    pass: (() => {
+      const r = parseDirector('{"style":"日系胶片","prompts":["一位少女走在秋天的街道上，路边有行人，午后逆光","一位少女走在秋天的街道上，路边有行人，午后逆光","太短"]}')
+      return r.ok && r.data.prompts.length === 1 && r.data.style === '日系胶片'
+    })(),
+  })
+  cases.push({
+    name: '带代码块也能解析',
+    pass: (() => {
+      const r = parseDirector('```json\n{"style":"写实摄影","prompts":["雨夜便利店门口，一位撑伞的女性回头看向镜头，霓虹反光"]}\n```')
+      return r.ok && r.data.prompts.length === 1
+    })(),
+  })
+  cases.push({ name: '烂输出返回失败', pass: parseDirector('我不会写').ok === false })
+  return { ok: cases.every((c) => c.pass), count: cases.length, cases }
+}

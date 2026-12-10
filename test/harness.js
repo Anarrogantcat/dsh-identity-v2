@@ -2127,6 +2127,9 @@ export async function stage13Test() {
     const ideasMod = await import('../core/drawIdeas.js')
     const ideaChecks = ideasMod.selfTest()
     all = line(ideaChecks.ok, `自画点子库 ${ideaChecks.count} 条自检`) && all
+    const dirMod = await import('../core/drawDirector.js')
+    const dirChecks = dirMod.selfTest()
+    all = line(dirChecks.ok, `出图导演 ${dirChecks.count} 条自检`) && all
     const proMod = await import('../core/proactive.js')
     const proChecks = proMod.selfTest()
     all = line(proChecks.ok, `主动开口 ${proChecks.count} 条自检`) && all

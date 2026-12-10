@@ -67,6 +67,7 @@ import * as commands from './commands.js'
 import * as vitality from './vitality.js'
 import { isDrawRequest, lockIntent } from './intent.js'
 import { pickIdea } from './drawIdeas.js'
+import { authorPrompts } from './drawDirector.js'
 import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
@@ -339,8 +340,37 @@ async function replyDrawInBackground(ev, opts = {}) {
     }
   }
   const task = (async () => {
+    // 2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」。
+    // 导演层放在**后台任务**里跑：先把「我去画」回出去，不让人等模型写词；
+    // 写不出来就回退作者给的 fallback（题材库/原话），绝不阻塞画图。
+    let prompts = opts.prompts
+    let fallbackText = ev.text
+    if (!prompts && opts.author && typeof opts.author === 'object') {
+      const ai = await authorPrompts({
+        text: String(opts.author.text ?? ev.text ?? ''),
+        count,
+        style: opts.author.style,
+        cfg: opts.cfg,
+      })
+      if (ai.ok) prompts = ai.data.prompts
+      if (opts.author.fallback) fallbackText = opts.author.fallback
+      void audit('draw.author', {
+        scope: ev.scope,
+        by: ai.ok ? 'llm' : 'bank',
+        style: String(ai.ok ? ai.data.style : opts.author.style ?? '').slice(0, 40),
+        count,
+        error: ai.ok ? '' : String(ai.error ?? '').slice(0, 80),
+        eventClass: 'decision',
+      })
+    }
     for (let i = 0; i < count; i += 1) {
-      const out = await runDraw(ev, {
+      // 一次多张：导演层给了每张自己的 prompt 就用它的；否则沿用原话/题材库，由 splitMultiDraw 拆
+      const perEv = prompts?.[i]
+        ? { ...ev, text: prompts[i] }
+        : fallbackText !== ev.text
+          ? { ...ev, text: fallbackText }
+          : ev
+      const out = await runDraw(perEv, {
         cfg: opts.cfg,
         at: opts.at,
         target: opts.target,
@@ -839,16 +869,29 @@ async function handleInner(raw, opts = {}) {
   //       打游戏时会被排队层 busyguard 拦掉，这里不重复判断。
   if (ev.selfDraw === true) {
     const idea = pickIdea('')
-    void audit('draw.selfIdea', { scope: ev.scope, style: idea.style, subject: idea.subject, why: idea.why })
+    const n = Math.max(1, Math.min(3, Number(idea.count) || 1))
+    // 2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」。
+    // 先让模型当导演写（有画面感的自然语言 + 自己选风格），写不出来再回退题材库。
+    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg })
+    void audit('draw.selfIdea', {
+      scope: ev.scope,
+      by: ai.ok ? 'llm' : 'bank',
+      style: ai.ok ? ai.data.style || idea.style : idea.style,
+      subject: idea.subject,
+      why: idea.why,
+      error: ai.ok ? '' : ai.error,
+    })
+    const prompts = ai.ok ? ai.data.prompts : null
     return replyDrawInBackground(
-      { ...ev, text: idea.text },
+      { ...ev, text: prompts ? prompts[0] : idea.text },
       {
         cfg,
         at,
         target: idea.target === 'her' ? 'her' : undefined,
         draw: opts.draw ?? impl.draw,
         deliver: opts.deliver,
-        count: idea.count,
+        count: n,
+        prompts: prompts ?? undefined,
       },
     )
   }
@@ -932,18 +975,24 @@ async function handleInner(raw, opts = {}) {
       //   说了主体（「画一张赛博朋克少女」）→ 沿用主体，只补风格/场景/尺寸。
       // 不再反问「1K 还是 2K」。写了尺寸/档位的照样用主人给的。
       const idea = spec ? null : pickIdea(ev.text)
-      if (idea) {
-        void audit('draw.selfIdea', { scope: ev.scope, style: idea.style, subject: idea.subject, why: idea.why })
-      }
+      // 2026-12-10（主人：「想不出高质量的自然语言提示词、风格还很固定」）：
+      //   短句（<80 字）交给导演层在**后台**写自然语言提示词 + 选风格；写不出来回退题材库。
+      //   已经写得很长的提示词不重写，避免把主人的具体设定揉掉。
+      const plain = String(ev.text ?? '').replace(/\s/g, '')
+      const wantAuthor = plain.length < 80
+      const count = countOf(ev.text) || idea?.count || 1
       // v12 §8.4：25 秒说的是「回一句话」的预算，画一张图要几十秒。
       // 先回一句「我去画」，图转到后台画完再发 —— 不许把整条回复卡在生图上。
-      return replyDrawInBackground(idea ? { ...ev, text: idea.text } : ev, {
+      return replyDrawInBackground(idea && !wantAuthor ? { ...ev, text: idea.text } : ev, {
         cfg,
         at,
         target: idea ? (idea.target === 'her' ? 'her' : d.data.target) : d.data.target,
         draw: opts.draw ?? impl.draw,
         deliver: opts.deliver,
-        count: countOf(ev.text) || idea?.count,
+        count: wantAuthor ? Math.max(1, Math.min(3, count)) : count,
+        author: wantAuthor
+          ? { text: ev.text, style: idea?.style, fallback: idea?.text ?? ev.text }
+          : undefined,
       })
     }
   }
@@ -1599,6 +1648,7 @@ export async function health() {
     },
   }
 }
+
 
 
 
