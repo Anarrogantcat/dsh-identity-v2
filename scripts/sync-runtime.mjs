@@ -3,7 +3,7 @@
 // 却忘了发 intent.js，结果副本里 mind.js 引用了不存在的导出 → 插件 boot 直接失败（插件不工作）。
 // 现在一律按 git 跟踪清单整体覆盖，少一个文件就会在 verify 阶段报出来。
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -27,6 +27,8 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: '
   .filter(Boolean)
   // 运行时快照目录是本仓库里的一份拷贝，不该再往外发
   .filter((f) => !f.startsWith('runtime/'))
+  // 运行时缓存（表情包 storages/stickers 等）不进副本：2026-12-10 实测每份副本多背 180MB
+  .filter((f) => !f.startsWith('storages/'))
 
 let copied = 0
 const missing = []
@@ -47,6 +49,9 @@ for (const target of targets) {
     copyFileSync(src, dst)
     copied++
   }
+  // 历史副本里遗留的运行时缓存（storages/）清掉，避免 4 份 ×180MB 的重复占用
+  const cache = path.join(target, 'storages')
+  if (existsSync(cache)) rmSync(cache, { recursive: true, force: true })
 }
 
 // 发完再自检一遍：副本里核心模块必须能解析，且 mind.js 引用的导出都得在
