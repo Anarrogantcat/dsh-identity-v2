@@ -1185,8 +1185,10 @@ async function drawOnce(input = {}) {
       [...(d.guardWords ?? []), ...detailBoostWords(String(input.text ?? ''))],
       String(input.text ?? ''),
     ).filter((w) => !(sceneMode.on && /(皮肤|妆|眼|唇|脸)/.test(String(w)))),
-    // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景
-    faceVary: !sceneMode.on && !ambient.on,
+    // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景；
+    // 非人物主体（猫/风景/静物）也不注入脸——2026-12-10 22:5x 实测「雨后的书店和橘猫」
+    // 被注入了人脸词，结果硬加了一个女孩进来。
+    faceVary: !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her'),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
     negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...ambient.negative, ...skill.negative],
