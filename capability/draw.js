@@ -1123,7 +1123,14 @@ async function drawOnce(input = {}) {
   }
 
   // 3 画布：显式指定 > 提示词里的 2K/1K/构图 > 配置长边（默认 2K）
-  const canvas = pickCanvas(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
+  let canvas = pickCanvas(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
+  // 大场景/远景没写比例时，别掉进默认竖图（2026-12-10 主人问「没有自动画布？」）：
+  // 命中远景模式且没有任何横/竖/方/特写/比例线索 → 自动 16:9 横图
+  if (sceneMode.on && /默认竖图/.test(String(canvas.why))) {
+    const le = Math.max(canvas.width, canvas.height)
+    const h = Math.round(le / 16 * 9)
+    canvas = { width: le, height: h, why: '大场景自动横图' }
+  }
 
   // 4 工作流：显式模板 / 配置模板 / 分支文件，三种来源都要过节点白名单。
   // 「手写模板」尤其不能成为绕过校验的后门 —— 那正是别人塞自定义节点的路径。
@@ -2347,6 +2354,35 @@ export function selfTest() {
       name: '非远景仍走单人居中 + 保留身材条',
       pass: /居中主体/.test(portraitCaptured?.prompt ?? '') && (portraitCaptured?.loras ?? []).some((l) => /breast_size|bodyFIT/.test(String(l?.name ?? ''))),
       got: portraitCaptured?.prompt,
+    })
+    // 自动画布（2026-12-10 主人问「没有自动画布？」）：远景没写比例/壁纸时自动 16:9，
+    // 但用户显式说了竖/特写就尊重用户。
+    const sceneNoRatio = await draw({
+      text: '广角大远景，一片浩瀚沙漠中半埋着巨大的机械头骨，留白充足',
+      cfg: cfgScene,
+      workflow: ({ prompt }) => ({ prompt }),
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    const sceneCanvas = sceneNoRatio.data?.canvas
+    cases.push({
+      name: '远景没写比例时自动 16:9 横图',
+      pass: sceneCanvas?.why === '大场景自动横图' && Math.abs(sceneCanvas.width / sceneCanvas.height - 16 / 9) < 0.02,
+      got: JSON.stringify(sceneCanvas),
+    })
+    const sceneVertical = await draw({
+      text: '广角大远景手机壁纸，一片浩瀚沙漠中半埋着巨大的机械头骨',
+      cfg: cfgScene,
+      workflow: ({ prompt }) => ({ prompt }),
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({
+      name: '远景但用户说了手机壁纸 → 保持竖图（用户优先）',
+      pass: sceneVertical.data?.canvas?.height > sceneVertical.data?.canvas?.width,
+      got: JSON.stringify(sceneVertical.data?.canvas),
     })
 
     // 排队层拒绝
