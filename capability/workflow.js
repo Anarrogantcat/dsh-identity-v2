@@ -95,6 +95,8 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'SteppeLoadTranslator', 'SteppeMeasureHFF',
   // 精修 / 调色类（历史模板里出现过，装了就可能被模板引用）
   'Krea2T-Enhancer-Advanced', 'ModelSamplingAuraFlow', 'ColorMatch', 'UltimateSDUpscale',
+  // Z-Image Turbo：负向用 ConditioningZeroOut（cfg=1 下不需要负向文本）
+  'ConditioningZeroOut',
 ])
 
 /** 反查：class_type → 角色名 */

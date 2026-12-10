@@ -198,6 +198,9 @@ export const BRANCH_FILES = Object.freeze({
   depth: 'assets/comfyui/krea2_master_depth.json',
   // 2026-12-10 姿势控制：真图 → DWPreprocessor 抠骨架 → Krea2 Ostris Edit + openpose controlnet
   pose: 'assets/comfyui/krea2_pose.json',
+  // 2026-12-11 Z-Image Turbo（第三引擎试装）：Qwen3-4B 文本编码 + Flux AE + 8 步 res_multistep，
+  // 6B 底模 int8 5.8GB；中文文字与出图速度是它的强项，接成独立分支便于按次/按配置切换。
+  zimage: 'assets/comfyui/z_image_turbo.json',
 })
 
 /**
@@ -755,12 +758,22 @@ export async function loadWorkflow(input, cfg) {
       builder: createBuilder(clean, {
         negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
         filenamePrefix: d.filenamePrefix,
-        modelFile: branch === 'anime' ? d.animeBaseModel : d.baseModel,
+        // Z-Image 自己的底模/VAE 都写在模板里：Krea2 的 baseModel/vaeName 不能覆盖过去，
+        // 否则「Krea2 模型 + z-image 文本编码」直接报 conditioning 维度不匹配。
+        modelFile:
+          branch === 'zimage'
+            ? undefined
+            : branch === 'anime'
+              ? d.animeBaseModel
+              : d.baseModel,
         // krea2 系（Qwen-Image 架构）只认 qwen_image_vae 系；换错架构不是报错是画面全崩，
         // 所以这里只放实测过能解码的名单，配置里写别的就静默回落默认。
-        vaeName: KREA2_VAE_WHITELIST.includes(String(d.vaeName ?? ''))
-          ? d.vaeName
-          : 'qwen_image_vae.safetensors',
+        vaeName:
+          branch === 'zimage'
+            ? undefined
+            : KREA2_VAE_WHITELIST.includes(String(d.vaeName ?? ''))
+              ? d.vaeName
+              : 'qwen_image_vae.safetensors',
       }),
     }
   } catch (err) {
@@ -1276,7 +1289,7 @@ async function drawOnce(input = {}) {
     input.twoStage !== undefined
       ? Boolean(input.twoStage)
       : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
-  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene'].includes(String(resolved.branch || input.branch || ''))
+  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene', 'zimage'].includes(String(resolved.branch || input.branch || ''))
   const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
   if (twoStageAsk) {
