@@ -516,13 +516,9 @@ export const DEFAULTS = Object.freeze({
       characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
       // 提示词自动补的 LoRA 抢额度时，让最低价值的默认先走
       autoReplaces: ['photoreal_epoch_10e9.safetensors'],
-      // 永久禁用（不随模板/旧库回流）。2026-12-11 塑料感 A/B 把三条风格/身材条移出默认并禁用；
-      // Detailer 不再禁用（上面默认组里用它试哑光细节）。
-      banned: [
-        'krea2-Cc-天魔-身材.safetensors',
-        'krea2-Cc风情万种-风格.safetensors',
-        'breast_size_v2_krea2_loraholic.safetensors',
-      ],
+      // 2026-12-11 01:2x 主人问「天魔/风情万种呢？」：这两条不删、也不默认带，
+      // 改走关键词自动挂（见 loraRules 两条新规则），需要时一句话就上。
+      banned: [],
       // 只在 NSFW 开关打开时追加
       nsfw: [],
     },
@@ -537,7 +533,11 @@ export const DEFAULTS = Object.freeze({
     loraRules: [
     { when: '国风|古风|水墨|汉服|山水|国潮|宋制|唐制|旗袍', lora: 'Krea2_Anything2RealCharacters-V3.safetensors', strength: 0.8 },
       { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },
-      { when: '体态|身材|身段', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
+      { when: '体态|身材|身段|曲线', lora: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.3 },
+      // 2026-12-11 主人问「天魔/风情万种呢？」：这两条 K2 头部队列条不进默认，改按说法挂
+      { when: '天魔|御姐|成熟|大姐姐', lora: 'krea2-Cc-天魔-身材.safetensors', strength: 0.4 },
+      { when: '风情万种|魅惑|妖娆|写真|氛围感', lora: 'krea2-Cc风情万种-风格.safetensors', strength: 0.6 },
+      { when: '神秘|网纹|暗调|幽暗', lora: 'MysticXXX_KREA2_v4.safetensors', strength: 0.6 },
       { when: '臀|屁股', lora: 'ass_v2_krea2_loraholic.safetensors', strength: 0.4 },
       { when: '胸围|大胸|胸部尺寸', lora: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.3 },
       // 风格类（2026-12-08 晚补）：说到才挂，不进默认组 —— 默认组只留写实那几条。
