@@ -11,6 +11,7 @@
 
 import { loadConfig } from './infra/config.js'
 import { audit } from './infra/audit.js'
+import { capsOf } from './outbound.js'
 
 /** scope -> { lastEventAt, lastFireAt } */
 const state = new Map()
@@ -208,7 +209,10 @@ export function startProactive({ onFire, getCfg = null, windowOf = null, logger 
         const gid = scope.slice('group:'.length)
         noteFired(scope, Date.now())
         const st = state.get(scope) ?? null
-        const draw = selfDrawWanted({ cfg, st, now: Date.now(), rng })
+        let draw = selfDrawWanted({ cfg, st, now: Date.now(), rng })
+        // 2026-12-11：群通道没图权限就别画——画了也只回「（这边发不了图）」，纯刷屏
+        const caps = capsOf({ channel: 'qq-group' })
+        if (draw.ok && caps.images === false) draw = { ok: false, reason: 'channel-no-image' }
         void audit('proactive.fire', { scope, eventClass: 'decision', selfDraw: draw.ok, drawWhy: draw.reason })
         try {
           await onFire({

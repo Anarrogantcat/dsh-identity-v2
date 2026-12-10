@@ -438,6 +438,8 @@ async function replyDrawInBackground(ev, opts = {}) {
   const quickPool = count > 1
     ? [`行，${count} 张，本鱼慢慢画。`, `${count} 张是吧，画着。`, `哼，${count} 张，捯饬起来了。`]
     : ['好，本鱼去画。', '行，这就画。', '画着，等本鱼一会儿。']
+  // 2026-12-11 主人嫌「突然来一句好，本鱼去画」莫名其妙：自画（announce:false）不预告，画完直接发图。
+  if (opts.announce === false) return { ok: true, data: null }
   const quick = makeReply({ text: quickPool[Math.floor(Math.random() * quickPool.length)] })
   return { ok: true, data: quick.ok ? quick.data : null }
 }
@@ -1042,6 +1044,7 @@ async function handleInner(raw, opts = {}) {
         count: n,
         style: ai.ok ? ai.data.style || idea.style : idea.style,
         prompts: prompts ?? undefined,
+        announce: false,
       },
     )
   }
