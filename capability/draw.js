@@ -28,7 +28,7 @@ import path from 'node:path'
 import { mkdir, mkdtemp, writeFile, copyFile, stat, rm, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
-import { compose } from './prompt.js'
+import { compose, stripCommand } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
@@ -371,7 +371,7 @@ export const CINEMATIC_NEGATIVE = [
  */
 export function singleSubjectOf(text = '') {
   const s = String(text ?? '')
-  const multi = /(双人|两人|两个人|三个人|多人|一群|合影|她们|她们俩)/.test(s)
+  const multi = /(双人|两人|两个人|三个人|多人|一群|合影|她们|她们俩|行人|路人|人群|众人|游客|几位|情侣)/.test(s)
   const single = /(一位|单人|一个人|只有一人|独自|孤身)/.test(s)
   const on = single && !multi
   return {
@@ -380,6 +380,37 @@ export function singleSubjectOf(text = '') {
     negative: on
       ? ['two people', 'multiple women', 'twin sisters', 'cloned face', 'duplicate person', 'extra person', 'crowd']
       : [],
+  }
+}
+
+/**
+ * 「没写穿什么」兜底（2026-12-10 22:5x 主人实测「一位女性在路边走」出成裸体）：
+ * 只写人物/场景没写衣服时，Krea2 底模会默认裸体；补一句「衣着完整」把群聊/壁纸场景的默认拉回穿衣服。
+ * 写了任何服饰词就不插手（用户要什么穿什么）。
+ */
+const CLOTH_RE =
+  /(衣|裙|裤|外套|夹克|衬衫|制服|旗袍|风衣|卫衣|T恤|毛衣|西服|西装|短裤|长裤|牛仔|背心|吊带|内衣|胸衣|泳装|比基尼|丝袜|袜|鞋|靴|帽|围巾|披风|斗篷|盔甲|护甲|战甲|古装|汉服|和服|JK|Dress)/i
+const PERSON_RE = /(女性|少女|女人|女孩|女生|男子|男人|男孩|男生|人物|行人|角色|她|他)/
+export function clothGuardFor(text = '') {
+  const s = String(text ?? '')
+  if (!PERSON_RE.test(s) || CLOTH_RE.test(s)) return ''
+  return '穿着白色针织衫和米色长裤，日常休闲装，衣物完整覆盖身体'
+}
+
+/**
+ * 「街景/生活场景」判定（2026-12-10 22:3x 主人实测「在路边走、伴有行人、秋天」被画成大头特写）：
+ * 有环境、有别的行人时，人物必须全身入镜、和街道同比例，不能继续套「单人构图/居中主体/面部细节」。
+ * 也不注入 faceVariation（那组「熟女…大眼…淡妆」会把中景拉回特写）。
+ */
+export function ambientSceneOf(text = '') {
+  const s = String(text ?? '')
+  const sceneWord = /(街|路边|路上|行走|走|行人|街头|城市|都市|公园|河边|海边|秋|夏|冬|春|傍晚|清晨|夜景|wallpaper|壁纸)/i.test(s)
+  const person = /(女性|少女|女人|女孩|男子|男人|男孩|人物|行人)/.test(s)
+  const on = sceneWord && person
+  return {
+    on,
+    positive: on ? '全景构图，人物从头到脚完整入镜、身高占画面一半以下、位于画面偏侧，街道与建筑占画面大部分，背景有其他行人和车辆，自然行走动作，街景纵深，自然光/季节光，生活气息' : '',
+    negative: on ? ['close-up portrait', 'headshot', 'large face'] : [],
   }
 }
 
@@ -1097,16 +1128,24 @@ async function drawOnce(input = {}) {
   // 「一个人就画一个人」（2026-12-09 00:2x）：没写双人/多人、但写了「一位/单人/一个人」时，
   // K2 与 MOSS 共用同一套正向约束 + 反多人负向。
   const single = singleSubjectOf(text)
-  const singleSubjectGuard = single.on && !sceneMode.on
+  const ambient = ambientSceneOf(text)
+  const singleSubjectGuard = single.on && !sceneMode.on && !ambient.on
   const singleSubjectNegative = single.on && !sceneMode.on ? single.negative : sceneMode.negative
 
   // 「出片 / 电影感」：一句描述进来，按八段补全没说过的部分（构图/光/质感/镜头/调色/收尾）
   const cin = cinematicPlan(text, d)
-  const posBase = stripSizeTokens(char.data.prompt)
+  // 画自己的提示词里常带着「大肥鱼/画一张」这类指令词，留着会把画风带偏（2026-12-10 主人实测）
+  const selfText =
+    char.data.subject === 'her'
+      ? String(char.data.prompt ?? '').replace(/^(?:请|帮我|给我)?\s*(?:大肥鱼|鲸鱼娘|本鱼)[，,、\s]*/u, '')
+      : ''
+  const posBase = stripSizeTokens(selfText ? stripCommand(selfText).text || char.data.prompt : char.data.prompt).replace(/^[，,、\\s的]+|[，,、\\s的]+$/g, '')
   const posText = [
     cin.on ? `${posBase}，${cin.extra.join('，')}` : posBase,
     singleSubjectGuard ? single.positive : '',
     sceneMode.positive,
+    ambient.positive,
+    clothGuardFor(text),
     skill.suffix,
   ].filter(Boolean).join('，')
 
@@ -1124,10 +1163,10 @@ async function drawOnce(input = {}) {
       String(input.text ?? ''),
     ).filter((w) => !(sceneMode.on && /(皮肤|妆|眼|唇|脸)/.test(String(w)))),
     // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景
-    faceVary: !sceneMode.on,
+    faceVary: !sceneMode.on && !ambient.on,
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
-    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...skill.negative],
+    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...ambient.negative, ...skill.negative],
     maxTokens: Number(d.maxTokens) || undefined,
     // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开；
     // 大场景/远景里「单人构图/人物完整可见」会把远景拉回人像，整组关掉（2026-12-10）
@@ -1142,7 +1181,7 @@ async function drawOnce(input = {}) {
   let canvas = pickCanvas(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
   // 大场景/远景没写比例时，别掉进默认竖图（2026-12-10 主人问「没有自动画布？」）：
   // 命中远景模式且没有任何横/竖/方/特写/比例线索 → 自动 16:9 横图
-  if (sceneMode.on && /默认竖图/.test(String(canvas.why))) {
+  if ((sceneMode.on || ambient.on) && /默认竖图/.test(String(canvas.why))) {
     const le = Math.max(canvas.width, canvas.height)
     const h = Math.round(le / 16 * 9)
     canvas = { width: le, height: h, why: '大场景自动横图' }
@@ -2031,6 +2070,16 @@ export function selfTest() {
       singleSubjectOf('两位少女').on === false,
     got: JSON.stringify([singleSubjectOf('一位少女躺在床上').on, singleSubjectOf('双人拥抱').on]),
   })
+  cases.push({
+    name: '没写衣服时不裸（补衣着完整）',
+    pass: clothGuardFor('一位女性在路边走，伴有行人') === '穿着白色针织衫和米色长裤，日常休闲装，衣物完整覆盖身体' && clothGuardFor('穿黑色夹克的女性') === '',
+    got: `${clothGuardFor('一位女性在路边走，伴有行人')} | ${clothGuardFor('穿黑色夹克的女性')}`,
+  })
+  cases.push({
+    name: '有行人时不再套单人约束（「一位女性在路边走，伴有行人」）',
+    pass: singleSubjectOf('一位女性在路边走，伴有行人，秋天').on === false && ambientSceneOf('一位女性在路边走，伴有行人，秋天').on === true,
+    got: JSON.stringify([singleSubjectOf('一位女性在路边走，伴有行人，秋天').on, ambientSceneOf('一位女性在路边走，伴有行人，秋天').on]),
+  })
   // 画布
   cases.push({
     name: '风景判横图',
@@ -2146,7 +2195,7 @@ export function selfTest() {
     })
     cases.push({
       name: '缺工作流时仍返回已算好的提示词（方便排查）',
-      pass: /画你/.test(e3.data?.prompt ?? ''),
+      pass: /圆滚滚的小个子鲸鱼娘/.test(e3.data?.prompt ?? ''),
       got: e3.data?.prompt,
     })
 
@@ -2301,7 +2350,7 @@ export function selfTest() {
     })
     cases.push({
       name: '成功时提示词没被挤坏',
-      pass: /画你唱歌/.test(ok.data?.prompt ?? ''),
+      pass: /唱歌/.test(ok.data?.prompt ?? '') && !/画你/.test(ok.data?.prompt ?? ''),
       got: ok.data?.prompt,
     })
     cases.push({ name: '成功时拿到文件字节', pass: ok.data?.bytes?.length > 0 })
@@ -2567,7 +2616,7 @@ export function selfTest() {
     const tplDraw2 = tplWf2
     cases.push({
       name: '模板提示词被换成用户那句',
-      pass: submitted?.['4']?.inputs?.text?.includes('画你唱歌'),
+      pass: submitted?.['4']?.inputs?.text?.includes('唱歌') && !submitted?.['4']?.inputs?.text?.includes('画你'),
       got: submitted?.['4']?.inputs?.text,
     })
     cases.push({
@@ -3245,6 +3294,12 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
+
+
+
+
+
 
 
 

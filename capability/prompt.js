@@ -240,7 +240,7 @@ export function leadDirectionFix(text) {
 
 const POSE_RE = /(坐|站|躺|跪|趴|蹲|靠|倚|抱|搂|扶|托|抬|举|伸|屈|曲|交叉|交叠|翘|二郎腿|侧身|背影|回眸|弯腰|俯身|仰头|低头)/
 const COMPO_RE = /(全身|半身|特写|全景|远景|中景|近景|留白|构图|占画面|画面里)/
-const MULTI_RE = /(双人|两人|两个人|三人|多人|一群|合影|她们|我们俩)/
+const MULTI_RE = /(双人|两人|两个人|三人|多人|一群|合影|她们|我们俩|行人|路人|人群|众人)/
 
 // 规则 2/3/5/6：只写姿势会把人物画满画面；K2 全模板 CFG=1、负面词无效，
 // 所以单人、留白、双腿等长这几条只能补进正向。返回要追加的段落。
@@ -604,6 +604,13 @@ export function selfTest() {
     })(),
   })
   cases.push({ name: '非姿势描述不补', pass: poseGuides('一只白猫，窗台').length === 0 })
+  cases.push({
+    name: '有行人时不补「画面里只有一个人」',
+    pass: (() => {
+      const g = poseGuides('站在路边，伴有行人')
+      return g.includes('方位以画面左右为准') && !g.join().includes('画面里只有一个人')
+    })(),
+  })
   cases.push({ name: 'poseRules=false 时整组关掉', pass: compose({ text: '坐在沙发上', poseRules: false, faceVary: false }).data.prompt === '坐在沙发上' })
 
   // 材质守卫（2026-12-09）
@@ -621,3 +628,4 @@ export function selfTest() {
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
+
