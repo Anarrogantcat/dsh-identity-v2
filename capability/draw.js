@@ -811,11 +811,15 @@ async function drawOnce(input = {}) {
   const baseDraw = cfg.draw ?? cfg
   // 分支可以按次传（面板/调试），也可以走配置默认；一次调用只认一个来源。
   let branch = String(input.branch ?? baseDraw.branch ?? '').trim()
+  // 需要参考图的分支：没图时不能进。2026-12-10 主人报「生图路径有问题」，
+  // 根因就是纯文字里说了「深景深」被切成 depth 分支，depth 模板的 LoadImages
+  // 还写着老的本地调试目录 → ComfyUI 直接崩在节点 40。
+  const IMAGE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img'])
   // 自然语言先选一轮：说了「精修/动漫/双人/分镜/nvfp4」就切对应出口。
   // 只切「存在（内置或已映射）」的分支，避免文本里一个词把配置切到没配的出口上报错。
   if (!input.branch) {
     const hint = branchFromText(text)
-    if (hint && hint !== branch) {
+    if (hint && hint !== branch && !(IMAGE_BRANCHES.has(hint) && !input.referenceDir)) {
       const probe = branchWorkflowFile({
         draw: { branch: hint, workflowBranches: baseDraw.workflowBranches ?? {} },
       })
@@ -840,6 +844,18 @@ async function drawOnce(input = {}) {
 
   const d = branch ? { ...baseDraw, branch } : baseDraw
   const scene = input.scene ?? 'group'
+
+  // 需要参考图的分支兜底：配置里写死 depth/reference 但这次没图时，别把
+  // 写死目录的 LoadImages 模板提交给 ComfyUI（2026-12-10 的路径报错）。
+  if (IMAGE_BRANCHES.has(branch) && !input.referenceDir) {
+    const label = { depth: '深度', pose: '姿势', reference: '参考图', img2img: '图生图' }[branch] ?? branch
+    return {
+      ok: false,
+      stage: 'input',
+      code: `need_media_${branch}`,
+      error: `${label}分支要参考图，这次没带图；去掉「${label}」或补一张图再来。`,
+    }
+  }
 
   // 1 开关
   if (d.enabled === false) {
@@ -2337,6 +2353,34 @@ export function selfTest() {
       name: '远景让位身材类默认 LoRA',
       pass: !(sceneCaptured?.loras ?? []).some((l) => /breast_size|bodyFIT|天魔-身材/.test(String(l?.name ?? ''))),
       got: (sceneCaptured?.loras ?? []).map((l) => l.name).join(','),
+    })
+    // 2026-12-10 16:20 主人「生图路径有问题」：纯文字里说「深景深/24mm广角」曾被切成
+    // depth 分支，depth 模板的 LoadImages 带着老的本地调试目录 → ComfyUI 直接崩。
+    const depthOut = await draw({
+      text: '一张2K电影级广角镜头，深景深，24mm 广角，秋天城市大道全景建立镜头',
+      cfg: cfgScene,
+      workflow: ({ prompt, loras }) => ({ prompt, loras }),
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({
+      name: '纯文字说「深景深」不会切到需要参考图的 depth 分支',
+      pass: depthOut.ok === true && String(depthOut.data?.branch ?? '') !== 'depth',
+      got: depthOut.error ?? depthOut.data?.branch,
+    })
+    const needImg = await draw({
+      text: '按参考图画一张',
+      branch: 'depth',
+      cfg: cfgScene,
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({
+      name: '明确要 depth 但没参考图 → 友好报错而不是提交 ComfyUI',
+      pass: needImg.ok === false && String(needImg.code ?? '') === 'need_media_depth',
+      got: needImg.code ?? needImg.error,
     })
     let portraitCaptured = null
     await draw({

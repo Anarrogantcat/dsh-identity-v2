@@ -21,7 +21,7 @@
   },
   "40": {
     "class_type": "LoadImages",
-    "inputs": { "directory_path": "D:\\tmp\\ui-preview\\draw-test\\pose", "start_index": 0, "cap": 1 }
+    "inputs": { "directory_path": "", "start_index": 0, "cap": 1 }
   },
   "7": {
     "class_type": "DWPreprocessor",

@@ -220,7 +220,7 @@
   "40": {
     "class_type": "LoadImages",
     "inputs": {
-      "directory_path": "D:\\tmp\\ui-preview\\draw-test2\\群-0",
+      "directory_path": "",
       "start_index": 0,
       "cap": 1
     }
