@@ -51,7 +51,39 @@ export function knobs(cfg = {}) {
     // 概率很低、每天限 1 张（要花钱、要排队），默认开。
     drawChance: Math.max(0, Math.min(1, p.drawChance == null ? 0.25 : Number(p.drawChance))),
     drawMaxPerDay: Math.max(0, Math.min(10, p.drawMaxPerDay == null ? 1 : Number(p.drawMaxPerDay))),
+    // 夜间批量（2026-12-10 主人问「无人值守能不能像别人那样自动出图」）：
+    // 睡前挂着，夜里在活跃过的群里按配额自己挑题画，默认关，开了才跑。
+    nightEnabled: p.nightDraw?.enabled === true,
+    nightCount: Math.max(0, Math.min(10, p.nightDraw?.count == null ? 3 : Number(p.nightDraw.count))),
+    nightStart: Math.max(0, Math.min(23, p.nightDraw?.startHour == null ? 23 : Number(p.nightDraw.startHour))),
+    nightEnd: Math.max(0, Math.min(23, p.nightDraw?.endHour == null ? 7 : Number(p.nightDraw.endHour))),
+    nightGapMs: Math.max(1, Number(p.nightDraw?.gapMinutes ?? 20)) * 60 * 1000,
   }
+}
+
+/** 现在是否在夜间窗口内（支持跨零点，例如 23→7）。 */
+export function inNight(now = Date.now(), start = 23, end = 7) {
+  const h = new Date(Number(now) || Date.now()).getHours()
+  const s = Math.max(0, Math.min(23, Number(start)))
+  const e = Math.max(0, Math.min(23, Number(end)))
+  if (s === e) return false
+  return s < e ? h >= s && h < e : h >= s || h < e
+}
+
+/** 夜间配额还够不够 + 群最近还活着（12 小时内有人说过话）。 */
+export function nightDrawWanted({ cfg = {}, st = null, now = Date.now() } = {}) {
+  const k = knobs(cfg)
+  if (!k.nightEnabled) return { ok: false, reason: 'night-off' }
+  if (k.nightCount <= 0) return { ok: false, reason: 'night-count-0' }
+  if (!inNight(now, k.nightStart, k.nightEnd)) return { ok: false, reason: 'not-night' }
+  if (cfg.draw?.enabled === false) return { ok: false, reason: 'draw-off' }
+  const tools = Array.isArray(cfg.llm?.allowedTools) ? cfg.llm.allowedTools : []
+  if (!tools.includes('draw_image')) return { ok: false, reason: 'no-draw-tool' }
+  const last = Number(st?.lastEventAt) || 0
+  if (!last || now - last > 12 * 60 * 60 * 1000) return { ok: false, reason: 'group-cold' }
+  if (drawnToday(st, now) >= k.nightCount) return { ok: false, reason: 'night-quota' }
+  if (now - (Number(st?.lastFireAt) || 0) < k.nightGapMs) return { ok: false, reason: 'night-gap' }
+  return { ok: true, reason: 'night' }
 }
 
 /** 本地日期键（跨天要重置自画配额） */
@@ -89,6 +121,9 @@ export function noteDrawn(scope, at = Date.now()) {
 export function selfDrawWanted({ cfg = {}, st = null, now = Date.now(), rng = Math.random } = {}) {
   const k = knobs(cfg)
   if (!k.enabled) return { ok: false, reason: 'proactive-off' }
+  // 夜间批量：不看概率、不看画图配额上限（它有自己的 nightCount），到点就画
+  const night = nightDrawWanted({ cfg, st, now })
+  if (night.ok) return night
   if (cfg.draw?.enabled === false) return { ok: false, reason: 'draw-off' }
   const tools = Array.isArray(cfg.llm?.allowedTools) ? cfg.llm.allowedTools : []
   if (!tools.includes('draw_image')) return { ok: false, reason: 'no-draw-tool' }
@@ -150,7 +185,9 @@ export async function pickTargets({ cfg = {}, now = Date.now(), windowOf = null,
     } catch {
       win = null
     }
-    if (eligible({ cfg, scope, st, turns: win?.turns ?? null, now, rng, seven })) out.push(scope)
+    const ok = eligible({ cfg, scope, st, turns: win?.turns ?? null, now, rng, seven })
+    // 夜间批量：群冷着也算——只要它今天活过、配额还没用完
+    if (ok || nightDrawWanted({ cfg, st, now }).ok) out.push(scope)
   }
   return out
 }
@@ -249,6 +286,26 @@ export function selfTest() {
   cases.push({ name: '自画：今天已经画过 → 不画', pass: selfDrawWanted({ cfg: drawCfg, st: { lastEventAt: 1, drawDay: dayKey(now), drawN: 1 }, now, rng: () => 0 }).ok === false })
   cases.push({ name: '自画：跨天配额重置', pass: selfDrawWanted({ cfg: drawCfg, st: { lastEventAt: 1, drawDay: '2000-1-1', drawN: 1 }, now, rng: () => 0 }).ok === true })
   cases.push({ name: '自画：概率没中 → 不画', pass: selfDrawWanted({ cfg: { ...drawCfg, proactive: { ...drawCfg.proactive, drawChance: 0.1 } }, st: { lastEventAt: 1 }, now, rng: () => 0.9 }).ok === false })
+
+  // 夜间批量：跨零点窗口 + 配额 + 间隔 + 群冷着不算
+  const nightCfg = {
+    scope: { groups: ['g1'] },
+    llm: { allowedTools: ['draw_image'] },
+    draw: { enabled: true },
+    proactive: { enabled: true, drawChance: 0, drawMaxPerDay: 1, nightDraw: { enabled: true, count: 3, startHour: 23, endHour: 7, gapMinutes: 20 } },
+  }
+  const at = (h, m = 0) => { const d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime() }
+  const base = at(23, 30)
+  const live = { lastEventAt: base - 60 * 60 * 1000, lastFireAt: 0 }
+  cases.push({ name: '夜间窗口：23:30 在窗口内', pass: inNight(at(23, 30), 23, 7) === true })
+  cases.push({ name: '夜间窗口：06:59 在窗口内', pass: inNight(at(6, 59), 23, 7) === true })
+  cases.push({ name: '夜间窗口：12:00 不在窗口内', pass: inNight(at(12), 23, 7) === false })
+  cases.push({ name: '夜间窗口：起止同点不算（00-00）', pass: inNight(at(0, 30), 0, 0) === false })
+  cases.push({ name: '夜间：到点且今天没画 → 画（不看概率）', pass: nightDrawWanted({ cfg: nightCfg, st: { ...live, drawDay: dayKey(at(23, 30)), drawN: 0 }, now: at(23, 30) }).ok === true })
+  cases.push({ name: '夜间：白天不算', pass: nightDrawWanted({ cfg: nightCfg, st: { ...live, drawDay: dayKey(at(12)), drawN: 0 }, now: at(12) }).ok === false })
+  cases.push({ name: '夜间：配额用完 → 不画', pass: nightDrawWanted({ cfg: nightCfg, st: { ...live, drawDay: dayKey(at(23, 30)), drawN: 3 }, now: at(23, 30) }).ok === false })
+  cases.push({ name: '夜间：离上次开口不足 gap → 不画', pass: nightDrawWanted({ cfg: nightCfg, st: { ...live, lastFireAt: at(23, 20), drawDay: dayKey(at(23, 30)), drawN: 0 }, now: at(23, 30) }).ok === false })
+  cases.push({ name: '夜间：群 12 小时没动静 → 不画', pass: nightDrawWanted({ cfg: nightCfg, st: { lastEventAt: now - 13 * 60 * 60 * 1000, drawDay: dayKey(at(23, 30)), drawN: 0 }, now: at(23, 30) }).ok === false })
 
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

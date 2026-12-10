@@ -135,6 +135,24 @@ export const DEFAULTS = Object.freeze({
   roles: {
     owners: [], // 主人 id 白名单，只能人填，不许模型猜
   },
+  // 主动开口 / 无人值守画图（2026-12-10）：默认照旧只在群里冷下来时插话；
+  // nightDraw 打开后，夜里会在「今天活跃过的群」里按配额自己挑题画图发群。
+  proactive: {
+    enabled: true,
+    silenceMinutes: 45,
+    cooldownMinutes: 120,
+    chance: 0.4,
+    minTurns: 6,
+    drawChance: 0.25,
+    drawMaxPerDay: 1,
+    nightDraw: {
+      enabled: false,
+      count: 3,
+      startHour: 23,
+      endHour: 7,
+      gapMinutes: 20,
+    },
+  },
   // 谁能让她说话。默认**开着**：名单空 = 谁都不理。
   // 关掉（enforce:false）等于回到旧库那种「谁都能触发」的状态，只建议调试时用。
   scope: {
