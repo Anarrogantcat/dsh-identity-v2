@@ -399,7 +399,7 @@ export function sceneModeOf(text = '') {
   const on = explicit || wallpaper
   return {
     on,
-    positive: on ? '极远景，广角镜头，环境为主体，人物占画面高度不到五分之一，位于画面边缘，大面积留白，空间纵深' : '',
+    positive: on ? '极远景，广角镜头，环境占画面90%以上，人物只是环境中的小剪影、位于画面边缘、身高不足画面高度十分之一，主体材质细节清晰（金属锈蚀、机械结构、沙尘颗粒），大面积留白，空间纵深' : '',
     negative: on ? ['close-up portrait', 'headshot', 'large face', 'centered person'] : [],
   }
 }
@@ -2319,7 +2319,7 @@ export function selfTest() {
     })
     cases.push({
       name: '远景补极远景/人物极小的构图词',
-      pass: /极远景/.test(sceneCaptured?.prompt ?? '') && /人物占画面高度不到五分之一/.test(sceneCaptured?.prompt ?? ''),
+      pass: /极远景/.test(sceneCaptured?.prompt ?? '') && /人物.*不足画面高度十分之一/.test(sceneCaptured?.prompt ?? ''),
     })
     cases.push({
       name: '远景不追加「居中主体」',
