@@ -43,6 +43,25 @@ const DRAW_OBJECT = /(画|绘制|生成)\s*(你|我|她|他|自己|本人|个|�
 /** 「来张 / 来一张 / 整张」 */
 const DRAW_QUANT = /(来|整|搞|弄)\s*(一\s*[张个幅]|一张|个|张|幅)/
 
+/**
+ * 「画几张 / 画三张 / 画几张图发到群里」这类 —— 2026-12-10 主人实测漏判。
+ *
+ * 为什么单独一条：DRAW_HEAD 锚在句首（「去使用工具画几张图」开头是「去」），
+ * DRAW_OBJECT 要求「画」紧跟对象（「画几张」的「几」不在名单里）。
+ * 结果这条请求被判成聊天，她回「刚没接上」—— 不是模型没接上，是意图就漏了。
+ * 这条放宽到句中出现「画+数量+张」，不要求句首。
+ */
+const DRAW_QTY = /(画|绘制|生成|出图)\s*(?:[几多]|[一二两三四五六七八九十]|\d{1,2})\s*张/
+
+/**
+ * 「画完了吗 / 画好啦 / 画得不错 / 刚画了一张」—— 说的不是新请求。
+ * 不加这条时「画完了吗」会命中 DRAW_HEAD，她会以为要开画（m04805 主人提醒的冲突面）。
+ * 「画了/画过/画好/画完」紧跟在动词后都是过去式；请求式只会说「画一张/画个」。
+ */
+const DRAW_PAST = /^(画|绘制|生成)(完|好|了|过|得)/
+/** 句中出现「画了/画过」也是过去式（刚画了一张），不是新请求 */
+const DRAW_DONE = /(画|绘制|生成)(了|过)/
+
 /** 明确的确认式 */
 const DRAW_GO = /^(画吧|开画|画起来|出图|画呀)[!！。.~～]*$/
 
@@ -83,11 +102,26 @@ export function isDrawRequest(text) {
 
   // 3 请求式开头
   if (DRAW_HEAD.test(s)) {
+    // 「画完了吗 / 画好啦 / 画得不错」是在说已经画出来的事，不是新的请求
+    if (DRAW_PAST.test(s)) {
+      return { ok: true, data: { draw: false, reason: '说的是画好的事，不算新请求' } }
+    }
     return { ok: true, data: { draw: true, reason: '请求式开头', target: pickTarget(s) } }
+  }
+
+  // 3.1 「画几张图发到群里」：句中出现画+数量+张（不要求句首）
+  if (DRAW_QTY.test(s)) {
+    if (DRAW_DONE.test(s)) {
+      return { ok: true, data: { draw: false, reason: '说的是画过的事，不算新请求' } }
+    }
+    return { ok: true, data: { draw: true, reason: '画+张数', target: pickTarget(s) } }
   }
 
   // 4 「画你 / 画个猫」
   if (DRAW_OBJECT.test(s)) {
+    if (DRAW_DONE.test(s)) {
+      return { ok: true, data: { draw: false, reason: '说的是画过的事，不算新请求' } }
+    }
     return { ok: true, data: { draw: true, reason: '画+对象', target: pickTarget(s) } }
   }
 
@@ -354,6 +388,9 @@ export function selfTest() {
     ['开画', 'none'],
     ['画吧', 'none'],
     ['来两张 银发少女', 'none'],
+    ['去使用工具画几张图发到群里', 'none'],
+    ['画几张图发到群里', 'none'],
+    ['画三张图发群里', 'none'],
   ]
   let yesOk = true
   for (const [t, want] of yes) {
@@ -412,6 +449,17 @@ export function selfTest() {
     }
   }
   cases.push({ name: '句中带「画」的普通话不误判', pass: nOk })
+
+  /* ---- 过去式：在说画好的事，不是新请求（2026-12-10 m04805 主人提醒的冲突面） ---- */
+  const pastTense = ['画完了吗', '画好啦', '画好了没', '画得挺像', '刚画了一张', '生成好的图发我']
+  let ptOk = true
+  for (const t of pastTense) {
+    if (isDrawRequest(t).data.draw) {
+      ptOk = false
+      console.log(`     「${t}」在说画好的事，不该判成新请求`)
+    }
+  }
+  cases.push({ name: '说「画完了」不误开画', pass: ptOk })
 
   /* ---- 锁脸 / 解锁（2026-12-08 主人定：自然语言也能锁） ---- */
   const locks = [

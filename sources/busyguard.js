@@ -141,6 +141,10 @@ export function check(opts = {}) {
     pauseWhenFullscreen: true,
     pauseWhenGameRunning: true,
     gameProcesses: [],
+    // 显卡占用阈值（%）：超过它就算「有人在高负载用卡」
+    gpuThreshold: DEFAULT_GPU_THRESHOLD,
+    // 额外要忽略的进程名片段
+    gpuIgnore: [],
     // 默认白名单必须跟 config.js 一致。
     // 这里曾经是空数组，导致「全屏看片」被误判成忙 ——
     // 调用方不传 cfg 时就会踩到，属于默认值两处不一致的经典坑。
@@ -165,6 +169,13 @@ export function check(opts = {}) {
 
   const p = opts.probe
   if (!p || typeof p !== 'object') return { ok: true, data: DEFAULT_VERDICT }
+
+  // 2026-12-10：只认「显卡被高占用」。有 GPU 数据就以它为准，
+  // 不再因为「前台全屏」误判（全屏看视频不算忙）。
+  if (Array.isArray(p.gpu)) {
+    const g = judgeGpu(p.gpu, { threshold: cfg.gpuThreshold, ignore: cfg.gpuIgnore })
+    return { ok: true, data: g }
+  }
 
   const appName = String(p.appName ?? p.process ?? '').toLowerCase()
 
@@ -216,102 +227,99 @@ export function check(opts = {}) {
 }
 
 /**
- * Windows 探测。拿不到就返回空对象，让 check 走兜底。
- * 用 PowerShell 取前台窗口标题与进程名；不依赖原生模块。
+ * 只按「显卡被谁高占用」判断忙闲（2026-12-10 主人要求）。
  *
- * @returns {Promise<{fullscreen?:boolean, process?:string, appName?:string}>}
+ * 为什么不看前台全屏了：
+ *   全屏看视频、全屏浏览器都被当成「在玩」—— 误伤太大。真正该让开的是
+ *   那些把 3D 引擎跑满的进程（游戏、渲染器），所以只看 GPU 3D 引擎占用。
+ *
+ * 数据来源：Windows 性能计数器 Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine。
+ *   Name 形如 pid_1234_luid_0x.._phys_0_eng_0_engtype_3D，利用率是百分比。
+ *   一个进程可能有多条同类型引擎记录，按 pid 求和。
+ *   不用 Get-Counter 的英文路径：中文系统上计数器名会被本地化，路径直接查不到。
+ *
+ * 自身的出图栈（python/ComfyUI/node）要排除：否则一边画图一边判自己「在忙」，
+ * 永远排不上。
+ */
+export const DEFAULT_GPU_THRESHOLD = 45
+
+/** 自己的生图/宿主进程：它们占显卡是本职，不算「在忙」 */
+const OWN_GPU_PROCS = /^(python|pythonw|node|dsh|deepseek|electron|comfy|comfyui)/i
+
+/**
+ * 从 GPU 占用行里判断忙不忙（纯函数，可测）。
+ * @param {Array<{pid?:number,name?:string,util:number}>} rows
+ * @param {{threshold?:number, ignore?:string[]}} [opts]
+ */
+export function judgeGpu(rows, opts = {}) {
+  const threshold = Number.isFinite(opts.threshold) ? opts.threshold : DEFAULT_GPU_THRESHOLD
+  const ignore = (opts.ignore ?? []).map((x) => String(x).toLowerCase()).filter(Boolean)
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => {
+    if (!r || !Number.isFinite(Number(r.util))) return false
+    const name = String(r.name ?? '').trim()
+    if (!name || OWN_GPU_PROCS.test(name)) return false
+    if (ignore.some((i) => name.toLowerCase().includes(i))) return false
+    return Number(r.util) >= threshold
+  })
+  if (!list.length) {
+    return { busy: false, reason: 'gpu-idle', detail: '显卡没有被高占用' }
+  }
+  list.sort((a, b) => Number(b.util) - Number(a.util))
+  const top = list[0]
+  return {
+    busy: true,
+    reason: 'gpu',
+    detail: `显卡被 ${String(top.name)} 占着（${Math.round(Number(top.util))}%）`,
+    process: String(top.name),
+  }
+}
+
+/**
+ * Windows 探测：取各进程的 3D 引擎占用。
+ * 拿不到就返回 {error}，让 check 走兜底（放行）—— 探测失败不能把功能停掉。
+ *
+ * @returns {Promise<{gpu?:Array<{pid:number,name:string,util:number}>, error?:string}>}
  */
 export async function probeWindows(runner) {
   const run = runner ?? defaultRunner
   try {
-    // 关键：必须用完整的 -TypeDefinition。
-    // 用 -MemberDefinition 拼 struct + 方法时，PowerShell 会把它们编到不同的类上，
-    // 报「[Q.W+RECT] 不包含 GetForegroundWindow」，只能拿到空对象。
-    // 这个坑很隐蔽：函数不报错，只是静默返回 {}，看起来像「探测不到」。
-    //
-    // 多屏：只回主屏尺寸是不够的 —— 游戏开在副屏就漏判。
-    // 所以这里回窗口矩形 + **所有**屏幕矩形，由 JS 侧自己比。判断逻辑留在可测的一边。
     const script = `
-$code = @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public class DshWin {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct RECT { public int Left, Top, Right, Bottom; }
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-  public static string Probe() {
-    IntPtr h = GetForegroundWindow();
-    if (h == IntPtr.Zero) return "ERR|no-window";
-    RECT r;
-    GetWindowRect(h, out r);
-    uint pid;
-    GetWindowThreadProcessId(h, out pid);
-    return "W|" + pid + "|" + r.Left + "|" + r.Top + "|" + r.Right + "|" + r.Bottom;
-  }
-}
-'@
-Add-Type -TypeDefinition $code -ErrorAction Stop
-Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-$w = [DshWin]::Probe()
-if (-not $w.StartsWith('W|')) { Write-Output 'ERR|probe-failed'; exit }
-$proc = Get-Process -Id ([int](($w -split '\\|')[1])) -ErrorAction SilentlyContinue
-# 只回进程名（纯 ASCII，稳定）。
-# 窗口标题不走管道：中文经 pwsh -> node 的 stdout 会被按 OEM 码页重编码，
-# 试过 base64 也不行（坏在 PowerShell 内部就已经转了），出来必定是乱码。
-# 识别游戏靠进程名就够；标题只是给人看的，宁可没有也不能是乱码。
-$name = if ($proc) { $proc.ProcessName } else { '' }
-# 所有屏幕：每块回 "x,y,w,h"，用分号连。取不到就回空，不 pretending。
-$screens = ''
+$out = @()
 try {
-  $screens = ([System.Windows.Forms.Screen]::AllScreens | ForEach-Object {
-    $b = $_.Bounds
-    "$($b.X),$($b.Y),$($b.Width),$($b.Height)"
-  }) -join ';'
-} catch {}
-$w + '|' + $name + '|' + $screens
+  $rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop |
+    Where-Object { $_.Name -match '_engtype_3D' -and [double]$_.UtilizationPercentage -gt 0 }
+  $agg = @{}
+  foreach ($r in $rows) {
+    if ($r.Name -match 'pid_(\\d+)_') {
+      $p = [int]$Matches[1]
+      $agg[$p] = [double]($agg[$p]) + [double]$r.UtilizationPercentage
+    }
+  }
+  foreach ($k in $agg.Keys) {
+    $proc = Get-Process -Id $k -ErrorAction SilentlyContinue
+    $nm = if ($proc) { $proc.ProcessName } else { '' }
+    $out += ('G|{0}|{1}|{2}' -f $k, $nm, [math]::Round($agg[$k],1))
+  }
+} catch { Write-Output ('ERR|' + $_.Exception.Message) }
+$out | ForEach-Object { Write-Output $_ }
+Write-Output 'DONE'
 `.trim()
 
-    const out = String((await run(script, 15000)) ?? '').trim()
-    const line = out.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith('W|'))
-    if (!line) return { error: out.slice(0, 120) || '无输出' }
-
-    const parts = line.split('|')
-    const [, pid = '', left = '', top = '', right = '', bottom = '', process = '', screensRaw = ''] = parts
-    const rect = {
-      left: Number(left),
-      top: Number(top),
-      right: Number(right),
-      bottom: Number(bottom),
+    const out = String((await run(script, 20000)) ?? '').trim()
+    const lines = out.split(/\r?\n/).map((l) => l.trim())
+    const err = lines.find((l) => l.startsWith('ERR|'))
+    const gpu = []
+    for (const line of lines) {
+      if (!line.startsWith('G|')) continue
+      const [, pid = '', name = '', util = ''] = line.split('|')
+      const n = Number(util)
+      if (!Number.isFinite(n) || n <= 0) continue
+      gpu.push({ pid: Number(pid) || 0, name: String(name).trim(), util: n })
     }
-    rect.width = rect.right - rect.left
-    rect.height = rect.bottom - rect.top
-
-    const screens = screensRaw
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => {
-        const [x, y, w, h] = s.split(',').map(Number)
-        return { x, y, width: w, height: h }
-      })
-      .filter((s) => Number.isFinite(s.width) && Number.isFinite(s.height) && s.width > 0)
-
-    return {
-      process: process.trim(),
-      appName: process.trim(),
-      title: '',
-      pid: Number(pid) || 0,
-      rect,
-      screens,
-      // fullscreen 交给 JS 判定（见 judgeFullscreen），这里不预判 ——
-      // 早先在 PowerShell 里只用主屏比，副屏全屏直接漏掉。
-    }
-  } catch (err) {
-    // 探测失败不是错误，是不确定；交给 check 的兜底
-    return { error: String(err?.message ?? err).slice(0, 120) }
+    if (err && !gpu.length) return { error: err.slice(4).slice(0, 120) }
+    return { gpu }
+  } catch (e) {
+    return { error: String(e?.message ?? e).slice(0, 120) }
   }
 }
 
@@ -347,7 +355,7 @@ export function createSource(opts = {}) {
       }).data
     },
     describe() {
-      return { id: 'busyguard', kinds: ['fullscreen', 'game', 'manual'] }
+      return { id: 'busyguard', kinds: ['gpu', 'game', 'manual'] }
     },
   }
 }
@@ -555,6 +563,43 @@ export function selfTest() {
   // 游戏名里带空格的也能命中
   const sp = check({ probe: { appName: 'Delta Force Launcher' } })
   cases.push({ name: '带空格游戏名命中', pass: sp.data.busy === true })
+
+  /* ---------------- 显卡占用（2026-12-10 起主口径） ---------------- */
+
+  // 高占用：别的进程把卡吃到 80% → 忙
+  const gpuBusy = check({ probe: { gpu: [{ pid: 9001, name: 'SomeGame', util: 80 }] } })
+  cases.push({ name: '显卡高占用判忙', pass: gpuBusy.data.busy === true && gpuBusy.data.reason === 'gpu' })
+
+  // 桌面空闲（dwm 1%-2%）→ 不忙
+  const gpuIdle = check({ probe: { gpu: [{ pid: 9002, name: 'dwm', util: 1 }] } })
+  cases.push({ name: '桌面空闲不拦', pass: gpuIdle.data.busy === false && gpuIdle.data.reason === 'gpu-idle' })
+
+  // 自己的出图栈（python/ComfyUI）占满卡也不算忙，否则永远排不上
+  const ownBusy = check({ probe: { gpu: [{ pid: 9003, name: 'python', util: 100 }] } })
+  cases.push({ name: '自己的出图栈不拦自己', pass: ownBusy.data.busy === false })
+
+  // 宿主本身（DeepSeek Harness）的图形占用也算本职
+  const hostBusy = check({ probe: { gpu: [{ pid: 9004, name: 'DeepSeek Harness', util: 60 }] } })
+  cases.push({ name: '宿主自身占用不拦', pass: hostBusy.data.busy === false })
+
+  // 阈值可调：30% 就拦
+  const gpuLow = check({ cfg: { work: { gpuThreshold: 30 } }, probe: { gpu: [{ pid: 9005, name: 'Banana', util: 35 }] } })
+  cases.push({ name: '调低阈值后中等占用也拦', pass: gpuLow.data.busy === true })
+
+  // 忽略名单：名字里带 chrome 的（比如网页版游戏）也放过
+  const gpuIgn = check({
+    cfg: { work: { gpuIgnore: ['chrome'] } },
+    probe: { gpu: [{ pid: 9006, name: 'chrome', util: 90 }] },
+  })
+  cases.push({ name: '忽略名单生效', pass: gpuIgn.data.busy === false })
+
+  // 空数组 = 桌面空闲，不是「没数据」
+  const gpuEmpty = check({ probe: { gpu: [] } })
+  cases.push({ name: '空 GPU 数组按空闲处理', pass: gpuEmpty.data.busy === false })
+
+  // 畸形行不抛，按空闲处理
+  const gpuBad = check({ probe: { gpu: [null, { name: '', util: 90 }, { name: 'x', util: 'abc' }] } })
+  cases.push({ name: '畸形 GPU 行不抛', pass: gpuBad.data.busy === false })
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
