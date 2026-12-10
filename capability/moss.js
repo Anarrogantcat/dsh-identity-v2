@@ -52,14 +52,16 @@ export const MOSS_DEFAULTS = Object.freeze({
 /** 文本里的 MOSS 意图：'dirty' / 'sft' / 'miao' / 'moss' 泛称，其余返回 null。 */
 export function mossHint(text = '') {
   const s = String(text || '')
-  if (/用?\s*moss\s*画|moss\s*底模|moss\s*工作流/i.test(s)) return 'moss'
-  if (/用?\s*moody\s*画|moody\s*底模/i.test(s)) return 'dirty'
-  if (/用?\s*dirty\s*画|dirty\s*底模/i.test(s)) return 'dirty'
-  if (/用?\s*sft\s*画/i.test(s)) return 'sft'
-  if (/用?\s*base\s*画|oneobsession\s*base/i.test(s)) return 'base'
-  if (/用?\s*jib\s*画|jibmix|jib\s*mix/i.test(s)) return 'jib'
-  if (/用?\s*yogi\s*画|写实\s*蘑菇?|yogi\s*蘑菇?/i.test(s)) return 'yogi'
-  if (/用?\s*miao\s*画|秒秒|喵喵/i.test(s)) return 'miao'
+  // 「用 MOSS 生成 / 用 moss 出图 / 拿 MOSS 画」都算（2026-12-10 主人问「MOSS生成能不能触发」：
+  // 原来只认「moss 画」，把最常见的「生成」漏了）。裸词不放行，避免把「moss 是一种植物」当指令。
+  if (/(?:用|使用|拿)\s*moss\s*(?:画|生成|出图|作图|做|来|跑|渲染)|moss\s*底模|moss\s*工作流/i.test(s)) return 'moss'
+  if (/(?:用|使用|拿)\s*moody\s*(?:画|生成|出图|作图|做|来|跑|渲染)|moody\s*底模/i.test(s)) return 'dirty'
+  if (/(?:用|使用|拿)\s*dirty\s*(?:画|生成|出图|作图|做|来|跑|渲染)|dirty\s*底模/i.test(s)) return 'dirty'
+  if (/(?:用|使用|拿)\s*sft\s*(?:画|生成|出图|作图|做|来|跑|渲染)/i.test(s)) return 'sft'
+  if (/(?:用|使用|拿)\s*base\s*(?:画|生成|出图|作图|做|来|跑|渲染)|oneobsession\s*base/i.test(s)) return 'base'
+  if (/(?:用|使用|拿)\s*jib\s*(?:画|生成|出图|作图|做|来|跑|渲染)|jibmix|jib\s*mix/i.test(s)) return 'jib'
+  if (/(?:用|使用|拿)\s*yogi\s*(?:画|生成|出图|作图|做|来|跑|渲染)|写实\s*蘑菇?|yogi\s*蘑菇?/i.test(s)) return 'yogi'
+  if (/(?:用|使用|拿)\s*miao\s*(?:画|生成|出图|作图|做|来|跑|渲染)|秒秒|喵喵/i.test(s)) return 'miao'
   return null
 }
 
