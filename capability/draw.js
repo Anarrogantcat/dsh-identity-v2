@@ -725,13 +725,33 @@ export async function loadWorkflow(input, cfg) {
 export function splitMultiDraw(text, total = 1) {
   const t = String(text ?? '').trim()
   if (!t) return null
-  const wantsMulti = /(两张|两个|三张|三个|多张|多幅|第[二三四五]张)/.test(t) || Number(total) > 1
-  if (!wantsMulti) return null
-  const parts = String(t)
-    .split(/[。；;\n]+/)
-    .map((s) => s.trim().replace(/^第[一二三四五六七八九\d]+张[，,：:\s]*/, '').replace(/^[，,、\s]+/, ''))
-    .filter(Boolean)
-  return parts.length >= 2 ? parts : null
+  // 2026-12-10 主人报「抽卡/多张完全不按提示词」：
+  // 旧判据把「要画几张」当成「写了几段不同描述」——一句完整长描述被按句号/分号拆成 8 段，
+  // 每张只吃其中一句（主体、尺寸、光全丢了）。现在只认**显式编号**「第一张…第二张…」，
+  // 光说「三张」不拆：那三张都吃完整提示词，靠不同随机种子出不同构图。
+  const ordRe = /第[一二三四五六七八九\d]+[张幅]/g
+  const ords = t.match(ordRe) ?? []
+  if (ords.length < 2) return null
+
+  const toks = t.split(/[。；;\n，,]+/).map((s) => s.trim()).filter(Boolean)
+  const parts = []
+  const skipPreamble = /^(画|抽卡|生成|来|给我)?\s*[0-9一二两三四五六七八九]+\s*[张幅][：:，,]?$/
+  for (const tok of toks) {
+    const m = tok.match(/^(.*?)第[一二三四五六七八九\d]+[张幅][：:，,\s]*(.*)$/)
+    if (m) {
+      const before = String(m[1] ?? '').trim()
+      const after = String(m[2] ?? '').trim()
+      if (before && parts.length) parts[parts.length - 1] = `${parts[parts.length - 1]}，${before}`
+      else if (before && !skipPreamble.test(before) && !/^(画|抽卡|生成)/.test(before)) parts.push(before)
+      parts.push(after)
+    } else if (parts.length) {
+      parts[parts.length - 1] = `${parts[parts.length - 1]}，${tok}`
+    } else if (!skipPreamble.test(tok) && !/^(画|抽卡|生成|来)[^，。,.]*[张幅]$/.test(tok)) {
+      parts.push(tok)
+    }
+  }
+  const clean = parts.map((s) => s.replace(/^[，,、\s]+|[，,、\s]+$/g, '')).filter(Boolean)
+  return clean.length >= 2 ? clean : null
 }
 
 /**
@@ -2822,12 +2842,20 @@ export function selfTest() {
       got: `${mossFast('画一只猫', {})}/${mossFast('用 MOSS 精修画一只猫', {})}`,
     })
 
-    // 多图描述按句拆（2026-12-08 19:35 加）：两个主体不许糊进一张
+    // 多图描述拆句（2026-12-08 19:35 加；2026-12-10 收紧）：
+    // 旧判据把「要画几张」当「写了几段不同描述」，一句长提示词被拆成 8 段，
+    // 每张只吃一句 → 主体/尺寸/光全丢（主人报「抽卡完全不按提示词」）。
+    // 现在只认显式编号「第一张…第二张…」；光说数量不拆。
     {
-      const two = splitMultiDraw('画一张穿红裙的少女，站在阳台上。第二张少女穿白裙，坐在窗边看书。')
+      const two = splitMultiDraw('画两张：第一张穿红裙的少女，站在阳台上；第二张穿白裙的少女，坐在窗边看书。')
       cases.push({
-        name: 'splitMultiDraw：两张的描述按句拆成两条',
-        pass: Array.isArray(two) && two.length === 2 && two[1].startsWith('少女穿白裙'),
+        name: 'splitMultiDraw：显式编号两张拆成两条，且各带各的描述',
+        pass:
+          Array.isArray(two) &&
+          two.length === 2 &&
+          two[0].includes('红裙') &&
+          two[1].startsWith('穿白裙') &&
+          !two[1].includes('红裙'),
         got: JSON.stringify(two ?? null),
       })
       cases.push({
@@ -2836,8 +2864,13 @@ export function selfTest() {
         got: String(splitMultiDraw('画一只猫坐在窗台上')),
       })
       cases.push({
-        name: 'splitMultiDraw：count>1 时即使没写「两张」也按句拆',
-        pass: (splitMultiDraw('穿红裙的少女站在阳台。穿白裙的少女坐在窗边', 2) ?? []).length === 2,
+        name: 'splitMultiDraw：只有数量词的长描述 + count>1 不拆（2026-12-10 回归）',
+        pass:
+          splitMultiDraw('生成一张2K分辨率（2560x1440）的电影级画面。一位身经百战的女战士站在沙漠里，黑色战术护甲。', 3) === null,
+      })
+      cases.push({
+        name: 'splitMultiDraw：只写「第二张」没有「第一张」不拆',
+        pass: splitMultiDraw('画一张红裙少女。第二张白裙少女。', 2) === null,
       })
     }
 
