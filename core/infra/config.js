@@ -499,21 +499,30 @@ export const DEFAULTS = Object.freeze({
       // 2026-12-08 13:20 主人第三次说「塑料感」：Aha cos 近景同一 prompt 对比
       // 细节条 1.5（高光像素 1.38% / 细节 215）vs 1.0（0.73% / 150）vs 关掉（0.51% / 91）
       // → 细节条是油光主因，1.0 皮肤哑光又不掉细节，改默认 1.0。
+      // 2026-12-11 01:1x 主人贴 B 站/抖音「塑料感」对比后按 A/B 实测改默认组：
+      // A=旧默认（含天魔身材/风情万种/breast_size/MysticXXX/默认 7 条）→ 脸和腿油光；
+      // B=下列精简组（RealisticSnapshot@1 + TextFusion@1 + photoreal@0.4 + bodyFIT@0.5 +
+      //   Detailer@0.45 + realism_engine@0.35）→ 大腿可见毛孔、皮肤更哑光，脸仍柔但明显没那么塑料。
+      // 被移出的风格/身材条进 banned，防止旧配置/模板回流；要恢复随时从 banned 删掉。
       defaults: [
         { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.0 },
-        { name: 'krea2-Cc-天魔-身材.safetensors', strength: 0.7 },
-        { name: 'krea2-Cc风情万种-风格.safetensors', strength: 1.0 },
         { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
         { name: 'photoreal_epoch_10e9.safetensors', strength: 0.4 },
-        { name: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.6 },
-        { name: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.45 },
+        { name: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.5 },
+        { name: 'Detailer-KREA2.safetensors', strength: 0.45 },
+        { name: 'realism_engine_krea2_v3.1.safetensors', strength: 0.35 },
       ],
       // 画她时角色 LoRA 自带画风，风格底子让位，免得 5 条+1 超上限后被静默砍
       characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
       // 提示词自动补的 LoRA 抢额度时，让最低价值的默认先走
       autoReplaces: ['photoreal_epoch_10e9.safetensors'],
-      // 永久禁用（不随模板/旧库回流）。主人点名不要的细节 LoRA 放这里
-      banned: ['Detailer-KREA2.safetensors'],
+      // 永久禁用（不随模板/旧库回流）。2026-12-11 塑料感 A/B 把三条风格/身材条移出默认并禁用；
+      // Detailer 不再禁用（上面默认组里用它试哑光细节）。
+      banned: [
+        'krea2-Cc-天魔-身材.safetensors',
+        'krea2-Cc风情万种-风格.safetensors',
+        'breast_size_v2_krea2_loraholic.safetensors',
+      ],
       // 只在 NSFW 开关打开时追加
       nsfw: [],
     },
