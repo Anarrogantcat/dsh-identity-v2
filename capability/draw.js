@@ -384,6 +384,27 @@ export function singleSubjectOf(text = '') {
 }
 
 /**
+ * 「大场景/远景壁纸」判定（2026-12-10 14:5x 主人实测 2K 壁纸被画成近景人像）：
+ * 用户写「宏观大远景 / 广角 / 全景 / 环境叙事 / 人物占比极小 / 负空间」或
+ * 「电脑壁纸 + 宇宙/城市/风景」时，画面主体是环境而不是人，画法要反过来：
+ * - 不注入 faceVariation（否则「熟女…大眼…淡妆」会把远景拉成近景）
+ * - 不追加「单人构图，居中主体」
+ * - 补「极远景/广角/人物占比极小/留白」构图词
+ * - 面板默认组剔除 body/character 类 LoRA（身材/角色条也往人像近景拉）
+ */
+export function sceneModeOf(text = '') {
+  const s = String(text ?? '')
+  const explicit = /(大远景|远景|超广角|广角|全景|环境叙事|环境为主|空镜|负空间|negative\s*space|占比极小|极小)/i.test(s)
+  const wallpaper = /(壁纸)/.test(s) && /(宇宙|星云|星空|城市|都市|建筑|街|夜景|风景|风光|山脉|森林|沙漠|海|桥|铁轨|战舰|机甲|飞船)/.test(s)
+  const on = explicit || wallpaper
+  return {
+    on,
+    positive: on ? '极远景，广角镜头，环境为主体，人物占画面高度不到五分之一，位于画面边缘，大面积留白，空间纵深' : '',
+    negative: on ? ['close-up portrait', 'headshot', 'large face', 'centered person'] : [],
+  }
+}
+
+/**
  * K2 分支推导（2026-12-09 01:5x 主人问「自动切换到底正常吗」后补齐）：
  * - 动漫词 → anime（RedMix + masterpieces）
  * - 国风词 → 也走 anime（K2 没有国风专用底模，插画出口最接近）
@@ -1016,13 +1037,21 @@ async function drawOnce(input = {}) {
   // 用户实测胸乳头被画坏就是两类身材条叠出来的）
   const autoReplaces = Array.isArray(d.loras?.autoReplaces) ? d.loras.autoReplaces.map(String) : []
   const autoBodyHit = autoLoras.some((x) => classify(x, catEntries).includes('body'))
-  const panelForMerge = autoLoras.length
+  const sceneMode = sceneModeOf(input.text ?? '')
+  let panelForMerge = autoLoras.length
     ? panelDefaults.filter((x) => {
         if (autoReplaces.includes(String(x?.name ?? ''))) return false
         if (autoBodyHit && classify(x, catEntries).includes('body')) return false
         return true
       })
     : panelDefaults
+  // 大场景/远景：身材、角色类默认条把画面往人像近景拉，整组让位（2026-12-10 实测）
+  if (sceneMode.on) {
+    panelForMerge = panelForMerge.filter((x) => {
+      const tags = classify(x, catEntries)
+      return !(tags.includes('body') || tags.includes('character'))
+    })
+  }
 
   const merged = mergeLoras(
     {
@@ -1052,15 +1081,16 @@ async function drawOnce(input = {}) {
   // 「一个人就画一个人」（2026-12-09 00:2x）：没写双人/多人、但写了「一位/单人/一个人」时，
   // K2 与 MOSS 共用同一套正向约束 + 反多人负向。
   const single = singleSubjectOf(text)
-  const singleSubjectGuard = single.on
-  const singleSubjectNegative = single.negative
+  const singleSubjectGuard = single.on && !sceneMode.on
+  const singleSubjectNegative = single.on && !sceneMode.on ? single.negative : sceneMode.negative
 
   // 「出片 / 电影感」：一句描述进来，按八段补全没说过的部分（构图/光/质感/镜头/调色/收尾）
   const cin = cinematicPlan(text, d)
   const posBase = stripSizeTokens(char.data.prompt)
   const posText = [
     cin.on ? `${posBase}，${cin.extra.join('，')}` : posBase,
-    single.positive,
+    singleSubjectGuard ? single.positive : '',
+    sceneMode.positive,
     skill.suffix,
   ].filter(Boolean).join('，')
 
@@ -1076,13 +1106,16 @@ async function drawOnce(input = {}) {
     guardWords: filterGuardWords(
       [...(d.guardWords ?? []), ...detailBoostWords(String(input.text ?? ''))],
       String(input.text ?? ''),
-    ),
+    ).filter((w) => !(sceneMode.on && /(皮肤|妆|眼|唇|脸)/.test(String(w)))),
+    // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景
+    faceVary: !sceneMode.on,
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
     negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...skill.negative],
     maxTokens: Number(d.maxTokens) || undefined,
-    // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开
-    poseRules: d.poseRules !== false,
+    // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开；
+    // 大场景/远景里「单人构图/人物完整可见」会把远景拉回人像，整组关掉（2026-12-10）
+    poseRules: d.poseRules !== false && !sceneMode.on,
     materialRules: d.materialRules !== false,
   })
   if (!built.ok) {
@@ -2250,6 +2283,72 @@ export function selfTest() {
     })
     cases.push({ name: '成功时拿到文件字节', pass: ok.data?.bytes?.length > 0 })
 
+    // 大场景/远景（2026-12-10 主人实测「2K 壁纸出成近景人像」）：
+    // 远景不能注入随机脸、不能补「居中主体」、面板身材条要让位。
+    const cfgScene = {
+      ...cfg,
+      draw: {
+        ...cfg.draw,
+        arch: 'krea2',
+        loras: {
+          defaults: [
+            { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1 },
+            { name: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.6 },
+            { name: 'breast_size_v2_krea2_loraholic.safetensors', strength: 0.45 },
+          ],
+        },
+      },
+    }
+    let sceneCaptured = null
+    const sceneOut = await draw({
+      text: '生成一张2K分辨率（2560x1440）的16:9电脑壁纸。宏观大远景，极致的环境叙事。画面主体是浩瀚无垠的深空宇宙，一颗巨大的紫色发光星云占据了天空，数艘庞大的星际战舰在星云前显得如同尘埃。画面正下方边缘，站着一位身穿深蓝色制服的女性指挥官（在画面中占比极小）。画面留出巨大的宇宙空间，极致的深空细节。',
+      cfg: cfgScene,
+      workflow: ({ prompt, loras }) => {
+        sceneCaptured = { prompt, loras }
+        return { prompt, loras }
+      },
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({ name: '远景壁纸能正常出图', pass: sceneOut.ok === true, got: sceneOut.error })
+    cases.push({
+      name: '远景不被注入随机脸（没有「淡妆/丹凤眼」这类近景脸词）',
+      pass: !/(淡妆|蜜色皮肤|丹凤眼|野生眉|圆润脸|甜美气质)/.test(sceneCaptured?.prompt ?? ''),
+      got: sceneCaptured?.prompt,
+    })
+    cases.push({
+      name: '远景补极远景/人物极小的构图词',
+      pass: /极远景/.test(sceneCaptured?.prompt ?? '') && /人物占画面高度不到五分之一/.test(sceneCaptured?.prompt ?? ''),
+    })
+    cases.push({
+      name: '远景不追加「居中主体」',
+      pass: !/居中主体/.test(sceneCaptured?.prompt ?? ''),
+      got: sceneCaptured?.prompt,
+    })
+    cases.push({
+      name: '远景让位身材类默认 LoRA',
+      pass: !(sceneCaptured?.loras ?? []).some((l) => /breast_size|bodyFIT|天魔-身材/.test(String(l?.name ?? ''))),
+      got: (sceneCaptured?.loras ?? []).map((l) => l.name).join(','),
+    })
+    let portraitCaptured = null
+    await draw({
+      text: '画一张特写，一位穿白裙的少女站在窗边',
+      cfg: cfgScene,
+      workflow: ({ prompt, loras }) => {
+        portraitCaptured = { prompt, loras }
+        return { prompt, loras }
+      },
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({
+      name: '非远景仍走单人居中 + 保留身材条',
+      pass: /居中主体/.test(portraitCaptured?.prompt ?? '') && (portraitCaptured?.loras ?? []).some((l) => /breast_size|bodyFIT/.test(String(l?.name ?? ''))),
+      got: portraitCaptured?.prompt,
+    })
+
     // 排队层拒绝
     const busy = await draw({
       text: '画你',
@@ -3058,5 +3157,6 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
 
 
