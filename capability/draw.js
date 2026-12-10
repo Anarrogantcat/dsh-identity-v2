@@ -390,10 +390,14 @@ export function singleSubjectOf(text = '') {
  */
 const CLOTH_RE =
   /(衣|裙|裤|外套|夹克|衬衫|制服|旗袍|风衣|卫衣|T恤|毛衣|西服|西装|短裤|长裤|牛仔|背心|吊带|内衣|胸衣|泳装|比基尼|丝袜|袜|鞋|靴|帽|围巾|披风|斗篷|盔甲|护甲|战甲|古装|汉服|和服|JK|Dress)/i
+// 2026-12-10 22:5x 主人问「自动加服饰会不会影响 NSFW」：之前只认「有衣服词」，没认「明确裸体」，
+// 裸体/情趣类请求会被自动套上针织衫。这里把显式 NSFW/裸体说法也当「用户已表态」，一律不补衣服。
+const NSFW_SKIP_RE =
+  /(裸|赤裸|全裸|光着|一丝不挂|不穿|脱光|真空|走光|露点|情趣|透视|nude|naked|topless|lingerie|nsfw)/i
 const PERSON_RE = /(女性|少女|女人|女孩|女生|男子|男人|男孩|男生|人物|行人|角色|她|他)/
 export function clothGuardFor(text = '') {
   const s = String(text ?? '')
-  if (!PERSON_RE.test(s) || CLOTH_RE.test(s)) return ''
+  if (!PERSON_RE.test(s) || CLOTH_RE.test(s) || NSFW_SKIP_RE.test(s)) return ''
   return '穿着白色针织衫和米色长裤，日常休闲装，衣物完整覆盖身体'
 }
 
@@ -2464,6 +2468,9 @@ export function selfTest() {
       pass: !(animeStyleCaptured?.loras ?? []).some((l) => /RealisticSnapshot/i.test(String(l?.name ?? ''))),
       got: (animeStyleCaptured?.loras ?? []).map((l) => l.name).join(','),
     })
+    cases.push({ name: 'NSFW：明确裸体不自动补衣服', pass: clothGuardFor('画一位少女，全身赤裸躺在浴缸里') === '' })
+    cases.push({ name: '日常：没写衣服才自动补', pass: clothGuardFor('画一位少女站在雪地') !== '' })
+    cases.push({ name: '有衣服词不补', pass: clothGuardFor('画一位穿风衣的少女') === '' })
     // 2026-12-10 16:20 主人「生图路径有问题」：纯文字里说「深景深/24mm广角」曾被切成
     // depth 分支，depth 模板的 LoadImages 带着老的本地调试目录 → ComfyUI 直接崩。
     const depthOut = await draw({
@@ -3355,6 +3362,7 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
 
 
 
