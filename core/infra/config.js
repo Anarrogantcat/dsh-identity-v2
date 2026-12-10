@@ -241,6 +241,15 @@ export const DEFAULTS = Object.freeze({
      */
     vaeName: 'qwen_image_vae.safetensors',
     /**
+     * 出图导演用的本地「无限制」模型（OpenAI 兼容端点：llama.cpp / Ollama / LM Studio）。
+     * 配了就先问本地模型写提示词，连不上/输出不合法再回退宿主模型，出图不会因此卡住。
+     * 例：directorLocalUrl='http://127.0.0.1:8080/v1'、directorLocalModel='hermes-4b-abliterated'。
+     */
+    directorLocalUrl: '',
+    directorLocalModel: '',
+    directorLocalApiKey: '',
+    directorLocalTimeoutMs: 30000,
+    /**
      * 定妆图（她的脸）：#定妆 会把一张图记到这里，之后「画你 / 画大肥鱼」自动带上它走参考图。
      * 空 = 没定过妆。路径必须是 privacy.fileRoots 允许的根（#定妆 自己会登记）。
      */

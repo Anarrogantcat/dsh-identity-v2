@@ -345,6 +345,7 @@ async function replyDrawInBackground(ev, opts = {}) {
     // 写不出来就回退作者给的 fallback（题材库/原话），绝不阻塞画图。
     let prompts = opts.prompts
     let fallbackText = ev.text
+    let authoredStyle = String(opts.style ?? '')
     if (!prompts && opts.author && typeof opts.author === 'object') {
       const ai = await authorPrompts({
         text: String(opts.author.text ?? ev.text ?? ''),
@@ -352,7 +353,10 @@ async function replyDrawInBackground(ev, opts = {}) {
         style: opts.author.style,
         cfg: opts.cfg,
       })
-      if (ai.ok) prompts = ai.data.prompts
+      if (ai.ok) {
+        prompts = ai.data.prompts
+        authoredStyle = String(ai.data.style ?? '') || authoredStyle
+      }
       if (opts.author.fallback) fallbackText = opts.author.fallback
       void audit('draw.author', {
         scope: ev.scope,
@@ -375,6 +379,7 @@ async function replyDrawInBackground(ev, opts = {}) {
         at: opts.at,
         target: opts.target,
         draw: opts.draw,
+        style: authoredStyle || undefined,
         onTurn,
         // 「第一张…第二张…」这种一次多图：第 i 张只画它自己那句（draw.js 的 splitMultiDraw 拆）
         variantIndex: i,
@@ -502,6 +507,7 @@ async function runDraw(ev, opts = {}) {
       who: userKey,
       groupKey,
       seed,
+      style: opts.style,
       media: Array.isArray(ev.media) ? ev.media : undefined,
       // 一张一批里的第几张：多图描述按句拆，避免两个主体糊进一张
       variantIndex: Number.isFinite(Number(opts.variantIndex)) ? Number(opts.variantIndex) : 0,
@@ -891,6 +897,7 @@ async function handleInner(raw, opts = {}) {
         draw: opts.draw ?? impl.draw,
         deliver: opts.deliver,
         count: n,
+        style: ai.ok ? ai.data.style || idea.style : idea.style,
         prompts: prompts ?? undefined,
       },
     )
@@ -1648,6 +1655,10 @@ export async function health() {
     },
   }
 }
+
+
+
+
 
 
 

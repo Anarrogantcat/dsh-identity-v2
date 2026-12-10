@@ -54,6 +54,47 @@ export function parseDirector(text = '') {
 }
 
 /**
+ * 本地「无限制」模型（llama.cpp / Ollama / LM Studio 等 OpenAI 兼容端点）优先：
+ * 主人 2026-12-10 问的「能不能用本地无限制模型辅助」。配置在 draw.directorLocal*，
+ * 没配/连不上就回退宿主模型，不影响出图。
+ */
+async function callLocal({ url, model, apiKey, system, user, timeoutMs }) {
+  const base = String(url ?? '').replace(/\/+$/, '')
+  if (!base || !model) return { ok: false, error: 'local-not-configured' }
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), Math.max(1000, Number(timeoutMs) || 25000))
+  try {
+    const res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: String(model),
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        temperature: 0.9,
+        max_tokens: 900,
+        stream: false,
+      }),
+      signal: ctrl.signal,
+    })
+    if (!res.ok) return { ok: false, error: `local-http-${res.status}` }
+    const data = await res.json()
+    const text = data?.choices?.[0]?.message?.content ?? data?.choices?.[0]?.text ?? ''
+    if (!text) return { ok: false, error: 'local-empty' }
+    return { ok: true, text: String(text) }
+  } catch (err) {
+    return { ok: false, error: `local-${String(err?.message ?? err).slice(0, 60)}` }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
  * 让模型写提示词。
  * @returns {Promise<{ok:boolean, data?:{style:string,prompts:string[]}, error?:string}>}
  */
@@ -68,6 +109,27 @@ export async function authorPrompts(opts = {}) {
     style ? `风格倾向：${style}（可以微调，但别跑太远）。` : '风格你自己选一个最合适的。',
     '用户没写主体/场景时，你自己想一个具体、有画面感的主题；用户写了主体就沿用，只补场景、光线、镜头。',
   ].join('\n')
+  // 1) 本地端点优先（配置了才走）
+  const local = opts.cfg?.draw ?? {}
+  const localUrl = String(local.directorLocalUrl ?? '').trim()
+  const localModel = String(local.directorLocalModel ?? '').trim()
+  if (localUrl && localModel) {
+    const out = await callLocal({
+      url: localUrl,
+      model: localModel,
+      apiKey: String(local.directorLocalApiKey ?? ''),
+      system: DIRECTOR_SYSTEM,
+      user,
+      timeoutMs: Number(local.directorLocalTimeoutMs) || 30000,
+    })
+    if (out.ok) {
+      const parsed = parseDirector(out.text)
+      if (parsed.ok) {
+        return { ok: true, data: { style: parsed.data.style, prompts: parsed.data.prompts.slice(0, count), by: 'local' } }
+      }
+    }
+    // 连不上/输出烂：继续走宿主模型，不让出图卡住
+  }
   try {
     const res = await gen({
       system: DIRECTOR_SYSTEM,
@@ -79,7 +141,7 @@ export async function authorPrompts(opts = {}) {
     if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
     const parsed = parseDirector(res.text ?? '')
     if (!parsed.ok) return { ok: false, error: parsed.error }
-    return { ok: true, data: { style: parsed.data.style, prompts: parsed.data.prompts.slice(0, count) } }
+    return { ok: true, data: { style: parsed.data.style, prompts: parsed.data.prompts.slice(0, count), by: 'host' } }
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err) }
   }

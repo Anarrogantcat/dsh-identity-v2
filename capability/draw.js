@@ -808,6 +808,21 @@ export function splitMultiDraw(text, total = 1) {
 }
 
 /**
+ * 导演层选出来的风格 → 画面词（2026-12-10 主人：「风格还很固定」）。
+ * LoRA 组的切换不在这里：动漫/水彩会走 animeIntent 那条既有逻辑（摘掉写实默认组、
+ * 动漫补 Flat_anime）；这里只负责把「风格」翻译成画图模型听得懂的描述词。
+ */
+export const STYLE_HINTS = {
+  写实摄影: '写实摄影，真实光影，自然肤色，浅景深',
+  日系胶片: '日系胶片摄影，柯达 Portra 400 颗粒感，柔焦，低饱和暖调',
+  动漫插画: '二次元动漫插画，干净线稿，平涂上色，色彩明快',
+  水彩手绘: '水彩手绘，水彩纸纹理，湿画法边缘，淡彩晕染',
+  电影感: '电影感，宽银幕构图，强侧逆光，空气透视，低饱和高对比调色',
+  国风国潮: '国风国潮，工笔线条，朱砂与青绿配色，东方审美',
+  赛博朋克: '赛博朋克，霓虹光晕，雨夜湿路面反光，冷蓝与品红撞色',
+}
+
+/**
  * 把配置 + 文本，变成一次完整的生图调用。
  *
  * @param {{
@@ -837,6 +852,7 @@ async function drawOnce(input = {}) {
   const variantIndex = Number.isFinite(Number(input.variantIndex)) ? Math.max(0, Number(input.variantIndex)) : 0
   const text = split ? split[Math.min(variantIndex, split.length - 1)] : rawText
   if (!text) return { ok: false, stage: 'input', code: 'not_allowed', error: '没说要画什么' }
+  const styleName = String(input.style ?? '').trim()
 
   const cfg = input.cfg ?? {}
   const baseDraw = cfg.draw ?? cfg
@@ -943,6 +959,8 @@ async function drawOnce(input = {}) {
   const wantsAnime =
     input.branch === 'anime' ||
     baseDraw.branch === 'anime' ||
+    styleName === '动漫插画' ||
+    styleName === '水彩手绘' ||
     /(动漫|二次元|anime|卡通|chibi|轻小说|漫画风|动画片?)/i.test(text)
   const animeIntent = wantsAnime
   const animeDropped = animeIntent
@@ -958,7 +976,7 @@ async function drawOnce(input = {}) {
   }
   // 动漫风格条：默认组里追加 animeStyleLora（masterpieces / Flat_anime），没有它 RedMix 只会画半写实。
   // 名字/强度可在设置里改（draw.animeStyleLora），同名不重复挂；dedicated 模式的模板自带风格条，不重复插。
-  if (animeIntent && animeMode !== 'dedicated') {
+  if (animeIntent && (animeMode !== 'dedicated' || styleName === '动漫插画')) {
     const st = d.animeStyleLora ?? { name: 'Flat_anime_Krea_@.safetensors', strength: 0.6 }
     if (st?.name) {
       panelDefaults = [
@@ -1146,6 +1164,7 @@ async function drawOnce(input = {}) {
     sceneMode.positive,
     ambient.positive,
     clothGuardFor(text),
+    STYLE_HINTS[styleName] ?? '',
     skill.suffix,
   ].filter(Boolean).join('，')
 
@@ -2403,6 +2422,48 @@ export function selfTest() {
       pass: !(sceneCaptured?.loras ?? []).some((l) => /breast_size|bodyFIT|天魔-身材/.test(String(l?.name ?? ''))),
       got: (sceneCaptured?.loras ?? []).map((l) => l.name).join(','),
     })
+    // 2026-12-10 22:5x 主人「风格还很固定」：导演选出的风格要真的进画面词 / LoRA 组
+    let styleCaptured = null
+    await draw({
+      text: '一位少女站在街边',
+      cfg: cfgScene,
+      style: '日系胶片',
+      workflow: ({ prompt, loras }) => {
+        styleCaptured = { prompt, loras }
+        return { prompt, loras }
+      },
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({
+      name: '风格路由：日系胶片进画面词',
+      pass: /日系胶片|胶片摄影/.test(styleCaptured?.prompt ?? ''),
+      got: styleCaptured?.prompt,
+    })
+    let animeStyleCaptured = null
+    await draw({
+      text: '一位少女站在街边',
+      cfg: cfgScene,
+      style: '动漫插画',
+      workflow: ({ prompt, loras }) => {
+        animeStyleCaptured = { prompt, loras }
+        return { prompt, loras }
+      },
+      client: fakeClient,
+      queue: { submit: async (j) => j.run() },
+      busyProbe: { appName: 'code.exe', fullscreen: false },
+    })
+    cases.push({
+      name: '风格路由：动漫插画进二次元词',
+      pass: /二次元|动漫插画/.test(animeStyleCaptured?.prompt ?? ''),
+      got: animeStyleCaptured?.prompt,
+    })
+    cases.push({
+      name: '风格路由：动漫摘掉写实细节 LoRA',
+      pass: !(animeStyleCaptured?.loras ?? []).some((l) => /RealisticSnapshot/i.test(String(l?.name ?? ''))),
+      got: (animeStyleCaptured?.loras ?? []).map((l) => l.name).join(','),
+    })
     // 2026-12-10 16:20 主人「生图路径有问题」：纯文字里说「深景深/24mm广角」曾被切成
     // depth 分支，depth 模板的 LoadImages 带着老的本地调试目录 → ComfyUI 直接崩。
     const depthOut = await draw({
@@ -3294,6 +3355,7 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
+
 
 
 
