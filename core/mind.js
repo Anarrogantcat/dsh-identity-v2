@@ -68,6 +68,7 @@ import * as vitality from './vitality.js'
 import { isDrawRequest, lockIntent } from './intent.js'
 import { pickIdea } from './drawIdeas.js'
 import { authorPrompts } from './drawDirector.js'
+import { topExamples } from './drawExperience.js'
 import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
@@ -352,6 +353,7 @@ async function replyDrawInBackground(ev, opts = {}) {
         count,
         style: opts.author.style,
         cfg: opts.cfg,
+        examples: topExamples(opts.cfg?.draw?.experience, 2),
       })
       if (ai.ok) {
         prompts = ai.data.prompts
@@ -680,6 +682,17 @@ async function runDraw(ev, opts = {}) {
     checked: checkInfo ? (checkInfo.ok ? 'pass' : 'fail') : 'skipped',
     eventClass: 'state-change',
   })
+  // 经验库：记「哪句话 + 什么风格 + 自检结果」，导演层以后可当少样本用（不存图、不存人）
+  try {
+    const { recordExperience } = await import('./drawExperience.js')
+    void recordExperience({
+      text: ev.text,
+      style: opts.style ?? '',
+      seed: dFinal.seed,
+      checked: checkInfo ? (checkInfo.ok ? 'pass' : 'fail') : 'skipped',
+      scope: ev.scope,
+    })
+  } catch { /* 经验库失败不影响出图 */ }
 
   // 体验记账：她也该记得自己刚才画了什么
   try {
@@ -989,7 +1002,7 @@ async function handleInner(raw, opts = {}) {
     const n = Math.max(1, Math.min(3, Number(idea.count) || 1))
     // 2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」。
     // 先让模型当导演写（有画面感的自然语言 + 自己选风格），写不出来再回退题材库。
-    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg })
+    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg, examples: topExamples(cfg?.draw?.experience, 2) })
     void audit('draw.selfIdea', {
       scope: ev.scope,
       by: ai.ok ? 'llm' : 'bank',

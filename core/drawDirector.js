@@ -114,7 +114,17 @@ export async function authorPrompts(opts = {}) {
     `要 ${count} 张，每条 prompt 对应一张。`,
     style ? `风格倾向：${style}（可以微调，但别跑太远）。` : '风格你自己选一个最合适的。',
     '用户没写主体/场景时，你自己想一个具体、有画面感的主题；用户写了主体就沿用，只补场景、光线、镜头。',
-  ].join('\n')
+  ]
+  const examples = (Array.isArray(opts.examples) ? opts.examples : [])
+    .map((x) => String(x ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+  if (examples.length) {
+    user.push('下面几句是过去出图后验收通过的写法，只学它的结构和具体度（镜头参数、光线方向、构图），不要照抄内容、不要重复同一个主题：')
+    examples.forEach((x, i) => user.push(`${i + 1}. ${x}`))
+  }
+  user.push('每条 60~140 字，别写「写实摄影」这类空泛标签堆砌。')
+  const userText = user.join('\n')
   // 1) 本地端点优先（配置了才走）
   const local = opts.cfg?.draw ?? {}
   const localUrl = String(local.directorLocalUrl ?? '').trim()
@@ -125,7 +135,7 @@ export async function authorPrompts(opts = {}) {
       model: localModel,
       apiKey: String(local.directorLocalApiKey ?? ''),
       system: DIRECTOR_SYSTEM,
-      user,
+      user: userText,
       timeoutMs: Number(local.directorLocalTimeoutMs) || 30000,
     })
     if (out.ok) {
@@ -139,7 +149,7 @@ export async function authorPrompts(opts = {}) {
   try {
     const res = await gen({
       system: DIRECTOR_SYSTEM,
-      user,
+      user: userText,
       cfg: opts.cfg ?? undefined,
       ev: { scene: 'draw' },
       timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,

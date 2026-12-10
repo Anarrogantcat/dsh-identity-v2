@@ -104,7 +104,7 @@ export const BUILTIN_PACKS = Object.freeze([
     src: 'builtin',
     enabled: true,
     keywords: ['近景', '半身', '特写', '大头照', '上半身'],
-    styleWords: '近景半身构图，85mm 中长焦，浅景深，焦点落在眼睛，背景柔和虚化',
+    styleWords: '近景半身构图，85mm 中长焦，f/1.4 浅景深，焦点落在眼睛，低四分之三视角，背景柔和散景',
     suffix: '',
     size: '',
     count: 0,
