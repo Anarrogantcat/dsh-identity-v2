@@ -2955,7 +2955,7 @@ export function selfTest() {
       pass: mossEngine('画一只猫', { engine: 'moss' }) === 'moss',
     })
     // 「用 MOSS 生成/出图」这类最自然的说法也要触发（2026-12-10 主人问出来的缺口）
-    const mossPhrases = ['用MOSS生成一张图', '用 moss 出图', '拿MOSS画', '用MOSS渲染', 'moss 底模画']
+    const mossPhrases = ['用MOSS生成一张图', '使用MOSS生成一张图', 'MOSS快档生成一张图', '用 moss 出图', '拿MOSS画', '用MOSS渲染', 'moss 底模画']
     const mossOk = mossPhrases.every((t) => mossEngine(t, {}) === 'moss')
     cases.push({
       name: 'mossEngine：用MOSS生成/出图/拿MOSS画/渲染 都触发；「moss 是一种植物」不触发',
