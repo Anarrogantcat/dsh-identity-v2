@@ -35,6 +35,7 @@ import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
+import { resolvePacks } from './promptPacks.js'
 import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
@@ -993,6 +994,23 @@ async function drawOnce(input = {}) {
     // 规则坏了不影响出图；错误在 draw.loraBad 里另有记录
   }
 
+  // 技能包（2026-12-10）：把三份外部技能里「确定性词库」的部分接进来。
+  // 命中就补风格词/收尾句/反向词，不命中零成本；模板类（三视图）还会改写张数。
+  let skill = { ids: [], names: [], styleWords: '', suffix: '', negative: [], size: '', count: 0 }
+  try {
+    skill = resolvePacks(input.text ?? '', d.promptPacks)
+    if (skill.ids.length) {
+      void audit('draw.skill', {
+        ids: skill.ids,
+        names: skill.names,
+        suffix: skill.suffix ? skill.suffix.slice(0, 80) : '',
+        eventClass: 'action',
+      })
+    }
+  } catch {
+    // 技能包坏了不影响出图
+  }
+
   // 提示词自动补抢额度时，先让最低价值的默认让位（默认让 photoreal），别把 Detailer 挤掉
   // 且：自动补命中「身材类」时，默认的身材条让位（同区域叠两条会放大身体比例/细节，
   // 用户实测胸乳头被画坏就是两类身材条叠出来的）
@@ -1043,6 +1061,7 @@ async function drawOnce(input = {}) {
   const posText = [
     cin.on ? `${posBase}，${cin.extra.join('，')}` : posBase,
     single.positive,
+    skill.suffix,
   ].filter(Boolean).join('，')
 
   const built = compose({
@@ -1051,7 +1070,7 @@ async function drawOnce(input = {}) {
     // 否则 turbo_anime 会被「照片/写实」的默认约束带成半写实（2026-12-09 03:1x 实测）。
     text: branch === 'animeFast' ? `${posText}，二次元插画，干净线稿，平涂上色，色彩明快` : posText,
     quality: d.quality ?? [],
-    styleWords: d.styleWords ?? [],
+    styleWords: [...(d.styleWords ?? []), ...(skill.styleWords ? [skill.styleWords] : [])],
     // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）；
     // 用户自己写了相反诉求（油光/虚化）时以用户为准，那一句「不加约束」则整组关掉
     guardWords: filterGuardWords(
@@ -1060,7 +1079,7 @@ async function drawOnce(input = {}) {
     ),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
-    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative],
+    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...skill.negative],
     maxTokens: Number(d.maxTokens) || undefined,
     // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开
     poseRules: d.poseRules !== false,

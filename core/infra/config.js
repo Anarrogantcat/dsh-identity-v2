@@ -475,6 +475,8 @@ export const DEFAULTS = Object.freeze({
     // 一句话自动挑 LoRA（2026-12-10 主人要）：语义意图表 + 压实测有效的条目，上限 2
     autoLoraPick: true,
     autoLoraMax: 2,
+    // 提示词技能包（2026-12-10）：面板「技能」页可开关/改触发词；内置包在 capability/promptPacks.js
+    promptPacks: [],
     loraRules: [
     { when: '国风|古风|水墨|汉服|山水|国潮|宋制|唐制|旗袍', lora: 'Krea2_Anything2RealCharacters-V3.safetensors', strength: 0.8 },
       { when: '胸|乳', lora: 'breasts-view-from-behind_Krea2_V1.0.safetensors', strength: 0.4 },

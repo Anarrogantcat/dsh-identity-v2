@@ -948,6 +948,7 @@ window.__ModuleLoader__.load({
       { key: 'memory', label: '记忆' },
       { key: 'persona', label: '人设' },
       { key: 'draw', label: '画图' },
+      { key: 'skills', label: '技能' },
       { key: 'voice', label: '语音' },
       { key: 'channel', label: '通道' },
       { key: 'danger', label: '权限与审计' },
@@ -1001,9 +1002,9 @@ window.__ModuleLoader__.load({
       })))
       const cats = SETTINGS_CATS
         .map((c) => ({ ...c, n: secs.filter((s) => s.cat === c.key).length }))
-        .filter((c) => c.n > 0)
+        .filter((c) => c.n > 0 || c.key === 'skills')
       const active = cat && cats.some((c) => c.key === cat) ? cat : (cats[0]?.key ?? 'chat')
-      const shown = secs.filter((s) => s.cat === active)
+      const shown = active === 'skills' ? [] : secs.filter((s) => s.cat === active)
       return h('div', null,
         h('div', { className: 'idn7-subtabs' }, cats.map((c) => h('button', {
           key: c.key,
@@ -1011,6 +1012,7 @@ window.__ModuleLoader__.load({
           onClick: () => setCat(c.key),
         }, c.label, h('span', { className: 'n' }, String(c.n))))),
         h('div', { className: 'idn7-settings-grid' },
+          active === 'skills' ? h(SkillsCard) : null,
           shown.map(({ key, g, sec }) => h(Card, {
             key,
             title: sec.key === g.id ? (g.label ?? g.id) : sec.label,
@@ -1046,6 +1048,72 @@ window.__ModuleLoader__.load({
           save.phase === 'done' ? h('span', { className: 'ok' }, save.msg) : null,
           save.phase === 'err' ? h('span', { className: 'bad' }, save.msg) : null,
         ),
+      )
+    }
+
+    /* 技能控制台（2026-12-10）：控制词库类技能包的开关与触发词，并能就地测一句话命中仰么。 */
+    function SkillsCard() {
+      const [packs, setPacks] = React.useState(null)
+      const [err, setErr] = React.useState('')
+      const [busy, setBusy] = React.useState('')
+      const [text, setText] = React.useState('')
+      const [probe, setProbe] = React.useState(null)
+      const load = React.useCallback(async () => {
+        const r = await panelPost('skills')
+        if (r.ok && r.data?.packs) { setPacks(r.data.packs); setErr('') }
+        else setErr(r.error ?? '读技能包失败')
+      }, [])
+      React.useEffect(() => { load() }, [load])
+      const save = async (pack) => {
+        setBusy(pack.id)
+        const r = await panelPost('skills.save', { pack })
+        setBusy('')
+        if (r.ok && r.data?.packs) setPacks(r.data.packs)
+        else setErr(r.error ?? '保存失败')
+      }
+      const toggle = (p) => save({ ...p, enabled: !p.enabled })
+      const editKw = (p, v) => { setPacks((list) => list.map((x) => x.id === p.id ? { ...x, keywordsText: v } : x)) }
+      const commitKw = (p) => {
+        const keywords = String(p.keywordsText ?? '').split(/[、,，\s]+/).map((x) => x.trim()).filter(Boolean)
+        if (!keywords.length) { setErr('触发词不能为空'); return }
+        save({ ...p, keywords })
+      }
+      const test = async () => {
+        const r = await panelPost('skills.test', { text })
+        setProbe(r.ok ? r.data : { error: r.error ?? '测试失败' })
+      }
+      if (!packs) return h(Card, { title: '技能包', badge: '读取中', badgeKind: 'new' }, err ? h('div', { className: 'bad' }, err) : h(Skeleton, { width: '60%' }))
+      return h(Card, { title: '技能包', badge: `${packs.length} 个`, badgeKind: 'ext' },
+        h('div', { style: { marginBottom: '10px', color: 'var(--muted, #889)', fontSize: '12px' } },
+          '命中触发词就自动补风格词/收尾句；三视图这类模板还会改张数。改完即生效。'),
+        h('table', { className: 'idn7-table' },
+          h('thead', null, h('tr', null, h('th', null, '技能'), h('th', null, '触发词'), h('th', null, '说明'))),
+          h('tbody', null, packs.map((p) => h('tr', { key: p.id },
+            h('td', null,
+              h('label', { className: 'idn7-switch' },
+                h('input', { type: 'checkbox', checked: !!p.enabled, disabled: busy === p.id, onChange: () => toggle(p) }),
+                h('span', { className: 'idn7-switch-text' }, p.enabled ? '开' : '关')),
+              h('b', { style: { marginLeft: '6px' } }, p.name),
+              h('div', { className: 'idn7-settings-id' }, h('code', null, p.id + (p.src === 'builtin' ? ' · 内置' : ' · 自建')))),
+            h('td', null, h('input', {
+              className: 'idn7-input', value: p.keywordsText ?? '', disabled: busy === p.id,
+              onChange: (e) => editKw(p, e.target.value),
+              onBlur: () => commitKw(p),
+            })),
+            h('td', { className: 'idn7-settings-why' }, h('div', null, p.desc || '—')),
+          ))),
+        ),
+        h('div', { style: { marginTop: '12px' } },
+          h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, '试一句'),
+          h('div', { style: { display: 'flex', gap: '6px' } },
+            h('input', { className: 'idn7-input', style: { flex: 1 }, value: text, placeholder: '', onChange: (e) => setText(e.target.value) }),
+            h('button', { className: 'idn7-btn', onClick: test }, '测试')),
+          probe ? h('div', { style: { marginTop: '8px', fontSize: '12px', whiteSpace: 'pre-wrap' } },
+            probe.error ? probe.error
+              : `命中：${(probe.names || []).join('、') || '无'}
+风格词：${probe.styleWords || '—'}
+收尾句：${probe.suffix || '—'}`) : null),
+        err ? h('div', { className: 'bad', style: { marginTop: '8px' } }, err) : null,
       )
     }
 

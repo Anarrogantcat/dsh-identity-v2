@@ -418,6 +418,53 @@ export function mountRoutes(ctx, opts = {}) {
           sendJson(res, 200, { ok: true, data: { changed: v.clean, groups: grouped(cfg) } })
           return
         }
+        if (action === 'skills') {
+          const getSettings = opts.getSettings ?? (() => loadConfig())
+          try {
+            const cfg = await getSettings()
+            const pp = await import('./capability/promptPacks.js')
+            sendJson(res, 200, { ok: true, data: { packs: pp.viewPacks(cfg?.draw?.promptPacks ?? []) } })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: `读技能包失败：${err?.message ?? err}` })
+          }
+          return
+        }
+        if (action === 'skills.save') {
+          const getSettings = opts.getSettings ?? (() => loadConfig())
+          const putSettings = opts.putSettings ?? saveConfig
+          const pp = await import('./capability/promptPacks.js')
+          try {
+            const cfg = await getSettings()
+            const cur = Array.isArray(cfg?.draw?.promptPacks) ? cfg.draw.promptPacks : []
+            const r = pp.upsertPack(cur, body?.pack ?? {})
+            if (!r.ok) {
+              sendJson(res, 200, { ok: false, code: 'invalid', error: r.error })
+              return
+            }
+            const w = await putSettings({ draw: { promptPacks: r.data } })
+            if (w?.ok === false) {
+              sendJson(res, 200, { ok: false, code: 'write_failed', error: w.error ?? '写配置失败' })
+              return
+            }
+            void audit('skills.save', { id: String(body?.pack?.id ?? '').slice(0, 60), eventClass: 'state-change' })
+            const after = await getSettings()
+            sendJson(res, 200, { ok: true, data: { packs: pp.viewPacks(after?.draw?.promptPacks ?? []) } })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: `保存技能包失败：${err?.message ?? err}` })
+          }
+          return
+        }
+        if (action === 'skills.test') {
+          const getSettings = opts.getSettings ?? (() => loadConfig())
+          try {
+            const cfg = await getSettings()
+            const pp = await import('./capability/promptPacks.js')
+            sendJson(res, 200, pp.testPacks(body?.text ?? '', cfg?.draw?.promptPacks ?? []))
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: `测试失败：${err?.message ?? err}` })
+          }
+          return
+        }
         if (action === 'audit') {
           // tail 有上限：有人传 999999 不能把内存打满
           const tail = Math.max(1, Math.min(500, Number(body.tail) || 50))

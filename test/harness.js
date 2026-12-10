@@ -3847,6 +3847,23 @@ export async function stage26Test() {
       j = JSON.parse(res.body)
       all = line(j.ok === true, '合法改动保存成功', j.error) && all
       all = line(j.data?.changed?.['draw.loras.max'] === 6, '回执里说清改了什么', JSON.stringify(j.data?.changed)) && all
+      // 技能页（2026-12-10）：读 / 非法拒绝 / 保存触发词 / 测试命中
+      res = mkRes()
+      await h2(mkReq('POST', JSON.stringify({ action: 'skills' })), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === true && Array.isArray(j.data.packs) && j.data.packs.length >= 6, 'B6b skills 返回内置包', String(j.data?.packs?.length)) && all
+      res = mkRes()
+      await h2(mkReq('POST', JSON.stringify({ action: 'skills.save', pack: { id: 'Bad Id!', keywords: ['x'] } })), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === false && j.code === 'invalid', 'B6c 非法技能 id 被拒', j.code) && all
+      res = mkRes()
+      await h2(mkReq('POST', JSON.stringify({ action: 'skills.save', pack: { id: 'yusu-photo', keywords: ['写真', '拍一张'] } })), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === true && j.data.packs.some((p) => p.id === 'yusu-photo' && p.enabled === true), 'B6d 技能触发词保存', j.error) && all
+      res = mkRes()
+      await h2(mkReq('POST', JSON.stringify({ action: 'skills.test', text: '来张三视图' })), res)
+      j = JSON.parse(res.body)
+      all = line(j.ok === true && Array.isArray(j.data.ids) && j.data.ids.includes('yusu-tri-view'), 'B6e 技能测试命中', JSON.stringify(j.data?.ids)) && all
       // 回执带最新全量，界面不用再请求一次
       all = line(Array.isArray(j.data?.groups), '保存顺带回最新全量（省一次往返）') && all
 
@@ -7283,6 +7300,23 @@ async function stage50Test() {
     await h(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 6 } })), res)
     j = JSON.parse(res.body)
     all = line(j.ok === true && j.data.changed['draw.loras.max'] === 6, 'B6 settings.save 生效') && all
+    // 技能页（2026-12-10）：读 / 非法拒绝 / 保存触发词 / 测试命中
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'skills' })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === true && Array.isArray(j.data.packs) && j.data.packs.length >= 6, 'B6b skills 返回内置包', String(j.data?.packs?.length)) && all
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'skills.save', pack: { id: 'Bad Id!', keywords: ['x'] } })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === false && j.code === 'invalid', 'B6c 非法技能 id 被拒', j.code) && all
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'skills.save', pack: { id: 'yusu-photo', keywords: ['写真', '拍一张'] } })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === true && j.data.packs.some((p) => p.id === 'yusu-photo' && p.enabled === true), 'B6d 技能触发词保存', j.error) && all
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'skills.test', text: '来张三视图' })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === true && Array.isArray(j.data.ids) && j.data.ids.includes('yusu-tri-view'), 'B6e 技能测试命中', JSON.stringify(j.data?.ids)) && all
 
     // audit
     res = mkRes()
