@@ -47,6 +47,22 @@ export function topExamples(list, n = 3) {
 }
 
 /** 记一条（失败不抛，绝不影响出图主流程） */
+/** 给最近一条经验打「像/不像」（#好图 / #不像） */
+export async function markLastRating(rating, note = '') {
+  try {
+    const r = rating === 'up' || rating === 'down' ? rating : ''
+    if (!r) return { ok: false, error: 'rating 只能是 up/down' }
+    const cfg = await loadConfig({ fresh: true })
+    const list = Array.isArray(cfg?.draw?.experience) ? cfg.draw.experience : []
+    if (!list.length) return { ok: false, error: '经验库还是空的，先画一张' }
+    const next = list.map((x, i) => (i === 0 ? { ...x, rating: r, note: String(note ?? '').slice(0, 60) } : x))
+    await saveConfig({ draw: { experience: next } })
+    return { ok: true, rating: r, text: String(list[0]?.text ?? '') }
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
+  }
+}
+
 export async function recordExperience(entry = {}) {
   try {
     const cfg = await loadConfig({ fresh: true })

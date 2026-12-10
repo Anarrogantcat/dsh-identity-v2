@@ -12,6 +12,7 @@ import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.
 import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
 import { sceneOf } from './event.js'
 import { recallDraw } from './drawRecent.js'
+import { markLastRating } from './drawExperience.js'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -43,6 +44,8 @@ export const COMMANDS = Object.freeze([
   { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
+  { name: '好图', alias: ['像了', '好评'], usage: '#好图', desc: '上一张「像」：进经验库，导演下次当少样本' },
+  { name: '不像', alias: ['差图'], usage: '#不像 [原因]', desc: '上一张「不像」：当反例，下次避开' },
   { name: '清显存', alias: ['freecomfy', '清缓存'], usage: '#清显存', desc: '让 ComfyUI 卸模型、释放显存和内存' },
   { name: '画帮助', alias: ['drawhelp'], usage: '#画帮助', desc: '生图帮助（出一张图卡，照着点）' },
   { name: '角色', alias: ['人设', '角色卡'], usage: '#角色 林月：黑长直、冷感｜#角色 列表｜#角色 林月 删', desc: '角色卡：存人设描写，画这个角色时自动拼进提示词' },
@@ -306,6 +309,18 @@ export async function dispatch(req = {}) {
       return runCapability(p.name, p.args, req)
 
     // ---- 生图帮助：出一张图卡（旧插件行为；token 0，不走模型）----
+    case '好图':
+    case '不像': {
+      const note = String(args ?? '').trim()
+      const r = await markLastRating(name === '好图' ? 'up' : 'down', note)
+      if (!r.ok) return { text: r.error ?? '没记上。' }
+      return {
+        text:
+          name === '好图'
+            ? '记住了，这句算好图：「' + r.text + '」'
+            : '记下了，这句算不像：「' + r.text + '」' + (note ? '（' + note + '）' : ''),
+      }
+    }
     case '画帮助': {
       const png = fileURLToPath(new URL('../assets/help/draw-help.png', import.meta.url))
       if (!existsSync(png)) {

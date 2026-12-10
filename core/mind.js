@@ -537,6 +537,14 @@ async function runDraw(ev, opts = {}) {
   })()
   if (!r?.ok && transient && opts._retried !== true) {
     void audit('draw.retry', { scope: ev.scope, stage: r?.stage, error: String(r?.error ?? '').slice(0, 120), eventClass: 'decision' })
+    // 重试前先探活；ComfyUI 真没起、又配了启动命令，就拉起来再等（自愈，不影响聊天）
+    try {
+      const { healComfy } = await import('./comfy-heal.js')
+      const healed = await healComfy({ cfg })
+      void audit('draw.heal', { scope: ev.scope, ok: Boolean(healed?.ok), started: Boolean(healed?.started), already: Boolean(healed?.already), error: String(healed?.error ?? '').slice(0, 120), eventClass: 'state-change' })
+    } catch (err) {
+      void audit('draw.heal', { scope: ev.scope, ok: false, error: String(err?.message ?? err).slice(0, 120), eventClass: 'state-change' })
+    }
     await new Promise((resolve) => setTimeout(resolve, 4000))
     const retry = await draw({
       text: ev.text,

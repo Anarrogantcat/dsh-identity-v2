@@ -1191,7 +1191,12 @@ async function drawOnce(input = {}) {
     // 动漫快档（Turbo Anime）：模板是写实口径的 fast，正向必须显式给二次元收尾词，
     // 否则 turbo_anime 会被「照片/写实」的默认约束带成半写实（2026-12-09 03:1x 实测）。
     text: branch === 'animeFast' ? `${posText}，二次元插画，干净线稿，平涂上色，色彩明快` : posText,
-    quality: d.quality ?? [],
+    quality: [
+      ...(Array.isArray(d.quality) ? d.quality : []),
+      !wantsAnime && !sceneMode.on && (PERSON_RE.test(text) || char.data.subject === 'her') && cfg?.draw?.skinRealism !== false
+        ? '未修图肤质，可见毛孔与细纹，自然皮肤光泽'
+        : '',
+    ].filter(Boolean),
     styleWords: [...(d.styleWords ?? []), ...(skill.styleWords ? [skill.styleWords] : [])],
     // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）；
     // 用户自己写了相反诉求（油光/虚化）时以用户为准，那一句「不加约束」则整组关掉

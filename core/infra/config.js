@@ -530,6 +530,10 @@ export const DEFAULTS = Object.freeze({
     // 2026-12-11 主人「调整为最佳上限，允许联网查询」：社区/ComfyUI 文档一致口径是同时 2~3 条最稳，
     // 4 条开始互相抢风格，5 条以上容易出伪影；所以自动挑默认 3、上限 4，整组硬上限 6。
     autoLoraMax: 3,
+    // 去塑料感（2026-12-11）：真人/画她时自动补「未修图肤质」正向词；不想要就设 false
+    skinRealism: true,
+    // ComfyUI 挂了/没起时的自愈命令（如 "python main.py --listen"）；留空=只重试不拉起
+    comfyStartCmd: '',
     // 提示词技能包（2026-12-10）：面板「技能」页可开关/改触发词；内置包在 capability/promptPacks.js
     promptPacks: [],
     loraRules: [
