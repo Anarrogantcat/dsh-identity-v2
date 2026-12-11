@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
+    --line:#1e2a3c; --line2:#26344a;
+    --ink:#eaf1fb; --ink2:#b7c5d8; --ink3:#8496ad;
+    --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
+    --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:900px;background:
+      radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
+      radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+    padding:22px 20px 16px;font-size:13px;line-height:1.55;
+  }
+  header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .title{font-size:23px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
+  .sub{margin-top:5px;color:var(--ink3);font-size:12px}
+  .sub b{color:var(--ink2);font-weight:600}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .chip{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;align-items:start}
+  .full{grid-column:1 / -1}
+  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:13px;padding:12px 13px 9px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,var(--line2));opacity:.85}
+  .h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+  .h .t{font-size:14px;font-weight:700;color:var(--ink)}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
+  .row{display:grid;grid-template-columns:112px 1fr;gap:9px;padding:4px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  .two .row{grid-template-columns:104px 1fr}
+  .row:first-of-type{border-top:0}
+  .k{font-family:var(--mono);font-size:11.5px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12px}
+  .v b{color:var(--ink);font-weight:600}
+  .v em{color:var(--amber);font-style:normal}
+  .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:14px;padding-top:9px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  footer b{color:var(--ink2);font-weight:600}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>LoRA 怎么用</div>
+    <div class="sub">默认组常开 · 说到身材/风格词<b>自动补</b> · <code>#lora</code> 手动叠 · 只拦真冲突</div>
+    <div class="chips">
+      <span class="chip hot">#lora</span>
+      <span class="chip">#lora 12 0.7</span>
+      <span class="chip">#lora 叠 12</span>
+      <span class="chip">#lora 清空</span>
+    </div>
+  </div>
+</header>
+
+<div class="grid">
+
+  <div class="card" style="--acc:var(--pink)">
+    <div class="h"><span class="idx">1</span><span class="t">说到就自动挂</span><span class="tag">不用记文件名</span></div>
+      <div class="row"><span class="k">胸 / 乳</span><span class="v">背后视角·胸部 <em>0.4</em>（和默认组共存）</span></div>
+      <div class="row"><span class="k">体态 / 身材</span><span class="v">体态 <em>0.3</em></span></div>
+      <div class="row"><span class="k">臀 / 屁股</span><span class="v">臀线 <em>0.4</em></span></div>
+      <div class="row"><span class="k">胸围 / 大小胸</span><span class="v">胸部尺寸 <em>0.3</em>；说「大胸」再 +4、「小胸」-5（滑块）</span></div>
+      <div class="row"><span class="k">国风 / 汉服</span><span class="v">国风 LoRA <em>0.8</em>，走写实分支（涂真、不画成二次元）</span></div>
+      <div class="row"><span class="k">规则在哪</span><span class="v">设置 → 生图 → <code>loraRules</code>：说法 → 文件名 + 强度</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--violet)">
+    <div class="h"><span class="idx">2</span><span class="t">手动叠层</span><span class="tag">最多 4 条</span></div>
+      <div class="row"><span class="k">#lora</span><span class="v">本机清单：编号 + 架构 + 说明（找编号用）</span></div>
+      <div class="row"><span class="k">#lora 序 0.7</span><span class="v">叠一条，强度 0.7</span></div>
+      <div class="row"><span class="k">#lora 叠 序号</span><span class="v">在默认组上追加（默认强度 0.7）</span></div>
+      <div class="row"><span class="k">#lora 清空</span><span class="v">撤掉叠层，回到默认组</span></div>
+      <div class="row"><span class="k">叠加顺序</span><span class="v">叠层在前、默认组在后；超 <code>maxTotal</code> 会按优先级让位并写审计</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--cyan)">
+    <div class="h"><span class="idx">3</span><span class="t">默认组挂什么</span><span class="tag">引擎不同、组不同</span></div>
+      <div class="row"><span class="k">K2 · 8 条</span><span class="v">写实细节 <em>1.0</em> · 身材 <em>0.7</em> · 风情万种 <em>1.0</em> · 文本融合 <em>1.0</em> · 写实锁定 <em>0.4</em> · 体态 <em>0.6</em> · 胸部 <em>0.45</em> · <b>MysticXXX_v4 0.7</b></span></div>
+      <div class="row"><span class="k">MOSS · 4 条</span><span class="v">MOSSRealisticSnapshotV1 <em>1.0</em> · moss_pussy <em>0.6</em> · MysticXXX-Moss <em>0.7</em> · <b>K2 专用条自动过滤</b>（架构不对一律不挂）</span></div>
+      <div class="row"><span class="k">额度</span><span class="v"><code>maxTotal 7</code>：默认组本身已占满，叠层会先让位再挂，每次都写 <code>draw.loraDrop</code> 审计</span></div>
+      <div class="row"><span class="k">在哪改</span><span class="v">设置 → 生图 → <b>LoRA 默认组</b>（每行「文件名@强度」）</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--amber)">
+    <div class="h"><span class="idx">4</span><span class="t">冲突与禁区</span><span class="tag">只拦真冲突</span></div>
+      <div class="row"><span class="k">禁区</span><span class="v"><b>Detailer-KREA2 已禁用</b>：模板槽位里开着也不生效（会磨皮+加重油光）</span></div>
+      <div class="row"><span class="k">实测无效</span><span class="v"><b>8 支同图/秒回</b>（底座不认，等于没装）：大肥鱼本体、暗黑线稿、国风、HMNSFW AIO V2.5、mons pubis krea2 loraholic、NSFW 22 H e8、NSS MOSS v2、PSCowgirl</span></div>
+      <div class="row"><span class="k">查最新</span><span class="v">加新 LoRA 后发 <code>#lora 压测</code> → 出实时卡（红=无效、绿=有效）</span></div>
+      <div class="row"><span class="k">硬拦</span><span class="v">两个角色抢主体 · 写实 vs 动漫 · 同一条重复 · 架构不符（K2 条挂 MOSS 底模）</span></div>
+      <div class="row"><span class="k">可共存</span><span class="v">胸部/臀线/体态/尺寸这类身材条不互斥；但自动补身材时「天魔身材」让位，避免两条叠着放大</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--green)">
+    <div class="h"><span class="idx">5</span><span class="t">画她 · 角色条</span><span class="tag">锁脸走角色库</span></div>
+      <div class="row"><span class="k">画大肥鱼</span><span class="v">自动挂鲸鱼娘本人的设定组 + <code>aigirls_krea2</code>，顶掉「风情万种」</span></div>
+      <div class="row"><span class="k">#定妆 名字</span><span class="v">锁的是<b>脸</b>（走参考图），不是 LoRA；换衣服只改服装段</span></div>
+      <div class="row"><span class="k">挂不上</span><span class="v">非 krea2 架构的会被拒；没登记的会标 <code>[未登记]</code>，按 krea2 试</span></div>
+  </div>
+
+</div>
+
+<footer><span>自动只补「这次描述里说到」的；没触发就手动叠</span><span><b>大肥鱼 v2 · LoRA 帮助</b></span></footer>
+</body></html>

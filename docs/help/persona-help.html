@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
+    --line:#1e2a3c; --line2:#26344a;
+    --ink:#eaf1fb; --ink2:#b7c5d8; --ink3:#8496ad;
+    --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
+    --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:900px;background:
+      radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
+      radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+    padding:22px 20px 16px;font-size:13px;line-height:1.55;
+  }
+  header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .title{font-size:23px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
+  .sub{margin-top:5px;color:var(--ink3);font-size:12px}
+  .sub b{color:var(--ink2);font-weight:600}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .chip{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;align-items:start}
+  .full{grid-column:1 / -1}
+  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:13px;padding:12px 13px 9px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,var(--line2));opacity:.85}
+  .h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+  .h .t{font-size:14px;font-weight:700;color:var(--ink)}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
+  .row{display:grid;grid-template-columns:112px 1fr;gap:9px;padding:4px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  .two .row{grid-template-columns:104px 1fr}
+  .row:first-of-type{border-top:0}
+  .k{font-family:var(--mono);font-size:11.5px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12px}
+  .v b{color:var(--ink);font-weight:600}
+  .v em{color:var(--amber);font-style:normal}
+  .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:14px;padding-top:9px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  footer b{color:var(--ink2);font-weight:600}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>我的人设怎么定</div>
+    <div class="sub">设置 → 人设：基础人设<b>留空=内置</b>，写了=顶掉内核但底线强制保留</div>
+    <div class="chips">
+      <span class="chip hot">#人设</span>
+      <span class="chip">#心情</span>
+      <span class="chip">#承诺</span>
+    </div>
+  </div>
+</header>
+
+<div class="grid">
+
+  <div class="card" style="--acc:var(--violet)">
+    <div class="h"><span class="idx">1</span><span class="t">基础人设</span><span class="tag">底座</span></div>
+      <div class="row"><span class="k">设置 → 人设 → 基础人设</span><span class="v">多行文本框；留空 = 内置「大肥鱼」底座</span></div>
+      <div class="row"><span class="k">写了自定义</span><span class="v">顶掉内置内核，但底线段（不骂、不人身攻击、不装人类）强制保留</span></div>
+      <div class="row"><span class="k">查看当前</span><span class="v">群里发「人设」，回前 800 字</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--cyan)">
+    <div class="h"><span class="idx">2</span><span class="t">人设怎么长</span><span class="tag">怎么长</span></div>
+      <div class="row"><span class="k">观察 → 变实 → 固化</span><span class="v">traits 只有反复出现的习惯才会固化，不一次定终身</span></div>
+      <div class="row"><span class="k">动态段</span><span class="v">情绪 / 好感 / 立场 / 记忆是每轮拼进去的，不写进底座</span></div>
+      <div class="row"><span class="k">字数上限</span><span class="v"><code>persona.maxChars</code> 默认 1400；超了先砍情绪/生长/举例，底线不砍</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--pink)">
+    <div class="h"><span class="idx">3</span><span class="t">她怎么说话</span><span class="tag">说话方式</span></div>
+      <div class="row"><span class="k">短句、接话、有态度</span><span class="v">默认一两句；不写成声明/文档/免责说明</span></div>
+      <div class="row"><span class="k">认自己是谁</span><span class="v">知道自己是 AI 鲸鱼娘，但不端着、不装人类、不吹权限</span></div>
+      <div class="row"><span class="k">拒的方式</span><span class="v">不想答会直接说不想，不写长篇免责</span></div>
+  </div>
+
+</div>
+
+<footer><span>底线在你写的人设里没有也会自动补上</span><span><b>大肥鱼 v2 · 人设帮助</b></span></footer>
+</body></html>

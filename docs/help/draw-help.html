@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
+    --line:#1e2a3c; --line2:#26344a;
+    --ink:#eaf1fb; --ink2:#b7c5d8; --ink3:#8496ad;
+    --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
+    --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:900px;background:
+      radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
+      radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+    padding:22px 20px 16px;font-size:13px;line-height:1.55;
+  }
+  header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .title{font-size:23px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
+  .sub{margin-top:5px;color:var(--ink3);font-size:12px}
+  .sub b{color:var(--ink2);font-weight:600}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .chip{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;align-items:start}
+  .full{grid-column:1 / -1}
+  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:13px;padding:12px 13px 9px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,var(--line2));opacity:.85}
+  .h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+  .h .t{font-size:14px;font-weight:700;color:var(--ink)}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
+  .row{display:grid;grid-template-columns:112px 1fr;gap:9px;padding:4px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  .two .row{grid-template-columns:104px 1fr}
+  .row:first-of-type{border-top:0}
+  .k{font-family:var(--mono);font-size:11.5px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12px}
+  .v b{color:var(--ink);font-weight:600}
+  .v em{color:var(--amber);font-style:normal}
+  .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:14px;padding-top:9px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  footer b{color:var(--ink2);font-weight:600}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>怎么让我画图</div>
+    <div class="sub">MOSS / Krea2 双引擎 · 本地 ComfyUI · <b>不花钱</b> · 说人话就行</div>
+    <div class="chips">
+      <span class="chip hot">画个少女</span>
+      <span class="chip">#画 &lt;描述&gt;</span>
+      <span class="chip">带图 + 描述</span>
+      <span class="chip">#定妆 林月</span>
+      <span class="chip">#画状态</span>
+    </div>
+  </div>
+</header>
+
+<div class="grid">
+
+  <div class="card" style="--acc:var(--cyan)">
+    <div class="h"><span class="idx">1</span><span class="t">开口就行</span><span class="tag">最省事</span></div>
+      <div class="row"><span class="k">画个 XX</span><span class="v">自然语言描述，默认就够好：<em>画个白发少女站在雪里，红披风</em></span></div>
+      <div class="row"><span class="k">#画 &lt;描述&gt;</span><span class="v">命令式，等价，参数照旧</span></div>
+      <div class="row"><span class="k">带图 + 描述</span><span class="v">能看图：默认走参考图保构图；说「图生图 / 改成…」走 img2img；QQ 图片地址自动下载</span></div>
+      <div class="row"><span class="k">画我 / 画大肥鱼</span><span class="v">「画我」=画说话人自己（要像你得先 <code>#定妆 你的名字</code>）；「画大肥鱼」=画鲸鱼娘本人（套她的设定）</span></div>
+      <div class="row"><span class="k">#定妆 林月</span><span class="v">把这张脸锁进角色库（<b>每人一个库</b>，群友锁的只有自己看得见）。<b>抽卡出了好几张？</b>带编号挑：<code>#定妆 林月 2</code> = 最近这批第 2 张；不带图默认取最近一张。<b>小说作者也在这套里</b>：说「画我 / 画我的角色 / 画我的女主」= 用你自己锁的角色（锁了多个会先问画哪个；想画自己的脸就把自己锁成「我」）；之后说「林月」自动带上这张脸</span></div>
+      <div class="row"><span class="k">#定妆 列表</span><span class="v">看锁了谁 / 取消（#定妆 空 = 清掉全部）；列表带编号，说「画 #2」或「画 2」就选第 2 个</span></div>
+      <div class="row"><span class="k">#角色 林月：黑长直…</span><span class="v">存<b>人设卡</b>（外貌/性格/常穿），之后「画林月」自动拼进去——小说作者不用每次重写；主人建的卡公共，群友建的只有自己看得见</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--pink)">
+    <div class="h"><span class="idx">2</span><span class="t">说清楚就不用等</span><span class="tag">少一轮追问</span></div>
+      <div class="row"><span class="k">画 / 画一张</span><span class="v">尺寸没说就 <em>2K 竖图</em>，<b>默认 8 步</b>，先出图不反问</span></div>
+      <div class="row"><span class="k">要快</span><span class="v">4 步草稿 ≈25s；说「精修」8 步 + 放大 + 4 步 ≈60s</span></div>
+      <div class="row"><span class="k">换画风</span><span class="v">「动漫 / 二次元」→ 纯二次元底模；「国风 / 汉服」→ 写实 + 国风 LoRA；「写实 / 真人」→ 写实组</span></div>
+      <div class="row"><span class="k">动漫快出</span><span class="v">Turbo Anime 8 步 + 1.5× 放大 ≈37s（平涂、手细节略糙，出图后检查手）</span></div>
+      <div class="row"><span class="k">材质 / 反光</span><span class="v">出现丝袜/皮革却没写哑光 → 自动补「哑光尼龙、无塑料反光」；漆皮只提醒哑光</span></div>
+      <div class="row"><span class="k">姿势 / 动作</span><span class="v">方位写「画面左右」、说清单人；只写姿势会自动补「人物完整可见、头顶脚下留白、双腿等长」（K2 负面词无效，只能正向堵）</span></div>
+      <div class="row"><span class="k">抽卡多张</span><span class="v">「抽卡」出 2 张；「3 张」出 3 张（一次最多 3）</span></div>
+      <div class="row"><span class="k">改：水彩</span><span class="v">在原图上一版基础上换风格，不用重开一局</span></div>
+      <div class="row"><span class="k">图生图强度</span><span class="v">默认 0.45；「图生图 0.3 / 强度 60%」自己定，说「更像原图 / 只换风格 / 别改脸」→0.3，「彻底改」→0.65（数字越小越贴原图）</span></div>
+      <div class="row"><span class="k">出片 / 电影感</span><span class="v">成片档：一采 20 步 + 1.5× 二采 ≈3 分钟，细节最狠</span></div>
+      <div class="row"><span class="k">补约束</span><span class="v">「高清 / 细节 / 质感 / 哑光」自动补正向词；说「不要…」K2 无效，改写成「要…」</span></div>
+      <div class="row"><span class="k">重画 / 再来一张</span><span class="v">不想重打描述：照上一张再画一张（6 小时有效）</span></div>
+      <div class="row"><span class="k">不回</span><span class="v">追问后 90 秒没说话就作废，不催</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--amber)">
+    <div class="h"><span class="idx">3</span><span class="t">档位与引擎</span><span class="tag">全部实测</span></div>
+      <div class="two"><div><div class="row"><span class="k">默认（Krea2）</span><span class="v"><b>8 步 + MysticXXX_v4 0.7</b> ≈35-55s，皮肤/质感最好</span></div>
+      <div class="row"><span class="k">快</span><span class="v">4 步 ≈25s，草稿；设置→「Krea2 草稿步数」可改</span></div>
+      <div class="row"><span class="k">精修</span><span class="v">8 步 + 放大 + 4 步 ≈60s，结构最稳</span></div>
+      <div class="row"><span class="k">出片</span><span class="v">二采成片 ≈190s（1536×2048 起，可 2K）</span></div>
+      <div class="row"><span class="k">动漫</span><span class="v">纯二次元底模 8+8 步 ≈70-100s；说「动漫快出」= 8 步 + 放大 ≈37s；「用 RedMix 画动漫」= 半写实 4 步</span></div></div><div><div class="row"><span class="k">用 MOSS 画</span><span class="v">MOSS 引擎：快 8 步 ≈10-30s / 精 25 步 ≈45-66s；设置里可切默认</span></div>
+      <div class="row"><span class="k">分辨率</span><span class="v">「2560x1440 / 16:9 / 电脑壁纸 / 手机壁纸 / 1K / 草稿 / 特写 / 全身」按比例给画布</span></div>
+      <div class="row"><span class="k">12 步别用</span><span class="v">作者那套 12 步只配他们的 turbo 底模，我们这边会出颗粒</span></div>
+      <div class="row"><span class="k">二采</span><span class="v">默认开：半分辨率一采 → 2× 上采样 → 0.15/2-3 步补细节；说「不要二采」关</span></div>
+      <div class="row"><span class="k">切引擎/底模</span><span class="v"><code>#引擎 moss</code> / <code>#底模 dirty</code>，也能在设置→生图里点</span></div></div></div>
+  </div>
+
+  <div class="card" style="--acc:var(--violet)">
+    <div class="h"><span class="idx">4</span><span class="t">LoRA</span><span class="tag">本体不要动</span></div>
+      <div class="row"><span class="k">默认组 8 条</span><span class="v">写实细节 1.0 / 身材 0.7 / 风格 1.0 / 文本融合 1.0 / 写实锁定 0.4 / 体态 0.6 / 胸部 0.45 / Mystic v4 0.7</span></div>
+      <div class="row"><span class="k">#lora</span><span class="v">列本机清单（编号 + 架构 + 说明），直接报编号挂</span></div>
+      <div class="row"><span class="k">#lora 序号 0.7</span><span class="v">叠一条；最多 4 条，超了互相压制</span></div>
+      <div class="row"><span class="k">#lora 清空</span><span class="v">撤掉叠层，回到默认组</span></div>
+      <div class="row"><span class="k">禁区</span><span class="v"><code>Detailer-KREA2</code> 已禁用（过锐/油光）；另 8 支实测同图/秒回，发 <code>#lora 压测</code> 看名单</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--green)">
+    <div class="h"><span class="idx">5</span><span class="t">自动挂 LoRA</span><span class="tag">说到就挂</span></div>
+      <div class="row"><span class="k">胸 / 乳</span><span class="v">背后视角·胸部 0.4（和默认组共存）</span></div>
+      <div class="row"><span class="k">体态 / 身材</span><span class="v">体态 0.3</span></div>
+      <div class="row"><span class="k">臀 / 屁股</span><span class="v">臀线 0.4</span></div>
+      <div class="row"><span class="k">胸围 / 大小胸</span><span class="v">胸部尺寸 0.3 / 胸部滑块 +4 / -5</span></div>
+      <div class="row"><span class="k">国风 / 汉服</span><span class="v">国风 LoRA 0.8，走写实分支</span></div>
+      <div class="row"><span class="k">规则在哪改</span><span class="v">设置 → 生图 → 自动 LoRA 规则（<code>说法=&gt;文件名@强度</code>）</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--cyan)">
+    <div class="h"><span class="idx">6</span><span class="t">画轻小说 / 插画</span><span class="tag">照着写</span></div>
+      <div class="two"><div><div class="row"><span class="k">一句话模板</span><span class="v">画一张轻小说插画：&lt;角色：发色/瞳色/服装&gt;，&lt;动作/表情&gt;，&lt;镜头&gt;，&lt;场景 + 光线&gt;——越具体越稳</span></div>
+      <div class="row"><span class="k">镜头</span><span class="v">特写 / 半身 / 全身 / 横屏；封面就说「封面构图」</span></div>
+      <div class="row"><span class="k">画风</span><span class="v">轻小说插画 / 日系 / 赛璐璐 / 厚涂；一两个就够</span></div>
+      <div class="row"><span class="k">动漫 or 写实</span><span class="v">说「动漫 / 二次元」自动切二次元底模，写实细节条让位</span></div>
+      <div class="row"><span class="k">自动切二次元</span><span class="v">描述里带「动漫/二次元/动画/卡通/chibi/轻小说/漫画风」→ 自动切纯二次元</span></div></div><div><div class="row"><span class="k">角色一致</span><span class="v">先画一张满意的定外观（想用自己的脸就随手拍一张 <code>#定妆 你的名字</code>）→ 满意的那张 <code>#定妆 林月</code> 锁进角色库；之后说「林月」自动带脸，换衣服只改服装段</span></div>
+      <div class="row"><span class="k">封面版式</span><span class="v">「主体在左/右，旁边留白给标题」；乱码字会被负向词压住</span></div>
+      <div class="row"><span class="k">手部 / 多人</span><span class="v">手部：约束词「双手自然、五根手指分明」；多人：写明「左 A、右 B、C 在身后」，别让两边抢同一主体</span></div>
+      <div class="row"><span class="k">图存哪</span><span class="v">群聊 → <code>Pictures\大肥鱼\群-&lt;群号&gt;</code>；私聊 → <code>私聊-&lt;号&gt;</code></span></div>
+      <div class="row"><span class="k">写实细节</span><span class="v">写实默认挂 RealisticSnapshotKrea2V2 1.0（1.5 会磨皮发油光），不用再叠细节 LoRA</span></div></div></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--pink)">
+    <div class="h"><span class="idx">7</span><span class="t">出问题看这里</span><span class="tag">先查这条</span></div>
+      <div class="two"><div><div class="row"><span class="k">#画状态</span><span class="v">开关、ComfyUI 在不在、额度、当前分支、这次自动补了哪些 LoRA</span></div>
+      <div class="row"><span class="k">#清显存</span><span class="v">卸模型、释放显存/内存（连画几十张后电脑卡就发它）</span></div>
+      <div class="row"><span class="k">#底模 表 / 压测</span><span class="v">实时卡：13 个底模实测（参数+耗时）；87 支 LoRA 逐支实跑（红=同图/秒回=没生效）</span></div>
+      <div class="row"><span class="k">#画历史</span><span class="v">最近 9 张；「#画历史 2」重发第 2 张</span></div></div><div><div class="row"><span class="k">服务没起来</span><span class="v">会直说「ComfyUI 没起来」，不假装在画</span></div>
+      <div class="row"><span class="k">LoRA 挂不上</span><span class="v">非 krea2 架构会被拒；未登记的会标「未登记」</span></div>
+      <div class="row"><span class="k">默认负向</span><span class="v">22 条（worst / lowres / blurry / bad anatomy / text / watermark…）；<b>K2 快档 CFG=1 时负向不起作用</b></span></div>
+      <div class="row"><span class="k">要改设置</span><span class="v">设置 → 生图：引擎、底模、步数、LoRA 组、约束词、负向、二采</span></div></div></div>
+  </div>
+
+</div>
+
+<footer><span>画图只认 <b>描述 + 画风 + 细节</b>，越具体越稳</span><span><b>大肥鱼 v2 · <b>双引擎</b> · 发 <b>#画帮助</b> 随时看</b></span></footer>
+</body></html>

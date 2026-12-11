@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
+    --line:#1e2a3c; --line2:#26344a;
+    --ink:#eaf1fb; --ink2:#b7c5d8; --ink3:#8496ad;
+    --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
+    --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:900px;background:
+      radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
+      radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+    padding:22px 20px 16px;font-size:13px;line-height:1.55;
+  }
+  header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .title{font-size:23px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
+  .sub{margin-top:5px;color:var(--ink3);font-size:12px}
+  .sub b{color:var(--ink2);font-weight:600}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .chip{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;align-items:start}
+  .full{grid-column:1 / -1}
+  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:13px;padding:12px 13px 9px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,var(--line2));opacity:.85}
+  .h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+  .h .t{font-size:14px;font-weight:700;color:var(--ink)}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
+  .row{display:grid;grid-template-columns:112px 1fr;gap:9px;padding:4px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  .two .row{grid-template-columns:104px 1fr}
+  .row:first-of-type{border-top:0}
+  .k{font-family:var(--mono);font-size:11.5px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12px}
+  .v b{color:var(--ink);font-weight:600}
+  .v em{color:var(--amber);font-style:normal}
+  .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:14px;padding-top:9px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  footer b{color:var(--ink2);font-weight:600}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>有哪些指令</div>
+    <div class="sub">大肥鱼 v2 · 一条住在群里的鲸鱼娘；私聊直接说，群里 <b>@ 她</b> 或叫「鲸鱼」</div>
+    <div class="chips">
+      <span class="chip hot">@ 鲸鱼</span>
+      <span class="chip">#帮助</span>
+      <span class="chip">#画</span>
+      <span class="chip">#视频</span>
+      <span class="chip">#记得</span>
+      <span class="chip">#诊断</span>
+    </div>
+  </div>
+</header>
+
+<div class="grid">
+
+  <div class="card full" style="--acc:var(--cyan)">
+    <div class="h"><span class="idx">1</span><span class="t">怎么叫她</span><span class="tag">先看这</span></div>
+      <div class="row"><span class="k">@ 她 / 叫「鲸鱼」</span><span class="v">群里只在她被点到时接话，不硬插嘴</span></div>
+      <div class="row"><span class="k">私聊直接说</span><span class="v">不用命令，自然语言就行；她会给态度，不写文档</span></div>
+      <div class="row"><span class="k">带图 + 描述</span><span class="v">她会看图里的内容（图直接进模型，不是只看到「图片」两个字）</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--pink)">
+    <div class="h"><span class="idx">2</span><span class="t">常见命令</span><span class="tag">图卡</span></div>
+      <div class="row"><span class="k">#帮助 画</span><span class="v">生图帮助图卡（最全）</span></div>
+      <div class="row"><span class="k">#帮助 lora</span><span class="v">LoRA 自动启用、手动叠层、冲突规则</span></div>
+      <div class="row"><span class="k">#帮助 记忆</span><span class="v">对应主题的帮助卡</span></div>
+      <div class="row"><span class="k">#lora</span><span class="v">本机 LoRA 清单（编号 + 架构 + 说明）</span></div>
+      <div class="row"><span class="k">#画 / #画状态</span><span class="v">画画 / 看开关额度分支 / 最近 9 张</span></div>
+      <div class="row"><span class="k">#视频 / #视频 帮助</span><span class="v">文生视频、图生视频（发张图 = 当首帧），默认 5 秒横屏</span></div>
+      <div class="row"><span class="k">#定妆 / #角色</span><span class="v">锁脸参考图 / 存人设卡（画「林月」自动拼人设）；角色卡主人建公共、群友建私有</span></div>
+  </div>
+
+  <div class="card" style="--acc:var(--violet)">
+    <div class="h"><span class="idx">3</span><span class="t">记忆与关系</span><span class="tag">关系</span></div>
+      <div class="row"><span class="k">#记得 / #忘掉</span><span class="v">主动记一件事 / 按关键词忘</span></div>
+      <div class="row"><span class="k">#记忆</span><span class="v">看条数与存储；<code>#记忆 清空</code> 清空当前范围</span></div>
+      <div class="row"><span class="k">#心情 / #承诺</span><span class="v">情绪、答应过的事、划掉承诺</span></div>
+      <div class="row"><span class="k">#人设</span><span class="v">看当前拼出来的完整人设</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--amber)">
+    <div class="h"><span class="idx">4</span><span class="t">群管理与排查</span><span class="tag">群管理</span></div>
+      <div class="row"><span class="k">#状态 / #诊断</span><span class="v">在线状态、插件版本、模型/通道/ComfyUI 三面</span></div>
+      <div class="row"><span class="k">#白名单 / #绑定</span><span class="v">群白名单、私聊绑定码</span></div>
+      <div class="row"><span class="k">#撤回 / #禁言</span><span class="v">群管理（要管理员权限）</span></div>
+      <div class="row"><span class="k">#赞 / #戳</span><span class="v">轻互动与群信息</span></div>
+  </div>
+
+</div>
+
+<footer><span>指令不认识的发 #帮助；看单项发 #帮助 <名字></span><span><b>大肥鱼 v2 · 总帮助</b></span></footer>
+</body></html>
