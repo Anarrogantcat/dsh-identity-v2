@@ -831,7 +831,7 @@ export const SCHEMA = Object.freeze([
     group: 'chat',
     type: 'bool',
     label: '聊天兜底（本机）',
-    hint: '云端没余额 / 超时 / 空回复时，换本机 Ollama 接一句；关掉就只沉默或如实报错',
+    hint: '云端没余额 / 超时 / 空回复时，换本机 Ollama 接一句；关掉就只沉默或如实报错。打游戏/全屏/手动暂停时自动跳过，不抢显卡',
   },
   {
     id: 'llm.local.drawEnabled',
@@ -845,7 +845,7 @@ export const SCHEMA = Object.freeze([
     group: 'chat',
     type: 'string',
     label: '本机模型地址',
-    hint: 'OpenAI 兼容口，Ollama 默认 http://127.0.0.1:11434/v1',
+    hint: '只填 http://127.0.0.1:11434 就行（自动走 Ollama 原生口 /api/chat，thinking 模型也能出正文）；写 /v1 会退回 OpenAI 兼容口',
     maxLen: 200,
   },
   {
@@ -1295,8 +1295,12 @@ export function coerce(field, raw) {
 
   // 列表：字符串按逗号/换行/顿号拆，也接受真数组。
   if (type === 'list') {
+    // 有些列表存的是对象（动漫档 {name,strength}），先摊成「文件名@强度」再统一拆。
+    const asText = (x) => (x && typeof x === 'object'
+      ? `${x.name ?? ''}@${x.strength ?? 1}`
+      : String(x ?? '').trim())
     const arr = Array.isArray(raw)
-      ? raw.map((x) => String(x ?? '').trim())
+      ? raw.map(asText)
       : String(raw ?? '').split(/[,\n，、]/).map((x) => x.trim())
     const list = arr.filter(Boolean)
     const maxItems = field.maxItems ?? 60

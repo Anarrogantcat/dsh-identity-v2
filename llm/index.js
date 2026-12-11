@@ -85,6 +85,19 @@ export async function generate(req = {}) {
   if (purpose === 'draw' ? local.drawEnabled === false : local.chatEnabled === false) return first
   const retryable = ['quota', 'timeout', 'error', 'auth', 'empty', 'not_configured']
   if (!retryable.includes(String(first.code))) return first
+  // 主人 2026-12-11 22:1x：「本地模型接管时要和画图功能一样——我在用高占用显卡的应用/游戏时不要影响我」。
+  // 做法：忙就不接（不排队、不抢显卡），把原因带给上层，排查时能看出「为什么不换本机」。
+  const busy = await gpuBusy(req)
+  if (busy.busy) {
+    void audit('llm.call', {
+      ok: false,
+      reason: 'local-skipped-busy',
+      why: busy.reason,
+      primary: String(first.code ?? ''),
+      eventClass: 'decision',
+    })
+    return { ...first, data: { ...(first.data ?? {}), localSkipped: busy.reason || 'busy' } }
+  }
   // 显式传 transport 的调用点同样允许兜底：只有 __local 标记防递归，
   // 需要假通道的测试用 req.localTransport 注入（2026-12-11 真机探针暴露过这条守卫写反了）。
   const { createLocalTransport } = await import('./local.js')
@@ -120,6 +133,56 @@ export async function generate(req = {}) {
   }
   void audit('llm.call', { ok: true, reason: 'local-ok', ms: second.data?.ms ?? null, eventClass: 'decision' })
   return second
+}
+
+/**
+ * 现在能不能让本机模型上（错峰）。
+ *
+ * 主人 2026-12-11 22:1x 两句话：
+ *   「本地模型接管时要和画图功能一样，我在用高占用显卡的应用/游戏时不要影响到我」
+ *   「本地模型和画图功能是不是错峰运行？」
+ * 所以判两条：
+ *   1. busyguard（游戏/全屏/手动暂停）——任何用途都不抢；
+ *   2. ComfyUI 正在出图——只拦「聊天兜底」和「后台学习蒸馏」，画图自己的提示词调用不拦（拦了图就出不来）。
+ * 探测失败一律按不忙算：不能因为探不到就把功能停掉。
+ */
+async function gpuBusy(req = {}) {
+  const purpose = String(req.purpose ?? 'chat') === 'draw' ? 'draw'
+    : String(req.purpose ?? 'chat') === 'learn' ? 'learn' : 'chat'
+  try {
+    if (typeof req.busyCheck === 'function') {
+      const v = await req.busyCheck()
+      if (v?.busy === true) return { busy: true, reason: String(v.reason ?? 'busy') }
+    } else {
+      const { check } = await import('../sources/busyguard.js')
+      const v = await check()
+      if (v?.busy === true) return { busy: true, reason: String(v.reason ?? 'busy') }
+    }
+  } catch { /* 探不到就继续 */ }
+  if (purpose === 'draw') return { busy: false, reason: '' }
+  try {
+    const drawing = typeof req.comfyBusyCheck === 'function'
+      ? await req.comfyBusyCheck()
+      : await comfyBusy(req)
+    if (drawing) return { busy: true, reason: 'drawing' }
+  } catch { /* ignore */ }
+  return { busy: false, reason: '' }
+}
+
+/** ComfyUI 队列里有没有正在跑的活（有就说明画图在占 GPU）。 */
+async function comfyBusy(req = {}) {
+  const cfg = req.cfg ?? (await loadConfig())
+  const base = String(cfg?.draw?.serviceUrl ?? 'http://127.0.0.1:8188').replace(/\/+$/, '')
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1200)
+  try {
+    const r = await fetch(`${base}/queue`, { signal: ctrl.signal })
+    if (!r.ok) return false
+    const j = await r.json()
+    return (j?.queue_running?.length ?? 0) > 0
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function generatePrimary(req = {}) {
@@ -470,6 +533,53 @@ export function selfTest() {
       const chat = await generate({ user: '在吗', cfg, transport: quota, localTransport: localOk })
       const draw = await generate({ user: '写提示词', cfg, transport: quota, localTransport: localOk, purpose: 'draw' })
       cases.push({ name: '画图开关关掉：聊天兜底、画图不兜底', pass: chat.ok === true && draw.ok === false && draw.code === 'quota', got: `${chat.ok}/${draw.code}` })
+    }
+
+    // 主人在用显卡时不抢（2026-12-11 22:1x 主人要求）
+    {
+      const cfg = { llm: { local: { enabled: true, model: 'gemma-test' } } }
+      let localCalls = 0
+      const localCounting = { async chat() { localCalls += 1; return { ok: true, data: { text: '本机' } } } }
+      const r = await generate({
+        user: '在吗',
+        cfg,
+        transport: quota,
+        localTransport: localCounting,
+        busyCheck: async () => ({ busy: true, reason: 'game' }),
+      })
+      cases.push({
+        name: '主人在打游戏：不换本机（不抢显卡），并带回原因',
+        pass: r.ok === false && r.code === 'quota' && localCalls === 0 && r.data?.localSkipped === 'game',
+        got: String(r.code) + '/' + String(localCalls) + '/' + String(r.data?.localSkipped),
+      })
+    }
+    {
+      const cfg = { llm: { local: { enabled: true, model: 'gemma-test' } } }
+      const r = await generate({
+        user: '在吗',
+        cfg,
+        transport: quota,
+        localTransport: localOk,
+        busyCheck: async () => ({ busy: false, reason: 'idle' }),
+      })
+      cases.push({ name: '不忙时照常换本机', pass: r.ok === true, got: String(r.ok) })
+    }
+
+    // 和画图错峰：ComfyUI 正在跑就不抢（聊天/学习让路，画图自己的调用不拦）
+    {
+      const cfg = { llm: { local: { enabled: true, model: 'gemma-test' } } }
+      let localCalls = 0
+      const localCounting = { async chat() { localCalls += 1; return { ok: true, data: { text: '本机' } } } }
+      const chat = await generate({ user: '在吗', cfg, transport: quota, localTransport: localCounting, comfyBusyCheck: async () => true })
+      cases.push({
+        name: '画图正在跑：聊天不走本机（错峰）',
+        pass: chat.ok === false && chat.code === 'quota' && localCalls === 0 && chat.data?.localSkipped === 'drawing',
+        got: String(chat.code) + '/' + String(localCalls) + '/' + String(chat.data?.localSkipped),
+      })
+      const draw = await generate({ user: '写提示词', cfg, transport: quota, localTransport: localOk, purpose: 'draw', comfyBusyCheck: async () => true })
+      cases.push({ name: '画图自己的调用不被错峰拦（拦了图就出不来）', pass: draw.ok === true, got: String(draw.ok) })
+      const learn = await generate({ user: '蒸馏', cfg, transport: quota, localTransport: localCounting, purpose: 'learn', comfyBusyCheck: async () => true })
+      cases.push({ name: '后台学习蒸馏在画图时也让路', pass: learn.ok === false && learn.data?.localSkipped === 'drawing', got: String(learn.data?.localSkipped) })
     }
 
     return { ok: cases.every((c) => c.pass), cases }

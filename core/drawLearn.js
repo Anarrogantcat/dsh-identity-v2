@@ -94,7 +94,7 @@ export function parseRules(text = '') {
   return { ok: true, data: { rules } }
 }
 
-export async function authorRules({ experiences = [], negatives = [], gen = generate, timeoutMs = 20000 } = {}) {
+export async function authorRules({ experiences = [], negatives = [], gen = generate, timeoutMs = 20000, purpose = 'draw' } = {}) {
   const good = (Array.isArray(experiences) ? experiences : [])
     .map((x) => String(x?.text ?? '').trim())
     .filter(Boolean)
@@ -113,7 +113,7 @@ export async function authorRules({ experiences = [], negatives = [], gen = gene
     .filter(Boolean)
     .join('\n')
   try {
-    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, purpose: 'draw', timeoutMs, maxTokens: 2000 })
+    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, purpose, timeoutMs, maxTokens: 2000 })
     if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
     // llm.generate 返回的是信封 {ok, data:{text}}；老写法只读 res.text，
     // 于是「模型明明回了」也报「不是 JSON 数组」——本机兜底接上后这条才暴露。
@@ -132,10 +132,12 @@ export async function distill({ cfg } = {}) {
   try {
     const c = cfg ?? (await loadConfig({ fresh: true }))
     const d = c?.draw ?? {}
+    // 蒸馏是后台活：标 learn，让 llm 层在画图跑着的时候跳过它（白天画图时别抢显卡）
     const got = await authorRules({
       experiences: d.experience,
       negatives: d.experienceNegatives,
       timeoutMs: Math.max(8000, Number(d.distillTimeoutMs) || 20000),
+      purpose: 'learn',
     })
     if (!got.ok) return { ok: false, error: got.error }
     const prev = Array.isArray(d.learnedPacks) ? d.learnedPacks : []
