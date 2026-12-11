@@ -85,6 +85,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 而这类失败恰恰最需要留痕（消息进来了却没回出去）。
   'reply.fail': 'decision',
   'persona.build': 'decision',
+  'persona.distill': 'state-change',
+  'persona.adopt': 'state-change',
+  'persona.reject': 'state-change',
   'tick.fail': 'noise',
   'tick.catchup': 'noise',
   'health.alert': 'state-change',

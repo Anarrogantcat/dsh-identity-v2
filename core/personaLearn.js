@@ -407,7 +407,7 @@ export async function maybeDistillBackground(cfg = {}) {
     if (!String(cfg?.llm?.local?.model ?? '').trim()) return { ok: true, skipped: 'no-local' }
     const r = await distillPersona({ cfg })
     if (!r.ok) {
-      audit('persona.distill', 'error', { code: r.code ?? 'fail' })
+      audit('persona.distill', { ok: false, code: r.code ?? 'fail', phase: 'background' })
       return r
     }
     const next = normalizePersona({
@@ -416,10 +416,10 @@ export async function maybeDistillBackground(cfg = {}) {
       lastDistillAt: now,
     })
     await savePersona(cfg, next)
-    audit('persona.distill', 'state-change', { added: r.data.fresh.length, candidates: next.candidates.length })
+    audit('persona.distill', { ok: true, added: next.candidates.length, phase: 'background' })
     return { ok: true, data: { added: r.data.fresh.length, candidates: next.candidates.length } }
   } catch (err) {
-    audit('persona.distill', 'error', { message: String(err?.message ?? err).slice(0, 160) })
+    audit('persona.distill', { ok: false, code: 'error', message: String(err?.message ?? err).slice(0, 160) })
     return { ok: false, code: 'error' }
   } finally {
     _running = false
