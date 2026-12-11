@@ -1100,6 +1100,14 @@ export const SCHEMA = Object.freeze([
     hint: '关掉就不连 Telegram；token 留着不会自动连',
   },
   {
+    id: 'transport.telegram.owners',
+    group: 'channel',
+    type: 'list',
+    label: 'Telegram 主人 id',
+    hint: '一行一个 Telegram 用户 id（不是 QQ 号）；这些人在 Telegram 里的私聊/群聊算主人对待',
+    maxItems: 20,
+  },
+  {
     id: 'scope.groups',
     group: 'channel',
     type: 'list',

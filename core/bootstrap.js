@@ -390,6 +390,7 @@ export async function bootstrap(opts = {}) {
     ok: problems.length === 0,
     scheduler: sched,
     link,
+    tgLink,
     started,
     problems,
     async stop() {

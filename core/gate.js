@@ -89,11 +89,15 @@ export function check(req = {}) {
   }
 
   const who = ev.who == null ? '' : String(ev.who)
-  const isOwner = has(owners, who)
+  // Telegram 的主人名单单独一份：QQ 的 id 和 Telegram 的 id 是两套号码，
+  // 混在一张表里等于永远对不上（2026-12-11 真机：主人 tg 私聊被当陌生人拦）。
+  const tgOwners = cfg?.transport?.telegram?.owners
+  const tgOwner = ev?.channel === 'telegram' && has(tgOwners, who)
+  const isOwner = has(owners, who) || tgOwner
 
   // 主人永远放行（包括主人所在的任何群）
   if (isOwner) {
-    return { ok: true, code: 'owner', reason: '主人', isOwner: true, kind: p.kind, id: p.id }
+    return { ok: true, code: tgOwner ? 'tg-owner' : 'owner', reason: tgOwner ? 'Telegram 主人' : '主人', isOwner: true, kind: p.kind, id: p.id }
   }
 
   // web 域：谁在操作这台机器就是谁，不让它卡白名单，
@@ -127,7 +131,7 @@ export function check(req = {}) {
       return { ok: true, code: 'dm-from-friend', reason: '好友私聊（dmFromFriends）', isOwner: false, kind: p.kind, id: p.id }
     }
     // 首次认主：owners 空 + 私聊 + 开关开着
-    const empty = !Array.isArray(owners) || owners.length === 0
+    const empty = (!Array.isArray(owners) || owners.length === 0) && (!Array.isArray(tgOwners) || tgOwners.length === 0)
     if (empty && scope.firstDmClaimsOwnership !== false) {
       return {
         ok: true,
@@ -154,6 +158,21 @@ export function check(req = {}) {
 export async function claimOwner({ ev, cfg, save }) {
   const who = ev?.who == null ? '' : String(ev.who)
   if (!who) return { ok: false, changed: false, error: '没有用户 id，认不了主' }
+  // Telegram 的主人是它自己那套 id：写进 transport.telegram.owners，
+  // 不然写进 QQ 名单等于记了个永远对不上的号码。
+  if (ev?.channel === 'telegram') {
+    if (!cfg.transport) cfg.transport = {}
+    if (!cfg.transport.telegram) cfg.transport.telegram = {}
+    const tgKnown = Array.isArray(cfg.transport.telegram.owners) ? cfg.transport.telegram.owners : []
+    if (tgKnown.length > 0) return { ok: true, changed: false }
+    cfg.transport.telegram.owners = [...tgKnown, who]
+    if (typeof save === 'function') {
+      const r = await save(cfg)
+      if (r?.ok === false) return { ok: false, changed: false, error: r.error ?? '写配置失败' }
+    }
+    void audit('gate.claimOwner', { who: who.slice(0, 16), channel: 'telegram', eventClass: 'state-change' })
+    return { ok: true, changed: true }
+  }
   const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners : []
   if (owners.length > 0) return { ok: true, changed: false }
   if (!cfg.roles) cfg.roles = {}

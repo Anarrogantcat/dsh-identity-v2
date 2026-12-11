@@ -80,3 +80,38 @@ test('群名片两处透传没被丢：qq 与 telegram 事件都带 senderName',
   assert.equal(tg.ok, true)
   assert.equal(tg.data.senderName, '甲')
 })
+
+import { check, claimOwner } from '../core/gate.js'
+
+test('Telegram 主人走 tg-owner 放行（QQ 名单里有别人也照样放行）', () => {
+  const ev = { scope: 'dm:1837841933', who: '1837841933', channel: 'telegram' }
+  const cfg = {
+    scope: {},
+    roles: { owners: ['123456'] },
+    transport: { telegram: { token: 'x', enabled: true, owners: ['1837841933'] } },
+  }
+  const r = check({ ev, cfg })
+  assert.equal(r.ok, true)
+  assert.equal(r.code, 'tg-owner')
+  assert.equal(r.isOwner, true)
+})
+
+test('Telegram 陌生人还是被拦（不能因为加了 tg 主人就全放）', () => {
+  const ev = { scope: 'dm:999', who: '999', channel: 'telegram' }
+  const cfg = {
+    scope: {},
+    roles: { owners: ['123456'] },
+    transport: { telegram: { token: 'x', enabled: true, owners: ['1837841933'] } },
+  }
+  const r = check({ ev, cfg })
+  assert.equal(r.ok, false)
+  assert.equal(r.code, 'dm-not-listed')
+})
+
+test('claimOwner 在 telegram 事件上写 transport.telegram.owners，不写 QQ 名单', async () => {
+  const cfg = { scope: {}, roles: { owners: [] }, transport: { telegram: {} } }
+  const r = await claimOwner({ ev: { who: '9', channel: 'telegram', scope: 'dm:9' }, cfg, save: async () => ({ ok: true }) })
+  assert.equal(r.changed, true)
+  assert.deepEqual(cfg.transport.telegram.owners, ['9'])
+  assert.equal(cfg.roles.owners.length, 0)
+})

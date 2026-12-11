@@ -89,6 +89,9 @@ import { grouped, validate, toPatch, describe } from './core/settings.js'
  * 卸载时置空，避免回调拿到已经停掉的连接。
  */
 let activeLink = null
+// Telegram 连接单独存一份：一条回复必须从「它来的那条通道」发回去。
+// 以前只有 activeLink（QQ），Telegram 的私聊回复被当 QQ 号发，OneBot 报 1200。
+let activeTgLink = null
 let ctxLogger = console
 
 /**
@@ -651,9 +654,10 @@ export function mountRoutes(ctx, opts = {}) {
  */
 async function sendOut(ev, data) {
   const logger = ctxLogger
-  const link = activeLink
+  // 按事件来源选连接：Telegram 的事件从 Telegram 发回，别从 QQ 发。
+  const link = ev?.channel === 'telegram' ? (activeTgLink ?? activeLink) : activeLink
   if (!link || typeof link.send !== 'function') {
-    logger?.error?.('[identity] 有回复但没有可用连接，发不出去')
+    logger?.error?.('[identity] 有回复但没有可用连接，发不出去', ev?.channel ?? '')
     return { ok: false, code: 'no-link' }
   }
 
@@ -841,6 +845,7 @@ export async function apply(ctx, config = {}) {
     const b = await bootstrap({ logger, onEvent: handleOne, onNotice: handleNotice })
     // 让回调用得上这条连接，才能把回复发回去
     activeLink = b.link ?? null
+    activeTgLink = b.tgLink ?? null
 
     if (b.started?.length) started.push(...b.started)
     if (b.problems?.length) problems.push(...b.problems)
@@ -880,6 +885,7 @@ export async function apply(ctx, config = {}) {
     // 同上：effect 只收一个回调
     ctx?.effect?.(() => () => {
       activeLink = null
+      activeTgLink = null
       proactive?.stop?.()
       b.stop?.()
     })

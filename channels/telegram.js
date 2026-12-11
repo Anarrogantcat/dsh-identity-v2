@@ -79,7 +79,7 @@ export function normalizeUpdate(update = {}) {
     text,
     at: (Number(m.date) || 0) * 1000 || undefined,
     media,
-    channelCaps: { text: true, image: true, voice: false, recall: false, react: false },
+    channelCaps: { text: true, images: true, videoOut: true, fileOut: true, voice: false, recall: false, react: false },
   })
   if (!ev.ok) return ev
   // 语音转写这类「平台已经给了答案」的字段原样带上，不在这里猜
