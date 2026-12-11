@@ -25,3 +25,6 @@ runtime/
 docs/*
 # 帮助卡的生成源与 HTML 要跟仓库走（docs/ 其余仍然忽略）
 !docs/help/
+tmp-*/
+tmp-*
+.i2i-*

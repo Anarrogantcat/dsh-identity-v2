@@ -500,6 +500,12 @@ async function llmCard({ cfg }) {
     effort: eff?.ok ? eff.effort : null,
     effortSource: eff?.ok ? eff.source : null,
     transport: String(l.transport ?? 'host'),
+    // 本机模型兜底（2026-12-11）：面板上要看得见它开没开、指向哪个模型
+    local: {
+      enabled: l.local?.enabled === true,
+      model: String(l.local?.model ?? ''),
+      baseUrl: String(l.local?.baseUrl ?? ''),
+    },
     ok: true,
   }
 }

@@ -48,6 +48,9 @@ export function currentTransport() {
 /** 图片通道：宿主 attachments.saveImages 的入口，由 index.js 在 attach 时注入 */
 export { setHostSaveImage } from './transport.js'
 
+/** 本机通道也对外暴露：面板自检/单测要用 */
+export { createLocalTransport } from './local.js'
+
 /** 测试用：摘掉 */
 export function clearHostLlm() {
   hostTransport = null
@@ -59,7 +62,62 @@ export function clearHostLlm() {
  * @param {{system?:string, user:string, ev?:object, cfg?:object,
  *          transport?:{chat:(req)=>Promise<any>}, now?:number}} req
  */
+/**
+ * 对外入口：主通道失败 → 换本机模型再试一次（主人 2026-12-11 要求）。
+ *
+ * 为什么放在这一层而不是每个调用点：
+ *   聊天、画图提示词、「画图那边本地模型辅助」全都走 generate()，
+ *   兜底只写一次，所有入口同时获得本机能力。
+ * 哪些失败值得换本机：quota / timeout / error / auth / empty。
+ *   余额不足是常态（云端额度用完），空回复和超时也都算「这一轮没接上」。
+ *   只换一次（__local 标记），本机也失败就如实返回两条通道的错误。
+ */
 export async function generate(req = {}) {
+  const first = await generatePrimary(req)
+  if (first.ok || req.__local) return first
+  const cfg = req.cfg ?? (await loadConfig())
+  const local = cfg?.llm?.local ?? {}
+  if (local.enabled !== true) return first
+  const retryable = ['quota', 'timeout', 'error', 'auth', 'empty', 'not_configured']
+  if (!retryable.includes(String(first.code))) return first
+  // 显式传 transport 的调用点同样允许兜底：只有 __local 标记防递归，
+  // 需要假通道的测试用 req.localTransport 注入（2026-12-11 真机探针暴露过这条守卫写反了）。
+  const { createLocalTransport } = await import('./local.js')
+  // 单测可以塞一个假的本机通道（不碰真 Ollama）
+  const transport = req.localTransport ?? createLocalTransport({ cfg })
+  void audit('llm.call', {
+    ok: false,
+    reason: 'local-fallback',
+    primary: String(first.code ?? ''),
+    eventClass: 'decision',
+  })
+  const second = await generatePrimary({
+    ...req,
+    __local: true,
+    transport,
+    provider: 'local',
+    model: local.model || req.model,
+    // 本机模型单次慢：别让宿主的 15 秒把兜底也卡死
+    timeoutMs: Math.max(Number(req.timeoutMs) || 0, Number(local.timeoutMs) || 60_000),
+  })
+  if (!second.ok) {
+    void audit('llm.call', {
+      ok: false,
+      reason: 'local-failed',
+      code: String(second.code ?? ''),
+      error: String(second.error ?? '').slice(0, 120),
+      eventClass: 'decision',
+    })
+    return {
+      ...second,
+      error: `云端没接上（${first.code ?? 'error'}），本机模型也没接上：${second.error ?? ''}`,
+    }
+  }
+  void audit('llm.call', { ok: true, reason: 'local-ok', ms: second.data?.ms ?? null, eventClass: 'decision' })
+  return second
+}
+
+async function generatePrimary(req = {}) {
   const started = Number(req.now) || Date.now()
   const cfg = req.cfg ?? (await loadConfig())
 
@@ -111,7 +169,9 @@ export async function generate(req = {}) {
         ...(Array.isArray(req.tools) && req.tools.length ? { tools: req.tools } : {}),
         ...(req.toolHistory ? { toolHistory: req.toolHistory } : {}),
         reasoningEffort: e.effort,
-        maxTokens: Number(cfg?.llm?.maxTokens) || 800,
+        // 调用点显式给的 maxTokens 优先（出图导演/扩写要 2600，以前被这里
+        // 强行改回配置里的 800，导致本机模型 finish=length 整段作废）。
+        maxTokens: Number(req.maxTokens) || Number(cfg?.llm?.maxTokens) || 800,
         // 超时也给通道一份：taskguard 的超时是兜底，通道自己先收场才不会
         // 出现「taskguard 判超时，但流的后台还在跑」这种泄漏。
         timeoutMs,
@@ -119,6 +179,8 @@ export async function generate(req = {}) {
         // 场景缺省时 purpose 仍是 'chat'（effort 的「没场景」不代表聊天用途变了）
         purpose: req.purpose ?? (scene || 'chat'),
         sessionId: req.sessionId,
+        // 本机通道认这个：要 JSON 的活（出图导演）开 json_object 模式
+        ...(req.jsonMode === true ? { jsonMode: true } : {}),
         model: req.model ?? cfg?.llm?.model,
         provider: req.provider ?? cfg?.llm?.provider,
       })
@@ -359,6 +421,37 @@ export function selfTest() {
 
     // checkEffort 兜底
     cases.push({ name: 'checkEffort 拒 medium', pass: checkEffort('medium').ok === false })
+
+    // 本机模型兜底（2026-12-11 主人要求）
+    const quota = { async chat() { return { ok: false, code: 'quota', error: '模型余额/配额不足，这次不重试' } } }
+    const localOk = { async chat() { return { ok: true, text: '本机接住了', finish: 'stop' } } }
+    const localCfg = { llm: { local: { enabled: true, model: 'gemma-test', baseUrl: 'http://127.0.0.1:11434/v1' } } }
+
+    {
+      const r = await generate({ user: '在吗', cfg: localCfg, transport: quota, localTransport: localOk })
+      cases.push({ name: '云端余额不足时本机模型接住', pass: r.ok === true && r.data.text === '本机接住了', got: r.data?.text ?? r.code })
+    }
+    {
+      const off = { llm: { local: { enabled: false, model: 'gemma-test' } } }
+      const r = await generate({ user: '在吗', cfg: off, transport: quota, localTransport: localOk })
+      cases.push({ name: '本机兜底关掉就不换通道', pass: r.ok === false && r.code === 'quota', got: r.code })
+    }
+    {
+      const localBad = { async chat() { return { ok: false, code: 'error', error: '连不上本机模型' } } }
+      const r = await generate({ user: '在吗', cfg: localCfg, transport: quota, localTransport: localBad })
+      cases.push({
+        name: '本机也失败时两条通道都写进错误',
+        pass: r.ok === false && /云端没接上（quota）/.test(String(r.error)) && /连不上本机模型/.test(String(r.error)),
+        got: String(r.error).slice(0, 80),
+      })
+    }
+    {
+      // 只换一次：本机失败不再递归往回换
+      let primaryCalls = 0
+      const counting = { async chat() { primaryCalls += 1; return { ok: false, code: 'timeout', error: '超时' } } }
+      const r = await generate({ user: '在吗', cfg: localCfg, transport: counting, localTransport: { async chat() { return { ok: false, code: 'error', error: '本机超时' } } } })
+      cases.push({ name: '兜底只换一次（不来回递归）', pass: r.ok === false && primaryCalls === 1, got: String(primaryCalls) })
+    }
 
     return { ok: cases.every((c) => c.pass), cases }
   })

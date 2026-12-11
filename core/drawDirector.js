@@ -18,7 +18,7 @@ export const DIRECTOR_SYSTEM = `你是「大肥鱼」的出图导演。根据用
 输出严格 JSON，不要代码块、不要解释：
 {"style":"写实摄影|日系胶片|动漫插画|水彩手绘|电影感|国风国潮|赛博朋克","prompts":["…"]}
 
-每条提示词 60~140 字，必须写清：主体（谁/什么、外貌与穿着）、场景（哪里、季节/天气/时间）、动作神态、光线、镜头与构图（远景/中景/特写、景深、留白）；
+每条提示词 60~300 字（信息越足越好，不要为凑字数堆空泛标签），必须写清：主体（谁/什么、外貌与穿着）、场景（哪里、季节/天气/时间）、动作神态、光线、镜头与构图（远景/中景/特写、景深、留白）；
 人物主体的穿搭是可选细节：用户提了服装就写，没提就按场景给一个不抢戏的默认（日常休闲/街头/古风对应服饰），裸体/NSFW/情趣意图时不写衣服。
 可以带一点故事感，但不要写成小说。消息里带参考图时，先把图按七项（主体/动作/场景/光线/镜头/风格/质感）拆一遍再写，不要只复述用户那句要求。不要出现「生成一张」「2K」「分辨率」「壁纸」「提示词」这些指令词；不要写「不要/避免/负面」类词。
 多条之间必须换场景、换时间或换镜头，不要只换形容词。用户没给内容时，你自己想一个具体、有画面感的主题。`
@@ -211,7 +211,7 @@ export async function authorPrompts(opts = {}) {
     user.push('下面几句验收没过，别重复同样的写法：')
     bad.forEach((x, i) => user.push(`${i + 1}. ${x}`))
   }
-  user.push('每条 60~140 字，别写「写实摄影」这类空泛标签堆砌。')
+  user.push('每条 60~300 字，别写「写实摄影」这类空泛标签堆砌。')
   const userText = user.join('\n')
   // 1) 本地端点优先（配置了才走）
   const local = opts.cfg?.draw ?? {}
@@ -241,6 +241,10 @@ export async function authorPrompts(opts = {}) {
       cfg: opts.cfg ?? undefined,
       ev: { scene: 'draw' },
       timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,
+      // 本机模型兜底（2026-12-11）：JSON 模式 + 足量输出，
+      // 不然 800 token 会被写满一半就 finish=length，整段作废。
+      jsonMode: true,
+      maxTokens: 2600,
     })
     if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
     const parsed = parseDirector(res.text ?? '')
@@ -260,6 +264,8 @@ export async function authorPrompts(opts = {}) {
       cfg: opts.cfg ?? undefined,
       ev: { scene: 'draw' },
       timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,
+      jsonMode: true,
+      maxTokens: 2600,
     })
     if (repair?.ok) {
       const again = parseDirector(repair.text ?? '')
@@ -339,3 +345,4 @@ export function selfTest() {
   })
   return { ok: cases.every((c) => c.pass), count: cases.length, cases }
 }
+

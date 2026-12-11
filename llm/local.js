@@ -1,0 +1,303 @@
+/**
+ * 本机模型通道（OpenAI 兼容：Ollama / llama.cpp / LM Studio …）
+ *
+ * 为什么要它（2026-12-11 20:15 主人口述）：
+ *   「增加本地模型接口，包括画图那边本地模型辅助」
+ *   —— 云端余额耗尽时她只会沉默；本机 Ollama 上有 6.25GB 的
+ *   Gemma-4-E4B-Uncensored，正好接住「回一句话」「给画图扩个提示词」
+ *   这类不求顶级质量的活。它**不是**主通道的替代品，只做兜底与辅助。
+ *
+ * 形状与 llm/transport.js 的 chat() 一致：{ok, text, ..., code, error}，
+ * 这样 llm/index.js 里两条通道可以互换，调用点不用知道背后是谁。
+ */
+
+/** 默认端口：Ollama 的 OpenAI 兼容入口 */
+export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
+
+/** 本机模型不认宿主那套 effort 枚举：吃下但不发出去 */
+function flattenMessages(messages = []) {
+  const out = []
+  for (const m of messages) {
+    const role = m?.role === 'assistant' ? 'assistant' : m?.role === 'system' ? 'system' : 'user'
+    const content = m?.content
+    let text = ''
+    if (typeof content === 'string') text = content
+    else if (Array.isArray(content)) {
+      const parts = []
+      for (const b of content) {
+        if (!b) continue
+        if (b.type === 'text' && typeof b.text === 'string') parts.push(b.text)
+        else if (b.type === 'image' || b.type === 'image_url') {
+          // 本机文本模型看不到图：明确说一句，不要假装看见了
+          parts.push('[用户发来一张图。本机模型看不到图，只能从文字里理解。]')
+        }
+      }
+      text = parts.join('\n')
+    }
+    if (!text) continue
+    out.push({ role, content: text })
+  }
+  return out
+}
+
+/**
+ * 造一个本机通道。
+ *
+ * @param {{cfg?:object, fetchImpl?:Function, now?:Function}} opts
+ *   cfg 里读 cfg.llm.local 或直接传 local 配置对象（{enabled,baseUrl,model,apiKey,timeoutMs}）
+ */
+export function createLocalTransport(opts = {}) {
+  const conf = opts.local ?? opts.cfg?.llm?.local ?? {}
+  const baseUrl = String(conf.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+  const model = String(conf.model ?? '')
+  const apiKey = String(conf.apiKey ?? '')
+  const defaultTimeout = Math.max(1000, Number(conf.timeoutMs) || 60_000)
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch
+  const now = opts.now ?? Date.now
+
+  function notReady() {
+    if (!model) {
+      return {
+        ok: false,
+        code: 'not_configured',
+        error: '本机模型没配 model（设置 → 模型 → 本机模型）',
+      }
+    }
+    if (typeof fetchImpl !== 'function') {
+      return { ok: false, code: 'not_configured', error: '运行环境没有 fetch，连不上本机模型' }
+    }
+    return null
+  }
+
+  async function chat(req = {}) {
+    const nope = notReady()
+    if (nope) return nope
+
+    const messages = flattenMessages(
+      Array.isArray(req.messages) && req.messages.length
+        ? req.messages
+        : [
+            ...(req.system ? [{ role: 'system', content: String(req.system) }] : []),
+            { role: 'user', content: String(req.user ?? '') },
+          ],
+    )
+    if (!messages.length) return { ok: false, code: 'empty', error: '本机模型：没有可发的消息' }
+
+    const timeoutMs = Math.max(1000, Number(req.timeoutMs) || defaultTimeout)
+    const started = now()
+    const ac = typeof AbortController === 'function' ? new AbortController() : null
+    const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null
+
+    const body = {
+      model,
+      messages,
+      stream: false,
+      temperature: Number(conf.temperature ?? 0.8),
+      max_tokens: Math.max(64, Number(req.maxTokens) || 800),
+    }
+    // 本机模型能力有限：工具交给它容易绕圈，只有调用方明确要时才给
+    if (Array.isArray(req.tools) && req.tools.length) body.tools = req.tools
+    // 要它吐 JSON 的活（出图导演、扩写）显式开 json 模式：
+    // Ollama 的 OpenAI 兼容口支持 response_format=json_object，比在提示词里吼更稳
+    if (req.jsonMode === true) body.response_format = { type: 'json_object' }
+
+    try {
+      const res = await fetchImpl(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify(body),
+        ...(ac ? { signal: ac.signal } : {}),
+      })
+
+      const raw = await res.text()
+      if (!res.ok) {
+        return {
+          ok: false,
+          code: res.status === 401 || res.status === 403 ? 'auth' : 'error',
+          error: `本机模型 HTTP ${res.status}：${raw.replace(/\s+/g, ' ').slice(0, 160)}`,
+          ms: now() - started,
+        }
+      }
+
+      let json
+      try {
+        json = JSON.parse(raw)
+      } catch {
+        return { ok: false, code: 'error', error: `本机模型返回的不是 JSON：${raw.slice(0, 120)}`, ms: now() - started }
+      }
+
+      const choice = json?.choices?.[0] ?? {}
+      const msg = choice.message ?? {}
+      const text = typeof msg.content === 'string' ? msg.content.trim() : Array.isArray(msg.content)
+        ? msg.content.filter((b) => b?.type === 'text').map((b) => b.text).join('').trim()
+        : ''
+      const toolCalls = Array.isArray(msg.tool_calls)
+        ? msg.tool_calls.map((t) => ({
+            id: String(t?.id ?? ''),
+            name: String(t?.function?.name ?? ''),
+            input: safeJson(t?.function?.arguments),
+          })).filter((t) => t.name)
+        : []
+
+      if (!text && !toolCalls.length) {
+        return {
+          ok: false,
+          code: 'empty',
+          error: `本机模型没有返回正文（finish=${choice.finish_reason ?? 'none'}）`,
+          finish: String(choice.finish_reason ?? ''),
+          ms: now() - started,
+        }
+      }
+      return {
+        ok: true,
+        text,
+        reasoning: String(msg.reasoning_content ?? ''),
+        toolCalls,
+        finish: String(choice.finish_reason ?? 'stop'),
+        model,
+        provider: 'local',
+        ms: now() - started,
+      }
+    } catch (err) {
+      const aborted = ac?.signal?.aborted === true || /abort/i.test(String(err?.name ?? ''))
+      return {
+        ok: false,
+        code: aborted ? 'timeout' : 'error',
+        error: aborted
+          ? `本机模型 ${timeoutMs}ms 没回话（超时）`
+          : `本机模型连不上（${baseUrl}）：${String(err?.message ?? err).slice(0, 120)}`,
+        ms: now() - started,
+      }
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  return { chat, kind: 'local', model, baseUrl }
+}
+
+function safeJson(s) {
+  if (s == null) return {}
+  if (typeof s === 'object') return s
+  try {
+    return JSON.parse(String(s))
+  } catch {
+    return {}
+  }
+}
+
+/** 自检：形状、错误分类、超时、happy path 全用假 fetch，不碰真 Ollama */
+export async function selfTest(opts = {}) {
+  const cases = []
+  const c = (name, pass, got) => cases.push({ name, pass, got })
+  const local = { baseUrl: 'http://127.0.0.1:11434/v1', model: 'gemma-test', timeoutMs: 5000 }
+
+  // 1) 没配 model：不许假装能用
+  {
+    const t = createLocalTransport({ local: { baseUrl: local.baseUrl, model: '' } })
+    const r = await t.chat({ user: '在吗' })
+    c('没配 model 直接报 not_configured', r.ok === false && r.code === 'not_configured', r.code)
+  }
+
+  // 2) happy path：请求形状与解析
+  {
+    let seen = null
+    const fetchImpl = async (url, init) => {
+      seen = { url, init, body: JSON.parse(init.body) }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ choices: [{ message: { content: ' 好呀 ' }, finish_reason: 'stop' }] }),
+      }
+    }
+    const t = createLocalTransport({ local, fetchImpl })
+    const r = await t.chat({ system: '你是鲸鱼娘', user: '画个猫', maxTokens: 300 })
+    c('本机通道成功返回正文', r.ok === true && r.text === '好呀', r.text)
+    c('打的是 /chat/completions', seen?.url === 'http://127.0.0.1:11434/v1/chat/completions', seen?.url)
+    c('system 与 user 都发出去', seen?.body?.messages?.length === 2 && seen.body.messages[0].role === 'system', JSON.stringify(seen?.body?.messages))
+    c('stream 关闭、max_tokens 透传', seen?.body?.stream === false && seen?.body?.max_tokens === 300, JSON.stringify({ s: seen?.body?.stream, m: seen?.body?.max_tokens }))
+    c('带 provider=local', r.provider === 'local', r.provider)
+  }
+
+  // 3) 图片块：本机看不到图，必须留一句诚实说明而不是静默丢
+  {
+    let seen = null
+    const fetchImpl = async (url, init) => {
+      seen = JSON.parse(init.body)
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) }
+    }
+    const t = createLocalTransport({ local, fetchImpl })
+    await t.chat({ messages: [{ role: 'user', content: [{ type: 'text', text: '这张图' }, { type: 'image', source: {} }] }] })
+    const sent = seen?.messages?.[0]?.content ?? ''
+    c('图片块被换成诚实说明', /看不到图/.test(sent) && /这张图/.test(sent), sent)
+  }
+
+  // 4) HTTP 401 → auth（与云端同一种分类，上层好统一处理）
+  {
+    const fetchImpl = async () => ({ ok: false, status: 401, text: async () => 'bad key' })
+    const t = createLocalTransport({ local, fetchImpl })
+    const r = await t.chat({ user: 'hi' })
+    c('401 归为 auth', r.ok === false && r.code === 'auth', r.code)
+  }
+
+  // 5) 非 JSON → error 且有人话
+  {
+    const fetchImpl = async () => ({ ok: true, status: 200, text: async () => '<html>502</html>' })
+    const t = createLocalTransport({ local, fetchImpl })
+    const r = await t.chat({ user: 'hi' })
+    c('非 JSON 归为 error', r.ok === false && r.code === 'error' && /不是 JSON/.test(r.error), r.error)
+  }
+
+  // 6) 连不上 → error 里带地址（排障要看得到打的是哪）
+  {
+    const fetchImpl = async () => {
+      throw new Error('connect ECONNREFUSED')
+    }
+    const t = createLocalTransport({ local, fetchImpl })
+    const r = await t.chat({ user: 'hi' })
+    c('连不上要说清楚地址', r.ok === false && /127\.0\.0\.1:11434/.test(r.error), r.error)
+  }
+
+  // 7) 超时 → code=timeout
+  {
+    const fetchImpl = (url, init) =>
+      new Promise((resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          const e = new Error('aborted')
+          e.name = 'AbortError'
+          reject(e)
+        })
+      })
+    const t = createLocalTransport({ local: { ...local, timeoutMs: 30 }, fetchImpl })
+    const r = await t.chat({ user: 'hi', timeoutMs: 30 })
+    c('超时归为 timeout', r.ok === false && r.code === 'timeout', r.code)
+  }
+
+  // 8) tool_calls 也能解析（本机模型将来要能用画图工具）
+  {
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '',
+                tool_calls: [{ id: 'c1', function: { name: 'draw_image', arguments: '{"text":"猫"}' } }],
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+        }),
+    })
+    const t = createLocalTransport({ local, fetchImpl })
+    const r = await t.chat({ user: '画猫', tools: [{ type: 'function', function: { name: 'draw_image' } }] })
+    c('tool_calls 解析成 {name,input}', r.ok === true && r.toolCalls?.[0]?.name === 'draw_image' && r.toolCalls[0].input.text === '猫', JSON.stringify(r.toolCalls))
+  }
+
+  return { ok: cases.every((x) => x.pass), cases }
+}

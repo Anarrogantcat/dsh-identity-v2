@@ -323,25 +323,10 @@ export async function bootstrap(opts = {}) {
 
   // ---- 4 起 scheduler ----
   try {
-    // R1 的补话要先于 scheduler 启动注册好，否则第一分钟没人管超时。
-    // 只有真的连着 QQ 才有地方发；没连就只记审计，不假装发出去了。
+    // R1 的漏应检测：只记审计，不发任何模板话（主人 2026-12-11：禁止机械和模板回复）。
     try {
       const vitality = await import('./vitality.js')
-      const r = vitality.registerTicks(sched, {
-        cfg,
-        onOverdue: async (o) => {
-          if (!link) return
-          const m = /^(group|dm):(.+)$/.exec(String(o.scope ?? ''))
-          if (!m) return
-          const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
-          try {
-            await link.send({ text: o.text }, where)
-            void audit('vitality.missed', { scope: o.scope, sent: true, eventClass: 'state-change' })
-          } catch (err) {
-            void audit('vitality.missed', { scope: o.scope, sent: false, error: String(err?.message ?? err).slice(0, 80), eventClass: 'state-change' })
-          }
-        },
-      })
+      const r = vitality.registerTicks(sched, { cfg })
       if (r?.ok === false) problems.push(`vitality tick 未注册：${r.error}`)
       else started.push('tick:vitality.sweep')
     } catch (err) {

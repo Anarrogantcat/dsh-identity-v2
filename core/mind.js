@@ -797,6 +797,15 @@ export async function handle(raw, opts = {}) {
         ev: { scope: String(raw?.scope ?? '') },
         at: Number.isFinite(atNum) ? atNum : Date.now(),
       })
+    } else if (addressed && r?.ok === false) {
+      // 模型调用失败（quota / timeout / error）：她这次根本没法说话。
+      // 必须撤掉「待应」，否则 vitality 60 秒后会拿模板补一句
+      // （「哎等下，我刚没接上…」）—— 主人 2026-12-11 明确禁止：
+      // 「没有余额了就不说话」。
+      await vitality.noteFailed({
+        ev: { scope: String(raw?.scope ?? '') },
+        code: String(r?.code ?? 'error'),
+      })
     }
   } catch {
     /* 记账坏了不许影响回复 */

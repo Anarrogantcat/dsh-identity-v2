@@ -659,9 +659,18 @@ export function img2imgDenoiseOf(text = '', d = {}) {
       if (n > 0 && n < 1) return Math.min(0.95, Math.max(0.1, Math.round(n * 100) / 100))
     }
   }
+  // 2026-12-11 20:2x 主人「图生图指令和触发词再优化」：中文口语也要能读
+  // 三成/五成/八成 = 0.3/0.5/0.8；一半 = 0.5；轻度/中度/重度 分三档。
+  const cn = s.match(/([一二三四五六七八九])s*成/)
+  if (cn) {
+    const n = ({ 一: 0.1, 二: 0.2, 三: 0.3, 四: 0.4, 五: 0.5, 六: 0.6, 七: 0.7, 八: 0.8, 九: 0.9 })[cn[1]]
+    if (n) return n
+  }
+  if (/(一半|对半|半重绘)/.test(s)) return 0.5
   // 没给数字的说法：偏保守（脸/构图别跑） vs 偏改（换风格换氛围）
-  if (/(更像原图|更像参考|保留原图|别改脸|不要改脸|脸别变|保持构图|构图别变|只换风格)/.test(s)) return 0.3
-  if (/(大改|改多一点|彻底改|随便改|换掉)/.test(s)) return 0.65
+  if (/(更像原图|更像参考|保留原图|别改脸|不要改脸|脸别变|保持构图|构图别变|只换风格|只换画风|只改画风|微调|轻轻改|轻度|小幅改|改一点点)/.test(s)) return 0.3
+  if (/(适中|中度|一般强度|改一半)/.test(s)) return 0.45
+  if (/(大改|改多一点|彻底改|随便改|换掉|重度|大幅|狠一点|改得面目全非|完全重画)/.test(s)) return 0.65
   const cfgV = Number(d?.img2imgDenoise)
   if (Number.isFinite(cfgV) && cfgV > 0 && cfgV < 1) return Math.round(cfgV * 100) / 100
   return null
@@ -2051,7 +2060,10 @@ export async function draw(input = {}) {
       const name = `ref${path.extname(img) || '.png'}`
       await copyFile(img, path.join(dir, name))
       // 带图默认走参考图；说「改成…画风 / 图生图 / 转风格」这类要求保留构图的重画走 img2img。
-      const wantsImg2Img = /图生图|img2img|画风|风格|转成|改成|换成/i.test(String(input.text ?? ''))
+      // 2026-12-11 20:22 主人：「图生图指令和触发词/关键词再优化下」。
+    // 旧写法把「画风/风格/改成/换成」也算图生图 —— 她写「动漫风格，一个女孩」时
+    // 只要聊天里带过图就会被拖去重绘。现在只认**明确指向这张图**的说法。
+    const wantsImg2Img = /图生图|img2img|重绘(?:这张|一下这)|(?:把|拿|用|按|照着|基于|以)这(?:张|幅|个)?(?:图|照片)(?:来)?(?:改|画|重绘|换|换成|改成|转|转成|重画|修)|这张(?:图|照片)?(?:改|重绘|换)(?:成|成个|风格)|(?:改|换|转)(?:成|为)?[^，。！？\s]{0,8}(?:画风|风格)|保留构图.{0,6}(?:重画|再画|画一遍)|保持构图.{0,6}(?:重画|再画|画一遍)/i.test(String(input.text ?? ''))
       // 深度控制也是「吃一张图」的出口：说深度/景深/构图控制就交给 depth（模板内部再接 DepthAnythingV2）
       const wantsDepth = /(深度图|深度控制|深度信息|深度辅助|depth\s*map|姿态参考|姿势参考|构图控制)/i.test(String(input.text ?? ''))
       // 姿势控制（2026-12-10）：发一张参考图说「摆这个姿势/照这个动作画」→ pose（模板内部 DWPreprocessor 抠骨架）

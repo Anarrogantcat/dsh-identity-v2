@@ -5,7 +5,7 @@
  *   旧版 2.6% 回复率照样跑，没有任何告警；投递出去也没人管死活。
  *
  * 这里只管两件事，都很朴素：
- *   R1 被叫了却没回 → 记一条待应；超过时限还没回 → 补一句「在的」
+ *   R1 被叫了却没回 → 记一条待应；超过时限还没回 → 记审计（**绝不发模板句**）
  *   R2 回复率长期过低 → 报警（进审计 + 供面板显示）
  *
  * 为什么不做重试投递：投递失败是通道层的事（qq-link 有重连/backlog）。
@@ -22,19 +22,12 @@ export const WINDOW_MS = 86_400_000
 
 /** 默认参数 */
 export const DEFAULTS = Object.freeze({
-  // 被叫之后多久没回就补一句
-  replyTimeoutMs: 60_000,
-  // 补的那句话（阶段 6 S6-f：旧模板「在的，刚没顾上。」是客服腔，换成她的口气）
+  // 被叫之后多久没回就记一条「漏应」
   //
-  // T1「禁止机械和模板化发言」：一句话写死，每次超时都吐同一句，就是模板。
-  // 所以给一组短的，按 scope 轮换、且不跟这个 scope 上一次重样；配置里
-  // 仍可给单句 `fallback`（优先级最高），给数组则用 `fallbacks`。
-  fallback: '哎等下，我刚没接上——你刚才说啥？',
-  fallbacks: [
-    '哎等下，我刚才走神了，你再说一遍？',
-    '刚没接上——你刚才说什么来着？',
-    '嗯？我漏看了，再说一次呗。',
-  ],
+  // 2026-12-11 20:15 主人：「禁止给我出现机械和模板回复」。
+  // 这一层从此**不再产生任何发给用户的话**：超时只记审计（面板可见），
+  // 由模型自己决定要不要补；模型失败时统一沉默（见 noteFailed）。
+  replyTimeoutMs: 60_000,
   // R2 告警阈值：样本数达到 minSample 后，回复率低于 minRate 就报
   minRate: 0.2,
   minSample: 10,
@@ -120,43 +113,55 @@ export async function noteReplied(req = {}) {
   return { ok: true }
 }
 
-/** 每个 scope 上次补的是哪句（T1：同一个群连着两次超时不能吐一模一样的话） */
-const lastFallbackByScope = new Map()
-
-/** 测试用：清掉轮换记录 */
-export function resetFallbacks() {
-  lastFallbackByScope.clear()
+/**
+ * 记一次「这一轮根本没接上模型」——**不是**「她故意不说话」。
+ *
+ * 为什么必须有这一步：2026-12-11 20:13 主人在群里手动 @ 她，模型余额耗尽，
+ * 每轮 reply.compose 都返回 code=quota；noteAddressed 已入队，60 秒后 sweep
+ * 照旧补一句模板（「哎等下，我刚没接上——你刚才说啥？」），连着吐三次。
+ * 主人原话：「没有余额了就不说话」。
+ *
+ * 所以：模型失败（quota / timeout / error）时把待应直接撤掉 + 记审计，
+ * 绝不用模板补话。补话只留给「她真的漏了，但模型是好的」那种情况。
+ */
+export async function noteFailed(req = {}) {
+  const ev = req.ev ?? {}
+  const scope = String(ev.scope ?? '')
+  if (!scope) return { ok: false, code: 'no-scope' }
+  const s = await load()
+  const before = s.pending.length
+  s.pending = s.pending.filter((p) => p.scope !== scope)
+  if (s.pending.length !== before) {
+    await save(s)
+    void audit('vitality.silent', {
+      scope,
+      reason: String(req.code ?? 'llm-failed'),
+      eventClass: 'decision',
+    })
+    return { ok: true, data: { dropped: before - s.pending.length } }
+  }
+  return { ok: true, data: { dropped: 0 } }
 }
 
 /**
- * 扫一遍待应：超时还没回的，交出一句话让上层发出去。
+ * 扫一遍待应：超时还没回的，记一条「漏应」审计并把待应出队。
  *
- * 只在**她本来该应而没应**时触发；不重复补（取出即删）。
+ * 2026-12-11 20:15 主人禁止模板回复后：这里**只给状态，不给话**。
+ * 上层（bootstrap）不再往通道发任何东西；要补话只能由模型自己补。
  *
- * @returns {Promise<{ok:boolean, data:{overdue:{scope:string,who:string|null,text:string}[]}}>}
+ * @returns {Promise<{ok:boolean, data:{overdue:{scope:string,who:string|null}[]}}>}
  */
 export async function sweep(req = {}) {
   const now = Number(req.now) || Date.now()
   const cfg = req.cfg?.vitality ?? {}
   const timeout = Number(cfg.replyTimeoutMs) || DEFAULTS.replyTimeoutMs
-  // 一句写死 = 模板（T1）。单句配置仍认，数组优先，再按 scope 轮换。
-  const pool = Array.isArray(cfg.fallbacks) && cfg.fallbacks.length
-    ? cfg.fallbacks.map((x) => String(x)).filter(Boolean)
-    : cfg.fallback
-      ? [String(cfg.fallback)]
-      : DEFAULTS.fallbacks.slice()
 
   const s = await load()
   const overdue = []
   const keep = []
   for (const p of s.pending) {
     if (now - Number(p.at ?? 0) >= timeout) {
-      const prev = lastFallbackByScope.get(p.scope)
-      const options = pool.filter((x) => x !== prev)
-      const pick = options.length ? options : pool
-      const text = pick[Math.floor(Math.random() * pick.length)]
-      lastFallbackByScope.set(p.scope, text)
-      overdue.push({ scope: p.scope, who: p.who ?? null, text })
+      overdue.push({ scope: p.scope, who: p.who ?? null })
     } else keep.push(p)
   }
   if (overdue.length) {
@@ -213,17 +218,13 @@ export async function evaluate(req = {}) {
   return { ok: true, warn: false, reason: `回复率正常（${d.rate == null ? '-' : (d.rate * 100).toFixed(1) + '%'}）`, rate: d.rate }
 }
 
-/** 接到 scheduler 上：每分钟扫一次待应 */
+/** 接到 scheduler 上：每分钟扫一次待应（只记审计，不发消息） */
 export function registerTicks(scheduler, opts = {}) {
   return scheduler.registerTick({
     id: 'vitality.sweep',
     everyMs: 60_000,
     run: async ({ now }) => {
       const r = await sweep({ now, cfg: opts.cfg })
-      // 上层给 onOverdue 就往通道发；没给就只记审计
-      if (typeof opts.onOverdue === 'function') {
-        for (const o of r.data.overdue) await opts.onOverdue(o)
-      }
       return r.data
     },
   })
@@ -266,47 +267,41 @@ export async function selfTest() {
     c('回复率算得对', st.data.rate === 1, String(st.data.rate))
   }
 
-  // 超时没回 → 补一句
+  // 超时没回 → 只记审计、不出话（主人 2026-12-11：禁止机械和模板回复）
   {
     await _reset()
     await noteAddressed({ ev: { scope: 'dm:b', who: 'b', mentionsMe: true }, at: 1000 })
     const early = await sweep({ now: 1000 + 5_000, cfg: { vitality: { replyTimeoutMs: 60_000 } } })
-    c('没到时限不补', early.data.overdue.length === 0, String(early.data.overdue.length))
+    c('没到时限不判漏应', early.data.overdue.length === 0, String(early.data.overdue.length))
     const late = await sweep({ now: 1000 + 61_000, cfg: { vitality: { replyTimeoutMs: 60_000 } } })
-    c('超时要补', late.data.overdue.length === 1, String(late.data.overdue.length))
-    c('补的话带着 scope', late.data.overdue[0]?.scope === 'dm:b', late.data.overdue[0]?.scope)
+    c('超时判漏应', late.data.overdue.length === 1, String(late.data.overdue.length))
+    c('漏应里没有可发的话（text 字段已删）', late.data.overdue[0] && !('text' in late.data.overdue[0]), JSON.stringify(late.data.overdue[0]))
     const again = await sweep({ now: 1000 + 200_000, cfg: { vitality: { replyTimeoutMs: 60_000 } } })
-    c('补过就不重复补', again.data.overdue.length === 0, String(again.data.overdue.length))
+    c('判过就不重复判', again.data.overdue.length === 0, String(again.data.overdue.length))
   }
 
-  // 自定义补话
+  // 模型失败（quota/timeout/error）→ 不许用模板补话，必须沉默
+  {
+    await _reset()
+    await noteAddressed({ ev: { scope: 'dm:q', mentionsMe: true }, at: 1000 })
+    const nf = await noteFailed({ ev: { scope: 'dm:q' }, code: 'quota' })
+    c('模型失败时撤掉待应', nf.ok === true && nf.data.dropped === 1, JSON.stringify(nf.data))
+    const st = await stats()
+    c('撤掉后待应为 0', st.data.pending === 0, String(st.data.pending))
+    const r = await sweep({ now: 1000 + 180_000, cfg: { vitality: { replyTimeoutMs: 60_000 } } })
+    c('余额不足不补话（沉默）', r.data.overdue.length === 0, String(r.data.overdue.length))
+    c('被叫计数仍然保留（R1 统计不受影响）', st.data.addressed === 1, String(st.data.addressed))
+  }
+
+  // 配置里就算写了 fallback/fallbacks 也不再吐模板（兼容旧配置时必须忽略）
   {
     await _reset()
     await noteAddressed({ ev: { scope: 'g:9', mentionsMe: true }, at: 0 })
-    const r = await sweep({ now: 999_999, cfg: { vitality: { replyTimeoutMs: 1000, fallback: '在的呀' } } })
-    c('可以用自定义补话', r.data.overdue[0]?.text === '在的呀', r.data.overdue[0]?.text)
-  }
-
-  // T1：同一个群连着两次超时，补的话不能一模一样（写死一句就是模板）
-  {
-    await _reset()
-    resetFallbacks()
-    const seen = []
-    for (let i = 0; i < 2; i++) {
-      await noteAddressed({ ev: { scope: 'g:tpl', mentionsMe: true }, at: 0 })
-      const r = await sweep({ now: 999_999, cfg: { vitality: { replyTimeoutMs: 1000 } } })
-      seen.push(r.data.overdue[0]?.text)
-    }
-    c('超时补话不是写死模板', seen[0] !== seen[1], seen.join(' / '))
-    c('补话在默认池子里', DEFAULTS.fallbacks.includes(seen[0]) && DEFAULTS.fallbacks.includes(seen[1]))
-
-    // 配置给数组时用数组
-    await _reset()
-    resetFallbacks()
-    const a = await noteAddressed({ ev: { scope: 'g:arr', mentionsMe: true }, at: 0 })
-    c('数组配置入队成功', a.ok === true)
-    const r1 = await sweep({ now: 999_999, cfg: { vitality: { replyTimeoutMs: 1000, fallbacks: ['一', '二'] } } })
-    c('数组配置生效', ['一', '二'].includes(r1.data.overdue[0]?.text), r1.data.overdue[0]?.text)
+    const r = await sweep({
+      now: 999_999,
+      cfg: { vitality: { replyTimeoutMs: 1000, fallback: '在的呀', fallbacks: ['一', '二'] } },
+    })
+    c('旧配置的兜底句被忽略', r.data.overdue[0] && !('text' in r.data.overdue[0]), JSON.stringify(r.data.overdue[0]))
   }
 
   // R2 告警

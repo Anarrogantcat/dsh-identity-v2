@@ -28,6 +28,22 @@ export const DEFAULTS = Object.freeze({
     provider: 'deepseek-account',
     model: 'deepseek-flash',
     /**
+     * 本机模型（Ollama 的 OpenAI 兼容口）——云端没余额/超时/空回复时的兜底，
+     * 也是画图提示词扩写的辅助通道。2026-12-11 主人：「增加本地模型接口，
+     * 包括画图那边本地模型辅助」。
+     * 默认指向本机 11434；没装 Ollama 的机器上它只会在云端失败后多花一次
+     * 连接拒绝的时间（毫秒级），不会拖慢正常回话。
+     */
+    local: {
+      enabled: true,
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      // 本机现有：Gemma-4-E4B-Uncensored（Q6_K，6.25GB）。换模型只改这里。
+      model: 'hf.co/HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive:Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q6_K_P.gguf',
+      apiKey: '',
+      timeoutMs: 60_000,
+      temperature: 0.8,
+    },
+    /**
      * 全局思考强度。宿主真实枚举只有四档：off / low / high / max
      * （2026-12-04 从 app.asar 的 REASONING_EFFORTS 查到）。
      * 默认 high（v12 §8.2）：她是一条有灵魂的人，日常回话也要想清楚。
@@ -112,11 +128,10 @@ export const DEFAULTS = Object.freeze({
   },
   // R1/R2：叫她必须应、不能装死
   vitality: {
-    // 被叫之后多久没回就补一句（毫秒）
+    // 被叫之后多久没回就记一条「漏应」（只进审计，不发任何话）
     replyTimeoutMs: 60_000,
-    // 补的那句话。和 core/vitality.js 的 DEFAULTS 同源——
-    // 旧默认「在的，刚没顾上。」是客服腔，已废弃（loadConfig 会修老配置）。
-    fallback: '哎等下，我刚没接上——你刚才说啥？',
+    // 2026-12-11 主人禁止机械和模板回复：这里不再有 fallback/fallbacks。
+    // 旧配置里的这两个键会在 loadConfig 时被删掉（见 repairLegacy）。
     // R2：样本够多之后，回复率低于 minRate 就报警
     minRate: 0.2,
     minSample: 10,
@@ -645,11 +660,11 @@ function deepMerge(base, patch) {
  * 根本不知道要改哪一行。
  *   1. llm.provider='workbuddy'：宿主没注册这个 provider，每次调用都报
  *      NO_ADAPTER，模型永远调不到（2026-12-07 实测）。修成宿主默认。
- *   2. vitality.fallback='在的，刚没顾上。'：客服腔补话模板，已在新默认里换掉。
+ *   2. vitality.fallback / fallbacks：补话模板。2026-12-11 主人明确禁止
+ *      机械和模板回复 → 直接**删掉**这两个键，不再替换成新模板。
  * 只改「恰好等于旧默认」的值；用户自己填的别的值不动。
  * 不在这里写盘（写盘归 saveConfig / ensureConfigFile）——下次保存时一起落盘。
  */
-const LEGACY_FALLBACK = '在的，刚没顾上。'
 function repairLegacy(cfg) {
   let repaired = false
   if (cfg?.llm && cfg.llm.provider === 'workbuddy') {
@@ -657,8 +672,9 @@ function repairLegacy(cfg) {
     if (cfg.llm.model === 'deepseek-v4.1-flash') cfg.llm.model = DEFAULTS.llm.model
     repaired = true
   }
-  if (cfg?.vitality && cfg.vitality.fallback === LEGACY_FALLBACK) {
-    cfg.vitality.fallback = DEFAULTS.vitality.fallback
+  if (cfg?.vitality && ('fallback' in cfg.vitality || 'fallbacks' in cfg.vitality)) {
+    delete cfg.vitality.fallback
+    delete cfg.vitality.fallbacks
     repaired = true
   }
   // 3. draw.loras 旧默认：单条 RealisticSnapshotKrea2V2(0.4) + maxTotal=3
