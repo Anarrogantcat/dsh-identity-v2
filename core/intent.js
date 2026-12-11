@@ -38,6 +38,8 @@ const RELATIONS = Object.freeze(['owner', 'familiar', 'stranger', 'self'])
 const DRAW_HEAD = /^(用\s*[^，。,.]{0,10}?\s*)?(帮我|给我|请|麻烦|能不能|可以|来)?\s*(画|绘制|生成|出图|出片|整一?[张个幅]|来[一二两三四五几]?张)\s*(一\s*[张个幅]|一张|一个|张|幅)?/
 
 /** 「画你 / 画我 / 画个猫」这类 */
+const DRAW_FINE_START = /^\s*(精画|细画|精修|重绘|重画)\s*\S/
+const DRAW_FINE = /(精修|精画|细画|高清重绘|重绘)\s*[^。！？\n]{0,20}(图|张|特写|壁纸|海报|插画|头像|立绘)/
 const DRAW_OBJECT = /(画|绘制|生成)\s*(你|我|她|他|自己|本人|个|一只|一张|一幅|只|张|幅)/
 
 /** 「来张 / 来一张 / 整张 / 整两张 / 搞几张」 */
@@ -64,7 +66,7 @@ const NOUN_ANY = /画\s*(?:质|风|面|家|廊|展|室|笔|法|师|作|报|集|�
  * 结果这条请求被判成聊天，她回「刚没接上」—— 不是模型没接上，是意图就漏了。
  * 这条放宽到句中出现「画+数量+张」，不要求句首。
  */
-const DRAW_QTY = /(画|绘制|生成|出图)\s*(?:[几多]|[一二两三四五六七八九十]|\d{1,2})\s*张/
+const DRAW_QTY = /(画|绘制|生成|出图|精画|细画)\s*(?:[几多]|[一二两三四五六七八九十]|\d{1,2})\s*张/
 
 /**
  * 「画完了吗 / 画好啦 / 画得不错 / 刚画了一张」—— 说的不是新请求。
@@ -96,7 +98,7 @@ const NOT_DRAW_PRAISE = /画.{0,3}(得|的)\s*(真|太|很|好|不错|棒|厉害
  * @param {string} text
  * @returns {{ok:boolean, data:{draw:boolean, reason:string, target?:'her'|'user'|'none'}}}
  */
-const EDIT_ASK = /(编辑|修图|改图|换装|把.{0,18}(换成|改成|改为|变成|去掉|删掉|加上|加个|p\s*掉))/i
+const EDIT_ASK = /(编辑|修图|改图|换装|抠图|p\s*图|p\s*成|合成|拼图|换脸|上色|调色|把.{0,18}(换成|改成|改为|变成|去掉|删掉|加上|加个|p\s*掉))/i
 
 /**
  * 带图 + 编辑类词 = 编辑请求（2026-12-11 主人真机踩到：这句以前判成聊天）。
@@ -111,12 +113,14 @@ export function isDrawRequest(text) {
   if (!raw) return { ok: true, data: { draw: false, reason: '空' } }
 
   // 1 排除：疑问与评价优先于一切
-  if (NOT_DRAW_QUESTION.test(raw)) {
+  // 2026-12-11：长 prompt 里常带「？」（「…脸颊有被舞？…」），不能因此整句判聊天。
+  // 只要出现精修/数量/画图开头这类明确线索，就按画图请求处理。
+  if (NOT_DRAW_QUESTION.test(raw) && !(DRAW_FINE.test(raw) || DRAW_QTY.test(raw))) {
     return { ok: true, data: { draw: false, reason: '疑问句，不算请求' } }
   }
   // 「画质/画风」这类名词先摘掉：摘完还像请求就继续判，只剩名词才判成聊天
   const s = raw.replace(NOUN_ANY, ' ').replace(/\s+/g, ' ').trim()
-  if (s !== raw.replace(/\s+/g, ' ').trim() && !(DRAW_HEAD.test(s) || DRAW_POSE.test(s) || DRAW_QTY.test(s) || DRAW_OBJECT.test(s) || DRAW_QUANT.test(s))) {
+  if (s !== raw.replace(/\s+/g, ' ').trim() && !(DRAW_HEAD.test(s) || DRAW_POSE.test(s) || DRAW_QTY.test(s) || DRAW_OBJECT.test(s) || DRAW_QUANT.test(s) || DRAW_FINE.test(raw))) {
     return { ok: true, data: { draw: false, reason: '说的是画质/画风/画展这类名词，不算请求' } }
   }
   if (NOT_DRAW_PRAISE.test(s)) {
@@ -131,6 +135,16 @@ export function isDrawRequest(text) {
   // 2.5 「照着这个姿势画」
   if (DRAW_POSE.test(s)) {
     return { ok: true, data: { draw: true, reason: '照着参考图/姿势画', target: pickTarget(s) } }
+  }
+
+  // 2.5 「精画 A cinematic…」：开头就是精画/细画/精修，直接当画图
+  if (DRAW_FINE_START.test(raw)) {
+    return { ok: true, data: { draw: true, reason: '精修/精画开头', target: pickTarget(raw) } }
+  }
+
+  // 2.6 「2K 精修抽卡三张特写」这类：精修/精画 + 图量词
+  if (DRAW_FINE.test(s)) {
+    return { ok: true, data: { draw: true, reason: '精修/精画 + 图量词', target: pickTarget(s) } }
   }
 
   // 3 请求式开头
