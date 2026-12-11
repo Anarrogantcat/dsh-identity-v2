@@ -978,6 +978,17 @@ export function qwenEditBuilder(template, defaults = {}) {
       throw new Error(`编辑工作流没接上参考图（LoadImage ${loadImageId ? '有' : '缺'}，image_01 ${imageWired ? '已接' : '没接'}）`)
     }
     applied.push('image_01')
+    // 出图尺寸：2048 宽上编辑 9 步容易「改不动」（实测 2048×1152 出来还是原衣服），
+    // 长边压到 1536 以内既能改对、细节也够；脸最后由 faceLock 贴回原图，所以不用为脸硬撑 2K。
+    if (ctx.canvas && Number(ctx.canvas.width) > 0 && Number(ctx.canvas.height) > 0) {
+      const cw = Number(ctx.canvas.width)
+      const ch = Number(ctx.canvas.height)
+      const k = Math.min(1, 1536 / Math.max(cw, ch))
+      enc.latent_width = Math.max(256, Math.round((cw * k) / 16) * 16)
+      enc.latent_height = Math.max(256, Math.round((ch * k) / 16) * 16)
+      enc.mode = enc.mode ?? '裁剪'
+      applied.push('canvas')
+    }
     if (prompt !== undefined) {
       enc.prompt = String(prompt)
       applied.push('prompt')

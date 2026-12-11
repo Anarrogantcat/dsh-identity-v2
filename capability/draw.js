@@ -26,13 +26,14 @@
 import os from 'node:os'
 import path from 'node:path'
 import { mkdir, mkdtemp, writeFile, copyFile, stat, rm, readFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose, stripCommand } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, qwenBuilder, qwenEditBuilder, randomSeed, validateWorkflow } from './workflow.js'
+import { restoreFace } from './faceLock.js'
 import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
@@ -1441,6 +1442,13 @@ async function drawOnce(input = {}) {
   const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene', 'zimage', 'qwen', 'edit'].includes(String(resolved.branch || input.branch || ''))
   const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
+  // 编辑分支：画布跟原图比例走。否则默认竖图会把她横着的照片裁掉两边/拉变形。
+  if (String(resolved.branch || '') === 'edit' && input.mediaFile) {
+    const dims = readImageDims(String(input.mediaFile))
+    if (dims && dims.width > 0 && dims.height > 0) {
+      buildCanvas = { width: dims.width, height: dims.height, why: '跟原图比例（编辑）' }
+    }
+  }
   if (twoStageAsk) {
     buildCanvas = { ...buildCanvas, why: `${canvas.why}（二采：半数画布 2× 放大回来）` }
   }
@@ -1770,6 +1778,8 @@ async function drawOnce(input = {}) {
   // 所以「图出来了但没落盘」等于「没发出去」—— 必须算失败，不能拿 bytes 糊过去。
   let saved = null
   let saveError = null
+  let faceLock = null
+  let faceLockError = null
   if (bytes) {
     try {
       const r = await saveDrawing({
@@ -1798,6 +1808,18 @@ async function drawOnce(input = {}) {
       // 第一次遇到 outDir 时要留痕：白名单被谁、什么时候扩的，能查。
       void audit('draw.registerRoot', { root: saved.root, eventClass: 'decision' })
     }
+
+    // 脸锁：Qwen 编辑能保住背景/姿势/霓虹招牌，脸却会「年轻化」。
+    // 实测编辑前后脸框位置一致（1024 宽图上都是 x≈471 y≈83），所以把原图的脸羽化贴回去。
+    if (saved?.path && (resolved.branch ?? branch) === 'edit' && input.mediaFile && effCfg?.draw?.faceLock?.enabled !== false) {
+      try {
+        const fl = await restoreFace({ original: input.mediaFile, edited: saved.path, out: saved.path, cfg: effCfg })
+        if (fl?.ok && fl.face) faceLock = { box: fl.box, size: fl.size }
+        else if (fl?.error) faceLockError = String(fl.error)
+      } catch (err) {
+        faceLockError = String(err?.message ?? err)
+      }
+    }
   }
 
   // 8 质量提示：只提示，不拦。
@@ -1823,6 +1845,9 @@ async function drawOnce(input = {}) {
       files: result.data.files,
       primary: result.data.primary,
       bytes,
+      // 脸锁：编辑分支把原图的脸贴回来（没触发就是 null）
+      faceLock,
+      faceLockError,
       // 存到哪了（通道发图用它；存不下就是上面那个 save 失败）
       saved: saved
         ? { path: saved.path, dir: saved.dir, root: saved.root, registered: saved.registered }
@@ -2069,13 +2094,42 @@ export function stripSizeTokens(text) {
     .trim()
 }
 
+/**
+ * 读图片宽高（PNG/JPEG 文件头，够用了；读不到返回 null）。
+ * 2026-12-11 21:45：编辑分支要跟原图比例，不然默认竖画布会把横图裁掉两边。
+ */
+export function readImageDims(file) {
+  try {
+    const b = readFileSync(file)
+    if (b.length > 24 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG') {
+      return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }
+    }
+    if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+      let i = 2
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) { i++; continue }
+        const marker = b[i + 1]
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) }
+        }
+        i += 2 + b.readUInt16BE(i + 2)
+      }
+    }
+  } catch {}
+  return null
+}
+
 export async function draw(input = {}) {
   // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
   // 2026-12-08 06:30：QQ 通道给的是 {type:'image', ref:'https://…'}（只有地址、没有 path），
   // 老判据只认 path/file → 带图说「#画 改成写实画风」被当纯文字画成风景。
   // 现在先下载/定位到本地文件，再走参考图。
-  if (!input.referenceDir && Array.isArray(input.media)) {
-    const img = await resolveMediaImage(input.media)
+  if (!input.referenceDir && (Array.isArray(input.media) || input.mediaFile)) {
+    // 2026-12-11 21:34：老判据只认 media 数组，调用方直接传 mediaFile 时会绕过整个带图路由
+    // （说「把外套换成白裙子」却按纯文字画成风景）。媒体文件已经在本地就直接用。
+    const img = input.mediaFile && existsSync(String(input.mediaFile))
+      ? String(input.mediaFile)
+      : await resolveMediaImage(input.media)
     if (img) {
       const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `media-${Date.now()}`)
       await mkdir(dir, { recursive: true })

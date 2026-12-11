@@ -252,6 +252,21 @@ export const SCHEMA = Object.freeze([
     default: 3.5,
   },
   {
+    id: 'draw.faceLock.enabled',
+    group: 'draw',
+    type: 'bool',
+    label: '编辑时锁脸（推荐开）',
+    hint: '开：Qwen 编辑跑完后把原图的脸羽化贴回去——衣服/背景照改，脸 100% 是原图；关掉就是模型自己重画的脸',
+    default: true,
+  },
+  {
+    id: 'draw.faceLock.pythonPath',
+    group: 'draw',
+    type: 'text',
+    label: '锁脸脚本的 python 路径',
+    hint: '默认用 ComfyUI 自带的 python（有 cv2）；换机器就改这里。脚本 assets/face/face_restore.py 跟着插件走',
+  },
+  {
     id: 'draw.cinematic.refineK2',
     group: 'draw',
     type: 'bool',

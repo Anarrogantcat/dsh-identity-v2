@@ -243,6 +243,15 @@ export const DEFAULTS = Object.freeze({
      * 显式把 branch 设为 null 才退回 workflowFile 兜底。
      */
     branch: 'fast',
+    /**
+     * 脸锁：Qwen 编辑跑完后，把原图的脸羽化贴回成片（编辑前后脸框位置一致）。
+     * 关掉就是模型自己重画的脸（实测会「年轻化」，五官漂移）。
+     */
+    faceLock: {
+      enabled: true,
+      // ComfyUI 自带 python（有 cv2 + PIL），换机器改这一行
+      pythonPath: 'D:\\AI\\ComfyUI\\ComfyUI\\python\\python.exe',
+    },
     // 架构：决定用哪个角色 LoRA 字段
     arch: 'krea2', // sd15 | krea2 | zimage
     // 底模
