@@ -24,35 +24,40 @@ const css = `
       radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
       var(--bg);
     color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-    padding:22px 20px 16px;font-size:13px;line-height:1.55;
+    padding:26px 24px 20px;font-size:13.2px;line-height:1.6;
   }
   header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
-  .title{font-size:23px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
+  .title{font-size:24px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
   .sub{margin-top:5px;color:var(--ink3);font-size:12px}
   .sub b{color:var(--ink2);font-weight:600}
-  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
-  .chip{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
   .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;align-items:start}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
   .full{grid-column:1 / -1}
-  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:13px;padding:12px 13px 9px;position:relative;overflow:hidden}
-  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,var(--line2));opacity:.85}
-  .h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:15px;padding:15px 16px 12px;position:relative;overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 8px 22px -18px rgba(0,0,0,.9)}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:15px 0 0 15px;background:var(--acc,var(--line2));opacity:.85}
+  .h{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:19px;height:19px;border-radius:6px;display:grid;place-items:center}
   .h .t{font-size:14px;font-weight:700;color:var(--ink)}
   .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
-  .row{display:grid;grid-template-columns:112px 1fr;gap:9px;padding:4px 0;border-top:1px dashed rgba(38,52,74,.55)}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
-  .two .row{grid-template-columns:104px 1fr}
+  .row{display:grid;grid-template-columns:118px 1fr;gap:10px;padding:5.5px 0;border-top:1px dashed rgba(38,52,74,.5)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+  .two > div{min-width:0}
+  .two > div + div{border-left:1px solid #ffffff14;padding-left:20px}
+  .two .row{grid-template-columns:100px 1fr}
   .row:first-of-type{border-top:0}
-  .k{font-family:var(--mono);font-size:11.5px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
-  .v{color:var(--ink2);font-size:12px}
+  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12.3px}
   .v b{color:var(--ink);font-weight:600}
   .v em{color:var(--amber);font-style:normal}
   .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
-  footer{margin-top:14px;padding-top:9px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  footer{margin-top:16px;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
   footer b{color:var(--ink2);font-weight:600}
 `
+
+// 帮助卡共用样式：video-help.html 用 <link> 引它，保证七张卡同一套视觉
+writeFileSync(new URL('./card.css', import.meta.url), css, 'utf8')
 
 const FISH = '<svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>'
 
@@ -75,8 +80,12 @@ const cards = {
         ['#帮助 记忆', '对应主题的帮助卡'],
         ['#lora', '本机 LoRA 清单（编号 + 架构 + 说明）'],
         ['#画 / #画状态', '画画 / 看开关额度分支 / 最近 9 张（群里自然语言要 @ 她，或直接用 #画）'],
+        ['#编辑 / #改图', '发图 + 「编辑：把外套换成白裙」→ Qwen 指令编辑（只改说的，脸自动贴回原图）'],
+        ['#画风', '看 19 套预设（构图/光线/镜头/材质/画风/题材），说一句就挂'],
+        ['#引擎 / #底模', '切 krea2 / moss / qwen；底模清单带实测耗时与结论'],
         ['#视频 / #视频 帮助', '文生视频、图生视频（发张图 = 当首帧），默认 5 秒横屏'],
-      ['#定妆 / #角色', '锁脸参考图 / 存人设卡（画「林月」自动拼人设）；角色卡主人建公共、群友建私有'],
+        ['#定妆 / #角色', '锁脸参考图 / 存人设卡（画「林月」自动拼人设）；角色卡主人建公共、群友建私有'],
+        ['#清显存', '卸载模型、释放显存（ComfyUI 卡住或换底模前用）'],
       ] },
       { acc: 'violet', tag: '关系', head: '记忆与关系', rows: [
         ['#记得 / #忘掉', '主动记一件事 / 按关键词忘'],
@@ -93,6 +102,51 @@ const cards = {
     ],
     footLeft: '指令不认识的发 #帮助；看单项发 #帮助 <名字>',
     footRight: '大肥鱼 v2 · 总帮助',
+  },
+
+  'video-help': {
+    emoji: '🎬',
+    title: `让我动起来`,
+    sub: `Wan 2.2 I2V-A14B · 本地 ComfyUI · 不花钱 · 文生视频 / 图生视频`,
+    chips: ['#视频 海边，她回头笑', '发图 + #视频 让她眨眼', '#视频 帮助', '说「竖屏」= 9:16', '默认 5 秒 · 带配音 · 16fps'],
+    h: 1100,
+    blocks: [
+      { wide: true, two: true, acc: 'violet', tag: '一条指令', head: '两种玩法', rows: [
+        ['文生视频', '只给描述：<code>#视频 雨夜霓虹街头，少女撑伞转身看向镜头</code> —— 凭空生成 5 秒片段'],
+        ['图生视频', '<b>先发一张图，再发</b> <code>#视频 让她慢慢转头，头发被风吹起</code> —— 拿那张图当首帧（人物一致性最稳）'],
+        ['用刚画的图', '出图后直接引用：<code>#视频</code> 会认这条会话最近收到的那张图当首帧'],
+        ['要多久', '4 步约 <b>2.5–4 分钟</b>（16GB 显存实测 157s/49 帧）；比出图慢得多，发完先等，别连发'],
+        ['发到哪', '原会话直接发视频（mp4）；跑完自动落盘，<b>不在聊天窗口里占着</b>'],
+        ['不排队', '视频和出图共用一条 ComfyUI 队列：正在画图时会等它画完再跑'],
+      ] },
+      { acc: 'cyan', tag: '一句话调', head: '尺寸与时长', rows: [
+        ['默认', '<b>832×480 横屏 · 5 秒 · 16fps · 带配音</b>（49 帧；音效由 MMAudio 现生成）'],
+        ['竖屏', '说「<em>竖屏 / 竖版 / 手机壁纸 / 9:16</em>」→ 480×832'],
+        ['方图', '说「<em>方图 / 1:1</em>」→ 640×640'],
+        ['横屏', '说「<em>横屏 / 宽屏 / 16:9 / 电脑壁纸</em>」→ 832×480（默认就是它）'],
+        ['时长', '「<em>3秒 / 8秒 / 10秒</em>」照做（1–10 秒）；帧数自动凑 4n+1；10 秒实测约 400 秒'],
+        ['步数', '「<em>8步</em>」这种会照做（2–20 步）；默认 4 步闪电版，想更细说 8 步（慢一倍）'],
+      ] },
+      { acc: 'pink', tag: '少写形容词', head: '怎么写得动', rows: [
+        ['先写动作', '「<em>回头 / 眨眼 / 抬手撩发 / 裙摆被风吹起 / 缓慢推近</em>」——视频看的是<b>动</b>，不是画质词'],
+        ['镜头', '「<em>特写 / 半身 / 全身 / 低角度 / 缓慢推镜</em>」；一张镜头别给两个互相打的方向'],
+        ['时长感', '5 秒只够一个完整小动作：走两步、回一次头、一个笑；别在一句里塞三个动作'],
+        ['图生视频要点', '描述<b>相对首帧的变化</b>（「让她眨眼」「头发飘起来」），别重写画面里已经有的东西'],
+        ['声音', '默认带音效（现生成，不用自己给音频）；说「<em>不要声音 / 静音</em>」就不配音'],
+        ['NSFW', '本机底模是 NSFW 版（fast_move），不设限制；只提醒一句：<b>动作越复杂、越容易糊</b>，先用 5 秒小动作试'],
+        ['文字/字幕', '视频里别指望写字：要标题先出图做封面，再拿那张图图生视频'],
+      ] },
+      { wide: true, two: true, acc: 'amber', tag: '常见坑', head: '出问题看这里', rows: [
+        ['没出来', '会说清原因：ComfyUI 没连上 / 模型文件名对不上 / 显存不够 / 超时。前两种看 <b>设置→视频→模型</b>'],
+        ['很慢', '显存被别的程序占着（游戏、画图任务）会明显变慢；等队列空再发'],
+        ['画质糊', '先确认没人在同时画图；4 步闪电版本身是「快」，要细节说「8步」'],
+        ['人物不像', '用图生视频：拿定妆后的那张图当首帧，比纯文生稳得多'],
+        ['落盘位置', '<code>D:\\AI\\大肥鱼\\video\\</code>（和出图同根目录，<code>#视频 帮助</code> 随时看）'],
+        ['改模型/开关', '设置 → 视频：开不开、模型名、步数/时长、落盘目录；改完不用重启'],
+      ] },
+    ],
+    footLeft: '一条动作 + 一个镜头就够，<b>别在 5 秒里塞一场戏</b>',
+    footRight: '大肥鱼 v2 · Wan 2.2 I2V · 发 <b>#视频 帮助</b> 随时看',
   },
 
   'memory-help': {
@@ -231,7 +285,7 @@ const cards = {
     emoji: '🐋',
     title: `怎么让我画图`,
     sub: `MOSS / Krea2 / Qwen 三引擎 · 本地 ComfyUI · <b>不花钱</b> · 说人话就行`,
-    chips: ['私聊直接说', '群里要 @ 或 #指令', '#画 &lt;描述&gt;', '带图 + 描述', '#定妆 林月', '#画状态'],
+    chips: ['私聊直接说', '群里要 @ 或 #指令', '#画 &lt;描述&gt;', '带图 + 描述', '#编辑 改图', '#画风', '#定妆 林月', '#画状态'],
     h: 2000,
     blocks: [
       { acc: 'cyan', tag: '最省事', head: '开口就行', rows: [

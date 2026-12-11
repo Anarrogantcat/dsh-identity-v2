@@ -1808,6 +1808,10 @@ async function drawOnce(input = {}) {
       // 第一次遇到 outDir 时要留痕：白名单被谁、什么时候扩的，能查。
       void audit('draw.registerRoot', { root: saved.root, eventClass: 'decision' })
     }
+    // 「今日改图」只数真编辑（Qwen 指令编辑分支），和出图分开算（2026-12-11 面板要显示）
+    if (saved?.path && (resolved.branch ?? branch) === 'edit') {
+      void audit('draw.edit', { faceLock: Boolean(saved?.faceLockOk), eventClass: 'state-change' })
+    }
 
     // 脸锁：Qwen 编辑能保住背景/姿势/霓虹招牌，脸却会「年轻化」。
     // 实测编辑前后脸框位置一致（1024 宽图上都是 x≈471 y≈83），所以把原图的脸羽化贴回去。

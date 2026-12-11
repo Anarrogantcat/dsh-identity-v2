@@ -17,33 +17,35 @@
       radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
       var(--bg);
     color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-    padding:22px 20px 16px;font-size:13px;line-height:1.55;
+    padding:26px 24px 20px;font-size:13.2px;line-height:1.6;
   }
   header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
-  .title{font-size:23px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
+  .title{font-size:24px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
   .sub{margin-top:5px;color:var(--ink3);font-size:12px}
   .sub b{color:var(--ink2);font-weight:600}
-  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
-  .chip{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
   .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;align-items:start}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
   .full{grid-column:1 / -1}
-  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:13px;padding:12px 13px 9px;position:relative;overflow:hidden}
-  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,var(--line2));opacity:.85}
-  .h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:15px;padding:15px 16px 12px;position:relative;overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 8px 22px -18px rgba(0,0,0,.9)}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:15px 0 0 15px;background:var(--acc,var(--line2));opacity:.85}
+  .h{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:19px;height:19px;border-radius:6px;display:grid;place-items:center}
   .h .t{font-size:14px;font-weight:700;color:var(--ink)}
   .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
-  .row{display:grid;grid-template-columns:112px 1fr;gap:9px;padding:4px 0;border-top:1px dashed rgba(38,52,74,.55)}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
-  .two .row{grid-template-columns:104px 1fr}
+  .row{display:grid;grid-template-columns:118px 1fr;gap:10px;padding:5.5px 0;border-top:1px dashed rgba(38,52,74,.5)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+  .two > div{min-width:0}
+  .two > div + div{border-left:1px solid #ffffff14;padding-left:20px}
+  .two .row{grid-template-columns:100px 1fr}
   .row:first-of-type{border-top:0}
-  .k{font-family:var(--mono);font-size:11.5px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
-  .v{color:var(--ink2);font-size:12px}
+  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12.3px}
   .v b{color:var(--ink);font-weight:600}
   .v em{color:var(--amber);font-style:normal}
   .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
-  footer{margin-top:14px;padding-top:9px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  footer{margin-top:16px;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
   footer b{color:var(--ink2);font-weight:600}
 </style>
 </head>
@@ -58,6 +60,8 @@
       <span class="chip">群里要 @ 或 #指令</span>
       <span class="chip">#画 &lt;描述&gt;</span>
       <span class="chip">带图 + 描述</span>
+      <span class="chip">#编辑 改图</span>
+      <span class="chip">#画风</span>
       <span class="chip">#定妆 林月</span>
       <span class="chip">#画状态</span>
     </div>

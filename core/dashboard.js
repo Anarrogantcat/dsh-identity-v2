@@ -132,6 +132,7 @@ export async function dashboardSummary(opts = {}) {
     // 视频（2026-12-11）：以前一次都没数过，面板视频卡永远显示「今天还没出过视频」。
     // 只数成功条数与总秒数，失败在 tool.call 里有。
     videos: t ? (t['video.ok'] ?? 0) : null,
+    edits: t ? (t['draw.edit'] ?? 0) : null,
     videoSeconds: logs?.todayVideoSeconds ?? null,
     replies: t ? (t['reply.out'] ?? 0) : null,
     // 她选择不说的次数：和「回了多少」并排显示，才不会被误读成「她坏了」
@@ -445,6 +446,12 @@ async function drawCard({ cfg, at }) {
     maxPending: pickNum(qcfg.maxPending ?? defaults.maxPending, null),
     // 同时最多几组 LoRA
     loras: Number(cfg?.draw?.loras?.max) || null,
+    // 编辑/改图：不是独立引擎，是 qwen 指令编辑分支；faceLock 管「脸自动贴回原图」
+    edit: {
+      branch: 'edit',
+      faceLock: cfg?.draw?.faceLock?.enabled !== false,
+      python: Boolean(cfg?.draw?.faceLock?.pythonPath),
+    },
     ok: true,
   }
 }

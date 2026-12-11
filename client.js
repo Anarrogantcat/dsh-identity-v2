@@ -560,6 +560,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'idn7-kpis' },
           h(Kpi, { t: '今日出图', v: fmtNum(t.draws), n: 'draw.ok' }),
           h(Kpi, { t: '今日出视频', v: fmtNum(t.videos), n: vs > 0 ? `共 ${vs.toFixed(1)} 秒` : 'video.ok' }),
+          h(Kpi, { t: '今日改图', v: fmtNum(t.edits), n: 'draw.edit' }),
           h(Kpi, { t: '今日开口', v: fmtNum(t.replies), n: 'reply.out' }),
           h(Kpi, { t: '选择不说', v: fmtNum(t.silents), n: 'reply.silent' }),
           h(Kpi, { t: '待办承诺', v: fmtNum(t.openPromises), n: 'open' }),
@@ -602,6 +603,20 @@ window.__ModuleLoader__.load({
             state: chOn ? 'on' : (chState === 'unknown' ? 'warn' : 'off'),
             name: '通道 qq',
             why: chOn ? `在线${channel?.selfId ? ` · ${channel.selfId}` : ''}` : `灭 · ${chState === 'offline' ? 'QQ 侧没连上' : chState === 'off' ? '未配置地址' : '连接状态未知'}`,
+          }),
+          h(Light, {
+            state: drawOn && draw?.edit?.faceLock !== undefined ? 'on' : 'off',
+            name: '改图',
+            why: drawOn
+              ? `可用 · 发图 +「编辑：…」· 脸锁 ${draw?.edit?.faceLock === false ? '关' : '开'}${draw?.edit?.python ? '' : '（python 没填）'}`
+              : '灭 · 出图都不通，编辑也走不了',
+          }),
+          h(Light, {
+            state: llm?.local?.enabled ? 'on' : 'warn',
+            name: '本机模型',
+            why: llm?.local?.enabled
+              ? `兜底开 · ${String(llm.local.model ?? '').split(':').pop() || '未选模型'}`
+              : '备着 · 云端没余额/超时才接（设置→对话→本机模型）',
           }),
           h(Light, {
             state: llmOn ? 'on' : 'off',
