@@ -98,6 +98,17 @@ export function stripCommand(text) {
   // 开头的「的/个」
   s = s.replace(/^(的|个)\s*/, '').trim()
 
+  // 「画你：…」「画我，…」——祈使句剥完会剩一个悬空主语「你：」，进画面词只是噪音。
+  // 只在后面还跟了分隔符时才剥，且剥完不能变成空串（「画你」单独一句要去掉整个词就什么都不剩了）。
+  const pronoun = s.match(/^(你|您|我|俺)\s*[:：,，]\s*/)
+  if (pronoun) {
+    const rest = s.slice(pronoun[0].length).trim()
+    if (rest) {
+      stripped.push(pronoun[0].trim())
+      s = rest
+    }
+  }
+
   return { text: s, stripped }
 }
 
@@ -558,6 +569,22 @@ export function selfTest() {
     name: '不动句子中间的「画」',
     pass: stripCommand('她在画架前面').text === '她在画架前面',
     got: stripCommand('她在画架前面').text,
+  })
+  // 2026-12-11：问「画你：…」时剥完剩「你：穿着…」，悬空主语进了画面词
+  cases.push({
+    name: '「画你：xxx」不留悬空的「你：」',
+    pass: stripCommand('画你：穿着白色连衣裙站在海边礁石上').text === '穿着白色连衣裙站在海边礁石上',
+    got: stripCommand('画你：穿着白色连衣裙站在海边礁石上').text,
+  })
+  cases.push({
+    name: '「画我，xxx」同理',
+    pass: stripCommand('画我，站在雨里的便利店门口').text === '站在雨里的便利店门口',
+    got: stripCommand('画我，站在雨里的便利店门口').text,
+  })
+  cases.push({
+    name: '只有「画你」时不剥成空串',
+    pass: stripCommand('画你').text === '你',
+    got: stripCommand('画你').text,
   })
 
   // 景别识别

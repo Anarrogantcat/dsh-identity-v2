@@ -25,38 +25,113 @@ export const DIRECTOR_SYSTEM = `你是「大肥鱼」的出图导演。根据用
 
 const STYLE_NAMES = ['写实摄影', '日系胶片', '动漫插画', '水彩手绘', '电影感', '国风国潮', '赛博朋克']
 
+/** 质量闸门（2026-12-10 23:0x 主人问「怎么保证提示词质量」）：
+ *  指令词混进来会污染画面（「生成一张 2K 壁纸」这类词模型会当内容画）；太短信息量不够。 */
+const BAD = /(生成一张|分辨率|2K|4K|壁纸|提示词|prompt)/i
+
+/** 行首的「标签：」——模型常常写 `Cinematic: 极远景+低机位，…`。
+ *  标签是它自己的分节习惯，进画面词只会变成英文杂词，剥掉。 */
+const LABEL = /^(cinematic|style|shot|camera|lens|prompt|image|风格|镜头|构图|画面|提示词|运镜|光线|场景|主体|相机|焦段)\s*[:：]\s*/i
+
+/** 去掉编号/项目符号/引号/代码块围栏，压平空白。 */
+function cleanLine(line = '') {
+  let t = String(line ?? '')
+    .replace(/^\s*```.*$/gm, '')
+    .replace(/^\s*[-*•·]\s+/, '')
+    .replace(/^\s*\d+\s*[.、)）]\s*/, '')
+    .replace(/^["'“”「『]+|["'“”」』]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  // 标签可能叠两层（`Style: Cinematic: …`）
+  for (let i = 0; i < 3 && LABEL.test(t); i += 1) t = t.replace(LABEL, '').trim()
+  return t
+}
+
+function isGoodPrompt(t = '') {
+  return t.length >= 20 && t.length <= 240 && !BAD.test(t)
+}
+
+/**
+ * JSON 烂到不能直接 parse 时的轻修：单引号字符串、尾逗号、中文引号、漏引号。
+ * 只做能确定安全的替换，改不好就原样返回（外层还有宽松解析兜底）。
+ */
+function repairJson(raw = '') {
+  let s = String(raw)
+  if (!/"\s*:/.test(s) && /'\s*:/.test(s)) s = s.replace(/'/g, '"') // 全是单引号的键
+  s = s.replace(/,\s*([}\]])/g, '$1') // 尾逗号
+  s = s.replace(/[“”]/g, '"')
+  return s
+}
+
+/**
+ * 宽松解析：模型没按 JSON 写、而是写成「1. … / 2. …」或一行一段时，也把句子捡回来。
+ * 交接踩过的坑（2026-12-11 13:2x）：宿主模型回 `Cinematic: 极远景+低机位，…`，
+ * 严格 JSON 判死 → 整层回退题材库，风格又变回固定的那几句。
+ */
+function parseLoose(s = '') {
+  const prompts = []
+  let style = ''
+  for (const rawLine of String(s ?? '').split(/\r?\n/)) {
+    // 单独一行写风格：`风格：日系胶片`（要在 cleanLine 之前认，cleanLine 会把标签剥掉）
+    const rawStyle = /^\s*["']?(?:style|风格|样式)["']?\s*[:：]\s*(.+?)[,，]?\s*$/i.exec(String(rawLine ?? ''))
+    if (rawStyle) {
+      const cand = String(rawStyle[1]).replace(/["'“”]/g, '').trim()
+      const hit = STYLE_NAMES.find((x) => cand.includes(x))
+      if (hit && !style) style = hit
+      continue
+    }
+    const t0 = cleanLine(rawLine)
+    if (!t0) continue
+    if (isGoodPrompt(t0)) prompts.push(t0)
+  }
+  // 整段写成一行的（没有换行只有句号/分号）：按句子切
+  if (!prompts.length) {
+    const whole = cleanLine(s)
+    const parts = whole
+      .split(/(?<=[。！？；;])\s*/)
+      .map((x) => cleanLine(x))
+      .filter((x) => isGoodPrompt(x))
+    prompts.push(...parts)
+  }
+  const seen = new Set()
+  const uniq = prompts.filter((p) => (seen.has(p) ? false : (seen.add(p), true)))
+  if (!uniq.length) return { ok: false, error: '没有可用的 prompt（太短/带指令词/全重复）' }
+  return { ok: true, data: { style, prompts: uniq.slice(0, 4) } }
+}
+
 export function parseDirector(text = '') {
   let s = String(text ?? '').trim()
   s = s.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim()
   const start = s.indexOf('{')
   const end = s.lastIndexOf('}')
-  if (start < 0 || end <= start) return { ok: false, error: '不是 JSON' }
-  let obj
-  try {
-    obj = JSON.parse(s.slice(start, end + 1))
-  } catch {
-    return { ok: false, error: 'JSON 解析失败' }
+  // 1) 标准 JSON
+  if (start >= 0 && end > start) {
+    for (const candidate of [s.slice(start, end + 1), repairJson(s.slice(start, end + 1))]) {
+      let obj
+      try {
+        obj = JSON.parse(candidate)
+      } catch {
+        continue
+      }
+      const raw = Array.isArray(obj?.prompts) ? obj.prompts : []
+      const prompts = []
+      const seen = new Set()
+      for (const p of raw) {
+        const t = cleanLine(p)
+        if (!isGoodPrompt(t)) continue
+        if (seen.has(t)) continue
+        seen.add(t)
+        prompts.push(t)
+      }
+      if (prompts.length) {
+        const style = STYLE_NAMES.includes(String(obj?.style ?? '')) ? String(obj.style) : ''
+        return { ok: true, data: { style, prompts }, how: 'json' }
+      }
+    }
   }
-  const raw = Array.isArray(obj?.prompts) ? obj.prompts : []
-  const seen = new Set()
-  const prompts = []
-  // 质量闸门（2026-12-10 23:0x 主人问「怎么保证提示词质量」）：
-  // 指令词混进来会污染画面（「生成一张 2K 壁纸」这类词模型会当内容画），直接判不合格；
-  // 太短（<20 字）信息量不够，也丢掉；重复只留一条。
-  const BAD = /(生成一张|分辨率|2K|4K|壁纸|提示词|prompt)/i
-  for (const p of raw) {
-    const t = String(p ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (t.length < 20 || t.length > 240) continue
-    if (BAD.test(t)) continue
-    if (seen.has(t)) continue
-    seen.add(t)
-    prompts.push(t)
-  }
-  if (!prompts.length) return { ok: false, error: '没有可用的 prompt（太短/带指令词/全重复）' }
-  const style = STYLE_NAMES.includes(String(obj?.style ?? '')) ? String(obj.style) : ''
-  return { ok: true, data: { style, prompts } }
+  // 2) 宽松：编号列表 / 一行一段 / 整段
+  const loose = parseLoose(s)
+  return loose.ok ? { ...loose, how: 'loose' } : { ok: false, error: loose.error }
 }
 
 /**
@@ -169,8 +244,33 @@ export async function authorPrompts(opts = {}) {
     })
     if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
     const parsed = parseDirector(res.text ?? '')
-    if (!parsed.ok) return { ok: false, error: parsed.error }
-    return { ok: true, data: { style: parsed.data.style, prompts: parsed.data.prompts.slice(0, count), by: 'host' } }
+    if (parsed.ok) {
+      return { ok: true, data: { style: parsed.data.style, prompts: parsed.data.prompts.slice(0, count), by: 'host' } }
+    }
+    // 重试一次：让它把自己刚写的那段改写成 JSON（比重新想一遍便宜，也更接近原意）
+    const repair = await gen({
+      system: DIRECTOR_SYSTEM,
+      user: [
+        '把下面这段改写成规定的 JSON（{"style":"…","prompts":["…"]}），提示词原样保留，不要丢细节、不要解释：',
+        '---',
+        String(res.text ?? '').slice(0, 1200),
+        '---',
+        `只要 ${count} 条。`,
+      ].join('\n'),
+      cfg: opts.cfg ?? undefined,
+      ev: { scene: 'draw' },
+      timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,
+    })
+    if (repair?.ok) {
+      const again = parseDirector(repair.text ?? '')
+      if (again.ok) {
+        return {
+          ok: true,
+          data: { style: again.data.style, prompts: again.data.prompts.slice(0, count), by: 'host' },
+        }
+      }
+    }
+    return { ok: false, error: parsed.error }
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err) }
   }
@@ -193,5 +293,49 @@ export function selfTest() {
     })(),
   })
   cases.push({ name: '烂输出返回失败', pass: parseDirector('我不会写').ok === false })
+
+  // 2026-12-11 13:2x 交接：宿主模型回 `Cinematic: 极远景+低机位，…`（非 JSON），
+  // 严格解析判死 → 导演层整层作废、回退题材库。宽松解析要能把它捡回来。
+  cases.push({
+    name: '非 JSON 的「Cinematic: …」一行也收（并剥掉英文标签）',
+    pass: (() => {
+      const r = parseDirector('Cinematic: 极远景+低机位，一位穿深蓝制服的女性站在巨大的星云前，人物占比不足画面十分之一，冷调逆光')
+      return r.ok && r.how === 'loose' && r.data.prompts.length === 1 && !/^\s*cinematic/i.test(r.data.prompts[0])
+    })(),
+  })
+  cases.push({
+    name: '编号列表也收，且按行分开',
+    pass: (() => {
+      const r = parseDirector(
+        [
+          '好的，我来写：',
+          '1. 雨夜便利店门口，一位撑伞的女性回头看向镜头，霓虹在湿地面反光',
+          '2. 午后图书馆，一位少女趴在桌上睡着了，窗外梧桐影子落在书页上',
+        ].join('\n'),
+      )
+      return r.ok && r.data.prompts.length === 2 && /便利店/.test(r.data.prompts[0])
+    })(),
+  })
+  cases.push({
+    name: '单独一行「风格：」能当 style',
+    pass: (() => {
+      const r = parseDirector('风格：日系胶片\n一位少女站在海边礁石上，海风吹起裙摆，黄昏逆光，远处有灯塔')
+      return r.ok && r.data.style === '日系胶片' && r.data.prompts.length === 1
+    })(),
+  })
+  cases.push({
+    name: '单引号 JSON 能修（模型常见手滑）',
+    pass: (() => {
+      const r = parseDirector("{'style':'电影感','prompts':['雨夜街头的黑伞与霓虹倒影，低机位仰拍，湿地面反光拉长影调'],}")
+      return r.ok && r.how === 'json' && r.data.style === '电影感'
+    })(),
+  })
+  cases.push({
+    name: '带指令词的句子仍然丢掉（闸门没放松）',
+    pass: (() => {
+      const r = parseDirector('1. 生成一张 2K 分辨率壁纸，宇宙星云\n2. 一位少女坐在窗边翻书，午后斜射的阳光，胶片质感')
+      return r.ok && r.data.prompts.length === 1 && /窗边/.test(r.data.prompts[0])
+    })(),
+  })
   return { ok: cases.every((c) => c.pass), count: cases.length, cases }
 }
