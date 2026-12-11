@@ -1060,7 +1060,7 @@ window.__ModuleLoader__.load({
           active === 'draw' && models.length ? h(Card, {
             key: 'draw.models',
             title: '引擎 / 底模清单',
-            badge: `${models.length} 个`,
+            badge: `${models.length} 个 · ${new Set(models.map((m) => m.arch)).size} 个引擎`,
             badgeKind: 'ext',
             field: '只读 · #底模 表',
           },

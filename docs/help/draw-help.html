@@ -52,7 +52,7 @@
 <header>
   <div>
     <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>怎么让我画图</div>
-    <div class="sub">MOSS / Krea2 双引擎 · 本地 ComfyUI · <b>不花钱</b> · 说人话就行</div>
+    <div class="sub">MOSS / Krea2 / Qwen 三引擎 · 本地 ComfyUI · <b>不花钱</b> · 说人话就行</div>
     <div class="chips">
       <span class="chip hot">画个少女</span>
       <span class="chip">#画 &lt;描述&gt;</span>
@@ -100,6 +100,7 @@
       <div class="row"><span class="k">精修</span><span class="v">8 步 + 放大 + 4 步 ≈60s，结构最稳</span></div>
       <div class="row"><span class="k">出片</span><span class="v">二采成片 ≈190s（1536×2048 起，可 2K）</span></div>
       <div class="row"><span class="k">动漫</span><span class="v">纯二次元底模 8+8 步 ≈70-100s；说「动漫快出」= 8 步 + 放大 ≈37s；「用 RedMix 画动漫」= 半写实 4 步</span></div></div><div><div class="row"><span class="k">用 MOSS 画</span><span class="v">MOSS 引擎：快 8 步 ≈10-30s / 精 25 步 ≈45-66s；设置里可切默认</span></div>
+      <div class="row"><span class="k">用 Qwen 画</span><span class="v">Qwen-Image 2.1 Turbo：9 步 ≈26s，<b>中文标题/招牌能写对</b>（实测「大肥鱼」）；说「海报/带字」自动走，设置→引擎选 <code>qwen</code> 可固定</span></div>
       <div class="row"><span class="k">分辨率</span><span class="v">「2560x1440 / 16:9 / 电脑壁纸 / 手机壁纸 / 1K / 草稿 / 特写 / 全身」按比例给画布</span></div>
       <div class="row"><span class="k">12 步别用</span><span class="v">作者那套 12 步只配他们的 turbo 底模，我们这边会出颗粒</span></div>
       <div class="row"><span class="k">二采</span><span class="v">默认开：半分辨率一采 → 2× 上采样 → 0.15/2-3 步补细节；说「不要二采」关</span></div>
@@ -142,7 +143,7 @@
     <div class="h"><span class="idx">7</span><span class="t">出问题看这里</span><span class="tag">先查这条</span></div>
       <div class="two"><div><div class="row"><span class="k">#画状态</span><span class="v">开关、ComfyUI 在不在、额度、当前分支、这次自动补了哪些 LoRA</span></div>
       <div class="row"><span class="k">#清显存</span><span class="v">卸模型、释放显存/内存（连画几十张后电脑卡就发它）</span></div>
-      <div class="row"><span class="k">#底模 表 / 压测</span><span class="v">实时卡：13 个底模实测（参数+耗时）；87 支 LoRA 逐支实跑（红=同图/秒回=没生效）</span></div>
+      <div class="row"><span class="k">#底模 表 / 压测</span><span class="v">实时卡：14 个底模·3 引擎实测（参数+耗时）；87 支 LoRA 逐支实跑（红=同图/秒回=没生效）</span></div>
       <div class="row"><span class="k">#画历史</span><span class="v">最近 9 张；「#画历史 2」重发第 2 张</span></div></div><div><div class="row"><span class="k">服务没起来</span><span class="v">会直说「ComfyUI 没起来」，不假装在画</span></div>
       <div class="row"><span class="k">LoRA 挂不上</span><span class="v">非 krea2 架构会被拒；未登记的会标「未登记」</span></div>
       <div class="row"><span class="k">默认负向</span><span class="v">22 条（worst / lowres / blurry / bad anatomy / text / watermark…）；<b>K2 快档 CFG=1 时负向不起作用</b></span></div>
@@ -151,5 +152,5 @@
 
 </div>
 
-<footer><span>画图只认 <b>描述 + 画风 + 细节</b>，越具体越稳</span><span><b>大肥鱼 v2 · <b>双引擎</b> · 发 <b>#画帮助</b> 随时看</b></span></footer>
+<footer><span>画图只认 <b>描述 + 画风 + 细节</b>，越具体越稳</span><span><b>大肥鱼 v2 · <b>三引擎</b> · 发 <b>#画帮助</b> 随时看</b></span></footer>
 </body></html>

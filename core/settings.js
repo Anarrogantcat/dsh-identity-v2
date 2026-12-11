@@ -198,11 +198,12 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'enum',
     label: '出图引擎',
-    hint: 'krea2 = RedMix 那套（默认）；moss = Moody/Dirty/SFT 那套（换架构：flux2 VAE + qwen3.5，走独立模板）。单次说「用 MOSS 画」也能临时切',
-    options: ['krea2', 'moss'],
+    hint: '三个引擎：krea2 = RedMix 那套（默认，写实/日常）；moss = Moody/Dirty/SFT 那套（换架构：flux2 VAE + qwen3.5，走独立模板）；qwen = Qwen-Image 2.1 Turbo（9 步，海报/带字/中文标题最稳，模型在盘上）。单次说「用 MOSS 画 / 用 Qwen 画」也能临时切',
+    options: ['krea2', 'moss', 'qwen'],
     optionLabels: {
       krea2: 'krea2 · RedMix（默认）',
       moss: 'moss · MOSS 全家（Moody/Dirty/SFT）',
+      qwen: 'qwen · Qwen-Image 2.1 Turbo（海报/带字）',
     },
   },
   {

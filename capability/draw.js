@@ -332,8 +332,24 @@ export function mossEngine(text, d = {}, input = {}) {
   return 'krea2'
 }
 
-/** MOSS 快档/精档：说「精修 / 高清 / 细」走 25 步，其余按配置（默认快档 8 步）。 */
-export function mossFast(text, d = {}, input = {}) {
+const IMAGE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img'])
+/** 具体做法类分支：比「换引擎」更具体，配置钉了 qwen 也不该被它盖掉 */
+const CONCRETE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img', 'anime', 'animeFast', 'duo', 'duoFine', 'scene', 'fine', 'zimage', 'moss'])
+/**
+ * 配置/单次把引擎钉成 qwen（Qwen-Image 2.1 Turbo，第三引擎）时，这次该走哪个分支。
+ * 为什么要有：面板 `draw.engine` 一直是二选一（krea2/moss），而 draw.js 早就有 qwen 出口
+ * （海报/带字自动路由）——主人在设置里想固定用 Qwen 时根本选不到，这就是 2026-12-11 19:00
+ * 「不是三引擎？」的实指。
+ * 优先级：显式/具体分支（img2img/动漫/双人/精修…）> 引擎偏好 > 默认。
+ */
+export function pinnedEngineBranch(engine, branch = '') {
+  const e = String(engine ?? '').trim().toLowerCase()
+  const b = String(branch ?? '').trim()
+  if (e !== 'qwen') return b
+  if (CONCRETE_BRANCHES.has(b)) return b
+  return 'qwen'
+}
+/** MOSS 快档/精档：说「精修 / 高清 / 细」走 25 步，其余按配置（默认快档 8 步）。 */export function mossFast(text, d = {}, input = {}) {
   if (input.mossFast !== undefined) return Boolean(input.mossFast)
   if (CINEMATIC_RE.test(String(text ?? ''))) return false
   if (/(精修|高清|细修|高质量|慢一点)/.test(String(text ?? ''))) return false
@@ -965,7 +981,6 @@ async function drawOnce(input = {}) {
   // 需要参考图的分支：没图时不能进。2026-12-10 主人报「生图路径有问题」，
   // 根因就是纯文字里说了「深景深」被切成 depth 分支，depth 模板的 LoadImages
   // 还写着老的本地调试目录 → ComfyUI 直接崩在节点 40。
-  const IMAGE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img'])
   // 自然语言先选一轮：说了「精修/动漫/双人/分镜/nvfp4」就切对应出口。
   // 只切「存在（内置或已映射）」的分支，避免文本里一个词把配置切到没配的出口上报错。
   if (!input.branch) {
@@ -975,6 +990,15 @@ async function drawOnce(input = {}) {
         draw: { branch: hint, workflowBranches: baseDraw.workflowBranches ?? {} },
       })
       if (probe.ok) branch = hint
+    }
+  }
+  // 引擎偏好：配置/单次把引擎钉成 qwen 时，没有更具体的做法分支就走 Qwen-Image 2.1 出口。
+  // 只认「模板真的在」才切，避免配置写了 qwen 但模板被删时报一句看不懂的错。
+  if (!input.branch) {
+    const want = pinnedEngineBranch(input.engine ?? baseDraw.engine, branch)
+    if (want !== branch && want === 'qwen') {
+      const probe = branchWorkflowFile({ draw: { branch: 'qwen', workflowBranches: baseDraw.workflowBranches ?? {} } })
+      if (probe.ok) branch = want
     }
   }
   // 2026-12-08 主人定：RedMix 也画动漫（质量够好就用同一个底模）。
@@ -1383,7 +1407,7 @@ async function drawOnce(input = {}) {
     input.twoStage !== undefined
       ? Boolean(input.twoStage)
       : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
-  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene', 'zimage'].includes(String(resolved.branch || input.branch || ''))
+  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene', 'zimage', 'qwen'].includes(String(resolved.branch || input.branch || ''))
   const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
   if (twoStageAsk) {
@@ -2161,6 +2185,27 @@ export function selfTest() {
       stripSizeTokens('画一张2K电脑壁纸（2560x1440），16:9宽屏比例') === '画一张电脑壁纸，宽屏比例' &&
       stripSizeTokens('16:9 横构图，8K 画质') === '横构图，画质',
     got: stripSizeTokens('16:9 横构图，8K 画质'),
+  })
+
+  // 三引擎：配置里把引擎钉成 qwen 时，这次要真的走 Qwen-Image 2.1（2026-12-11 主人问「不是三引擎？」）
+  cases.push({
+    name: '引擎钉 qwen：没具体做法就切 qwen 出口',
+    pass:
+      pinnedEngineBranch('qwen', '') === 'qwen' &&
+      pinnedEngineBranch('qwen', 'fast') === 'qwen' &&
+      pinnedEngineBranch('qwen', 'branch') === 'qwen' &&
+      pinnedEngineBranch('Qwen', null) === 'qwen',
+    got: `${pinnedEngineBranch('qwen', '')}/${pinnedEngineBranch('Qwen', null)}`,
+  })
+  cases.push({
+    name: '引擎钉 qwen 也不盖掉具体分支（动漫/图生图/双人）',
+    pass:
+      pinnedEngineBranch('qwen', 'anime') === 'anime' &&
+      pinnedEngineBranch('qwen', 'img2img') === 'img2img' &&
+      pinnedEngineBranch('qwen', 'duo') === 'duo' &&
+      pinnedEngineBranch('krea2', 'qwen') === 'qwen' &&
+      pinnedEngineBranch('moss', '') === '',
+    got: `${pinnedEngineBranch('qwen', 'anime')}/${pinnedEngineBranch('krea2', 'qwen')}`,
   })
 
   // 质量指令 → 自动补约束词

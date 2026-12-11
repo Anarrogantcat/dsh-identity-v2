@@ -116,7 +116,9 @@ export function capabilityEntries() {
         const engineLine =
           String(dd.engine ?? 'krea2') === 'moss'
             ? `引擎：MOSS（${moss.model ?? 'moody'} · ${moss.fast === false ? `精档 ${moss.fineSteps ?? 25} 步 cfg${moss.fineCfg ?? 2.5}` : `快档 ${moss.fastSteps ?? 8} 步 cfg${moss.fastCfg ?? 1}`}）`
-            : `引擎：Krea2（${dd.baseModel ?? '-'} · 二采${dd.twoStage === false ? '关' : '开'}）`
+            : String(dd.engine ?? 'krea2') === 'qwen'
+              ? '引擎：Qwen-Image 2.1 Turbo（9 步 · 海报/带字；具体做法分支仍走原路）'
+              : `引擎：Krea2（${dd.baseModel ?? '-'} · 二采${dd.twoStage === false ? '关' : '开'}）`
         if (!st.started) {
           return { ok: true, data: { say: `${engineLine}\n画图队列还没支起来（还没人让本鱼画过）。` } }
         }
@@ -214,7 +216,7 @@ export function capabilityEntries() {
     {
       id: '底模',
       provider: 'comfyui',
-      desc: '看/切底模：#底模 列出引擎与底模；#底模 jib|sft|base|miao|dirty|yogi 切 MOSS 底模；#引擎 moss|k2 切引擎',
+      desc: '看/切底模：#底模 列出引擎与底模；#底模 jib|sft|base|miao|dirty|yogi 切 MOSS 底模；#底模 qwen 切 Qwen；#引擎 moss|k2|qwen 切引擎',
       async run({ cfg, params }) {
         const { MOSS_MODELS } = await import('./moss.js')
         const { saveConfig } = await import('../core/infra/config.js')
@@ -227,6 +229,14 @@ export function capabilityEntries() {
           .split(/\s+/)[0]
         const k2Only = ['redmix', 'muse', 'krea2', 'k2']
         const animeAlias = ['anime', 'turbo', 'turboanime', '动漫底模']
+        // Qwen 是第三个引擎而不是 MOSS 底模：单独认（2026-12-11 19:0x 主人问「不是三引擎？」）
+        if (['qwen', 'qwen21', 'qwen21turbo', '千问'].includes(arg)) {
+          const saved = await saveConfig({ draw: { engine: 'qwen' } })
+          return {
+            ok: saved?.ok !== false,
+            data: { say: '好，默认引擎切到 Qwen-Image 2.1 Turbo 啦：9 步 ≈26s，海报/带字/中文标题最稳；要回写实默认就说 #引擎 k2。' },
+          }
+        }
         // 「#底模 表」：把 7 个底模的定位/参数/耗时/结论渲染成图卡（2026-12-09 主人要）
         if (['表', '图', '清单', '列表', 'card'].includes(arg)) {
           const { renderModelCard } = await import('./model-card.js')
@@ -236,7 +246,7 @@ export function capabilityEntries() {
             return {
               ok: true,
               data: {
-                say: '底模表（7 个）：参数是实测能出好图的那组，换底模要连参数一起换。',
+                say: '底模表（14 个 · 3 引擎）：参数是实测能出好图的那组，换底模要连参数一起换。',
                 media: [{ type: 'image', path: card.png, name: '底模表.png' }],
               },
             }
@@ -277,7 +287,7 @@ export function capabilityEntries() {
         }
         const mark = (k) => (k === mossKey ? ' ✔' : '')
         const lines = [
-          `引擎：${cur === 'moss' ? 'MOSS（默认）' : 'Krea2'}　切引擎：#引擎 moss 或 #引擎 k2`,
+          `引擎：${cur === 'moss' ? 'MOSS（默认）' : cur === 'qwen' ? 'Qwen-Image 2.1 Turbo' : 'Krea2'}　切引擎：#引擎 moss / #引擎 k2 / #引擎 qwen`,
           'MOSS 底模（#底模 <名字> 切换；发「#底模 表」看参数/耗时/结论图卡）：',
           `  dirty${mark('dirty')} 写实默认：皮肤/发丝最细`,
           `  sft${mark('sft')} 动漫默认：纯二次元最稳`,
@@ -289,6 +299,7 @@ export function capabilityEntries() {
           'Krea2（#底模 redmix 切回去）：',
           `  redmix${cur === 'krea2' ? ' ✔' : ''} 写实（模板固定）`,
           '  anime / turbo  动漫专用底模 krea2_turbo_anime（说「用动漫底模画」也行；≈100s）',
+          `Qwen（#底模 qwen 或 #引擎 qwen 切换）：qwen21turbo 海报/带字/中文标题 9 步 ≈26s${cur === 'qwen' ? ' ✔' : ''}`,
           'LoRA 不用手挂：说到「柔光/电影感/写实/忧郁/胸/臀」等词会自动挂对应条（#lora 看本机清单）。',
         ]
         return { ok: true, data: { say: lines.join('\n') } }
@@ -297,18 +308,28 @@ export function capabilityEntries() {
     {
       id: '引擎',
       provider: 'comfyui',
-      desc: '切换生图引擎：#引擎 moss / #引擎 k2（也可以在一次请求里说「用 MOSS 画」）',
+      desc: '切换生图引擎：#引擎 moss / #引擎 k2 / #引擎 qwen（也可以在一次请求里说「用 MOSS 画 / 用 Qwen 画」）',
       async run({ params }) {
         const { saveConfig } = await import('../core/infra/config.js')
         const a = String(params?.text ?? '')
           .trim()
           .toLowerCase()
-        if (!a) return { ok: true, data: { say: '用法：#引擎 moss 或 #引擎 k2' } }
+        if (!a) return { ok: true, data: { say: '用法：#引擎 moss / #引擎 k2 / #引擎 qwen' } }
         const moss = /^moss|蘑菇|^m$/.test(a)
         const k2 = /^k2|krea|^k$/.test(a)
-        if (!moss && !k2) return { ok: false, error: '只认 moss / k2（#引擎 moss / #引擎 k2）' }
-        await saveConfig({ draw: { engine: moss ? 'moss' : 'krea2' } })
-        return { ok: true, data: { say: moss ? '好，默认引擎切到 MOSS 啦。' : '好，默认引擎切回 Krea2 啦。' } }
+        const qwen = /^qwen|千问|^q$/.test(a)
+        if (!moss && !k2 && !qwen) return { ok: false, error: '只认 moss / k2 / qwen（#引擎 moss / #引擎 k2 / #引擎 qwen）' }
+        await saveConfig({ draw: { engine: qwen ? 'qwen' : moss ? 'moss' : 'krea2' } })
+        return {
+          ok: true,
+          data: {
+            say: qwen
+              ? '好，默认引擎切到 Qwen-Image 2.1 Turbo 啦（9 步、海报/带字最稳；动漫/图生图这类具体做法还是会走原分支）。'
+              : moss
+                ? '好，默认引擎切到 MOSS 啦。'
+                : '好，默认引擎切回 Krea2 啦。',
+          },
+        }
       },
     },
 

@@ -159,6 +159,19 @@ export const MODEL_NOTES = Object.freeze([
     loras: 'moss_pussy_lora_v3.0_8steps_dmd2_only 1.0',
     verdict: '30 岁左右；SDXL 支线，参数和 MOSS 完全不同，必须带 dmd2',
   },
+  // ---- Qwen-Image 2.1 Turbo（第三引擎；2026-12-11 19:0x 真跑 26.1s / 2048x1152 实测）----
+  {
+    key: 'qwen21turbo',
+    file: 'qwen_image_2.1_turbo_int8_convrot.safetensors（Qwen 模板）',
+    name: 'Qwen-Image 2.1 Turbo (int8)',
+    arch: 'Qwen',
+    role: '海报 / 带字 / 中文标题（第三引擎）',
+    tag: '带字',
+    params: '9 步 euler / cfg 1 / ManualSigmas 9 档 / 底图 768x1152 填充',
+    speed: '26.1s（2048x1152，2026-12-11 真跑）',
+    loras: '模板锁（K2/MOSS 的 LoRA 条都不挂）',
+    verdict: '中文标题能写对（实测「大肥鱼」四个字清晰）；写实细节不如 RedMix，只在要文字/海报时用',
+  },
 ])
 
 /** 卡片行：别名 → 本机文件名（MODEL_NOTES 里没有的别名不显示） */
@@ -180,6 +193,7 @@ export function decorateRows(cfg = {}) {
   return modelRows().map((r) => {
     let tag = r.tag
     if (r.key === 'krea2redmixfp8') tag = engine === 'krea2' ? '当前默认' : '备选'
+    else if (r.key === 'qwen21turbo') tag = engine === 'qwen' ? '当前默认' : '第三引擎'
     else if (r.key === 'dirty') tag = engine === 'moss' && mossModel === 'dirty' ? '当前默认' : 'MOSS 默认'
     else if (r.key === 'sft') tag = engine === 'moss' && mossModel === 'sft' ? '当前默认' : 'MOSS 动漫默认'
     else if (r.key === 'krea2turboanime') tag = String(d.animeModel ?? 'redmix') === 'dedicated' ? '当前动漫默认' : '动漫备选'
@@ -193,7 +207,8 @@ export function decorateRows(cfg = {}) {
 export function selfTest() {
   const cases = []
   const rows = modelRows()
-  cases.push({ name: '底模表全覆盖（K2 3 个 + MOSS 6 个 + SDXL 1 个）', pass: rows.length === MODEL_NOTES.length && rows.length >= 10 })
+  cases.push({ name: '底模表全覆盖（K2 6 个 + MOSS 6 个 + SDXL 1 个 + Qwen 1 个）', pass: rows.length === MODEL_NOTES.length && rows.length >= 10 })
+  cases.push({ name: 'Qwen 行不误挂 MOSS 文件名', pass: rows.filter((r) => r.arch === 'Qwen').every((r) => /qwen_image_2\.1_turbo/.test(r.file)) })
   cases.push({ name: '每个都有参数/耗时/结论', pass: rows.every((r) => r.params && r.speed && r.verdict && r.role) })
   cases.push({ name: 'MOSS 别名都能解析到文件名', pass: rows.filter((r) => r.arch === 'MOSS').every((r) => /\.safetensors$/.test(r.file)) })
   cases.push({ name: 'K2 行不误挂 MOSS 文件名', pass: rows.filter((r) => r.arch === 'K2').every((r) => !/\.safetensors$/.test(r.file)) })
