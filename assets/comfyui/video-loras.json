@@ -8,11 +8,183 @@
       "version": "Wan2.2 I2V Highnoise",
       "baseModel": "Wan Video 2.2 I2V-A14B",
       "noise": "high",
-      "keywords": ["骑乘", "传教士", "pov", "missionary"],
+      "keywords": [
+        "骑乘",
+        "传教士",
+        "pov",
+        "missionary"
+      ],
       "trigger": [],
       "note": "POV 传教士（本机原有）",
       "sizeMB": 293,
       "downloadedAt": "2026-12-11 12:00:00"
+    },
+    {
+      "file": "wan22_i2v_highnoise_wan_2_2_i2v_pov_paizuri_titfuck.safetensors",
+      "modelId": 2070335,
+      "versionId": 2342652,
+      "name": "WAN 2.2 I2V - POV Paizuri / Titfuck",
+      "version": "HIGH v1.0",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": [
+        "乳交",
+        "乳摇",
+        "胸交",
+        "paizuri",
+        "titfuck"
+      ],
+      "trigger": [
+        "titJob",
+        "girlMove",
+        "manMove",
+        "gather",
+        "fingersTogether"
+      ],
+      "note": "POV 乳交",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 11:27:01"
+    },
+    {
+      "file": "wan22_i2v_highnoise_wan_2_2_i2v_teasing_sensual_blowjob.safetensors",
+      "modelId": 2231076,
+      "versionId": 2511581,
+      "name": "WAN 2.2 I2V - Teasing Sensual Blowjob",
+      "version": "HIGH v1.0",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": [
+        "口交",
+        "吃鸡巴",
+        "含着",
+        "blowjob"
+      ],
+      "trigger": [
+        "sensualBJ"
+      ],
+      "note": "挑逗口交",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 11:27:15"
+    },
+    {
+      "file": "wan22_i2v_highnoise_deepthroat_blowjob_wan_2_2_i2v_dasiwa.safetensors",
+      "modelId": 2168276,
+      "versionId": 2441730,
+      "name": "Deepthroat blowjob | WAN 2.2 | i2v | DaSiWa",
+      "version": "High v1.1",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": [
+        "深喉",
+        "深喉口交",
+        "deepthroat"
+      ],
+      "trigger": [],
+      "note": "深喉 DaSiWa",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 11:27:26"
+    },
+    {
+      "file": "wan22_i2v_highnoise_wan_2_2_wan_2_1_anal_sex.safetensors",
+      "modelId": 1426284,
+      "versionId": 2161023,
+      "name": "Wan 2.2 / Wan 2.1 - Anal Sex",
+      "version": "v1.0 Wan 2.2 I2V 14B High",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": [
+        "肛交",
+        "走后门",
+        "anal"
+      ],
+      "trigger": [
+        "anal sex"
+      ],
+      "note": "肛交",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 11:27:40"
+    },
+    {
+      "file": "wan22_i2v_highnoise_wan_2_2_i2v_breast_play.safetensors",
+      "modelId": 1967237,
+      "versionId": 2230125,
+      "name": "WAN 2.2 I2V - Breast Play",
+      "version": "HIGH v2",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": [
+        "摸胸",
+        "揉乳",
+        "breast play"
+      ],
+      "trigger": [
+        "nipPull",
+        "nipRub",
+        "nipSqueeze",
+        "oneHand",
+        "breast play",
+        "nipple play"
+      ],
+      "note": "胸部玩法",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 11:27:52"
+    },
+    {
+      "file": "wan22_i2v_lownoise_wan_2_2_i2v_14b_cumflation.safetensors",
+      "modelId": 2008103,
+      "versionId": 2272861,
+      "name": "Wan 2.2 I2V 14B - Cumflation",
+      "version": "v1.0 - low noise",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "low",
+      "keywords": [
+        "灌胀",
+        "肚子鼓起",
+        "cumflation"
+      ],
+      "trigger": [
+        "Cumflation"
+      ],
+      "note": "灌胀（low 噪声）",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 11:28:03"
+    },
+    {
+      "file": "wan22_i2v_highnoise_wan_2_2_fucking_machine_sex_machine_dildo_machine_i2v.safetensors",
+      "modelId": 2448294,
+      "versionId": 2752896,
+      "name": "Wan 2.2 Fucking Machine / Sex Machine / Dildo Machine I2V",
+      "version": "v1.0 High Noise",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": [
+        "炮机",
+        "机器",
+        "sex machine"
+      ],
+      "trigger": [],
+      "note": "炮机/玩具",
+      "sizeMB": 146,
+      "downloadedAt": "2026-12-11 11:28:22"
+    },
+    {
+      "file": "wan22_i2v_highnoise_wan_2_2_i2v_stocking_sex.safetensors",
+      "modelId": 2653239,
+      "versionId": 2979295,
+      "name": "wan 2.2 i2v Stocking sex",
+      "version": "v1.0 high",
+      "baseModel": "Wan Video 14B i2v 720p",
+      "noise": "high",
+      "keywords": [
+        "丝袜",
+        "stocking"
+      ],
+      "trigger": [
+        "kije"
+      ],
+      "note": "丝袜性爱",
+      "sizeMB": 146,
+      "downloadedAt": "2026-12-11 11:28:31"
     }
   ]
 }

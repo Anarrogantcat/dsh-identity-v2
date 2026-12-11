@@ -34,7 +34,7 @@ export function abilitiesText() {
 export const TOOL_SPECS = Object.freeze({
   draw_image: {
     cap: '画',
-    description: '画一张图。text 里写画面描述（主体/动作/场景/光线/镜头/风格/质感七项，各一句，别堆形容词）；用户发了参考图并说照着/仿/同款时，先按这七项把参考图拆出来再写 text。count 可指定张数（默认 1）',
+    description: '画一张图。text 里写画面描述（主体/动作/场景/光线/镜头/风格/质感七项，各一句，别堆形容词）；用户发了参考图并说照着/仿/同款时，先按这七项把参考图拆出来再写 text。count 可指定张数（默认 1）。text 原样传用户原话：别删减、别概括、别截断（多长都整段传，细节就是画质）',
     parameters: { type: 'object', properties: { text: { type: 'string' }, count: { type: 'integer' } }, required: ['text'] },
     toParams: (args = {}) => ({ text: String(args.text ?? ''), count: Number(args.count ?? 1) || 1 }),
   },
@@ -97,7 +97,7 @@ export const TOOL_SPECS = Object.freeze({
   // 否则模型会拿它当秒出的图来用。
   make_video: {
     cap: null,
-    description: '生成一段短视频（默认 5 秒、832×480、无声）。给 image（本地图片路径）就是图生视频：拿它当首帧；不给就是文生视频。prompt 写画面动作与运镜；要几分钟，别连环调用。尺寸时长可改：seconds/width/height',
+    description: '生成一段短视频（默认 5 秒、832×480、自动带配音音效；seconds 可到 10 秒，10 秒更慢）。prompt 原样传用户原话，别删减/概括/截断。给 image（本地图片路径）就是图生视频：拿它当首帧；不给就是文生视频。prompt 写画面动作与运镜；要几分钟，别连环调用。尺寸时长可改：seconds/width/height',
     parameters: {
       type: 'object',
       properties: {
@@ -245,6 +245,21 @@ export async function runTool(name, args, ctx = {}) {
     },
     { eventClass: 'decision' },
   )
+  // 视频成功单独记一条（2026-12-11）：面板要看「今日出了几段、总共多长」。
+  // tool.call 只留了 ok，没有秒数；失败继续在 tool.call 的 error 里查。
+  if (out?.ok === true && (name === 'make_video' || name === '视频')) {
+    void audit(
+      'video.ok',
+      {
+        scope: String(ctx?.ev?.scope ?? ''),
+        seconds: Number(out?.data?.seconds) || Number(args?.seconds) || 0,
+        ms,
+        image: Boolean(args?.image),
+        eventClass: 'state-change',
+      },
+      { eventClass: 'state-change' },
+    )
+  }
   return out
 }
 

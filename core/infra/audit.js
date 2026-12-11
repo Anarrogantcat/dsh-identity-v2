@@ -141,6 +141,9 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 她调工具（联网/看图/记账/画图…）每次一条：成功失败都留，失败原因要能查。
   // 以前一条都没有，22:59 联网失败只能靠她的话猜。
   'tool.call': 'decision',
+  // 视频成功一条（2026-12-11）：面板「今日出视频 / 视频时长」原来永远是 null ——
+  // 视频只在 tool.call 里留个 ok，没有任何画完/时长可数。这里补上。
+  'video.ok': 'state-change',
 })
 
 /** 允许在登记表之外追加的类型（运行时 register），但仍要带 eventClass */
@@ -354,10 +357,14 @@ export async function auditStats(opts = {}) {
   midnight.setHours(0, 0, 0, 0)
   const since = midnight.getTime()
   const today = {}
+  // 今日视频秒数（2026-12-11）：video.ok 里带 seconds，面板要显示「视频总时长」。
+  // 只累加数字，不碰正文。
+  let videoSeconds = 0
   for (const l of list) {
     if (Number(l?.at ?? 0) < since) continue
     const e = String(l?.event ?? 'unknown')
     today[e] = (today[e] ?? 0) + 1
+    if (e === 'video.ok') videoSeconds += Number(l?.seconds) || 0
   }
 
   const data = {
@@ -368,6 +375,7 @@ export async function auditStats(opts = {}) {
     newestAt: at.length ? Math.max(...at) : null,
     todaySince: since,
     today,
+    todayVideoSeconds: Math.round(videoSeconds * 10) / 10,
     byEvent,
     byClass,
     limits: { ...AUDIT_LIMITS },

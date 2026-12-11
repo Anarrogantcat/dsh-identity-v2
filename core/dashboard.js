@@ -129,6 +129,10 @@ export async function dashboardSummary(opts = {}) {
   const t = logs?.today ?? null
   const today = {
     draws: t ? (t['draw.ok'] ?? 0) : null,
+    // 视频（2026-12-11）：以前一次都没数过，面板视频卡永远显示「今天还没出过视频」。
+    // 只数成功条数与总秒数，失败在 tool.call 里有。
+    videos: t ? (t['video.ok'] ?? 0) : null,
+    videoSeconds: logs?.todayVideoSeconds ?? null,
     replies: t ? (t['reply.out'] ?? 0) : null,
     // 她选择不说的次数：和「回了多少」并排显示，才不会被误读成「她坏了」
     silents: t ? (t['reply.silent'] ?? 0) : null,

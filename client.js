@@ -555,9 +555,11 @@ window.__ModuleLoader__.load({
 
     function TodayCard({ sum }) {
       const t = sum?.today ?? {}
-      return h(Card, { title: '今天', field: 'today.{draws,replies,silents,openPromises}', badge: '已接', badgeKind: 'have' },
+      const vs = Number(t.videoSeconds) || 0
+      return h(Card, { title: '今天', field: 'today.{draws,videos,videoSeconds,replies,silents,openPromises}', badge: '已接', badgeKind: 'have' },
         h('div', { className: 'idn7-kpis' },
           h(Kpi, { t: '今日出图', v: fmtNum(t.draws), n: 'draw.ok' }),
+          h(Kpi, { t: '今日出视频', v: fmtNum(t.videos), n: vs > 0 ? `共 ${vs.toFixed(1)} 秒` : 'video.ok' }),
           h(Kpi, { t: '今日开口', v: fmtNum(t.replies), n: 'reply.out' }),
           h(Kpi, { t: '选择不说', v: fmtNum(t.silents), n: 'reply.silent' }),
           h(Kpi, { t: '待办承诺', v: fmtNum(t.openPromises), n: 'open' }),
