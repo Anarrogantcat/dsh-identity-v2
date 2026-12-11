@@ -48,6 +48,48 @@ export const DEFAULT_MODELS = Object.freeze({
 
 export const DEFAULT_SIZE = Object.freeze({ width: 832, height: 480 })
 
+/** 画质档：只调「分辨率 + 步数」——模型/采样/模板都不变，16G 卡上 std 最稳 */
+export const QUALITY_TIERS = Object.freeze({
+  std: Object.freeze({ label: '标清', width: 832, height: 480, steps: 4, note: '默认，16G 最稳' }),
+  hd: Object.freeze({ label: '高清', width: 1024, height: 576, steps: 6, note: '1024×576，慢约 1.5–2 倍' }),
+  uhd: Object.freeze({ label: '超清', width: 1280, height: 720, steps: 8, note: '720p，16G 大概率爆显存（24G 以上再用）' }),
+})
+
+/** 从一句人话里挑画质档；没提就返回空串（交给配置默认） */
+export function pickQualityFromText(text) {
+  const s = String(text ?? '')
+  if (/(超清|2\s*k|720\s*p|1080\s*p|画质拉满|最清晰|最高画质)/i.test(s)) return 'uhd'
+  if (/(高清|清晰一点|清楚点|hd|画质好点|画质高|清楚些)/i.test(s)) return 'hd'
+  if (/(标清|低清|省显存|别太慢|快一点就行|画质一般)/i.test(s)) return 'std'
+  return ''
+}
+
+/** 档位 + 朝向 → 实际宽高与步数 */
+/** 从描述里认「1280x720 / 分辨率 1024×576 / 720p」：显式宽高优先于画质档 */
+export function pickResolutionFromText(text) {
+  const s = String(text ?? '')
+  const m = s.match(/(\d{3,4})\s*[x×*]\s*(\d{3,4})/i)
+  if (m) {
+    const width = Math.min(2048, Math.max(256, Math.round(Number(m[1]) / 16) * 16))
+    const height = Math.min(2048, Math.max(256, Math.round(Number(m[2]) / 16) * 16))
+    return { width, height, note: '' }
+  }
+  if (/(1080\s*p|全高清|1920)/i.test(s)) return { width: 1280, height: 720, note: '1080p 在 16G 卡上跑不动，已降到 1280×720（超清档）' }
+  if (/(720\s*p|hd720)/i.test(s)) return { width: 1280, height: 720, note: '720p 在 16G 卡上大概率爆显存（24G 以上更稳）' }
+  return null
+}
+
+export function qualityShape(key, text) {
+  const q = QUALITY_TIERS[String(key ?? '')] ? String(key) : 'std'
+  const tier = QUALITY_TIERS[q]
+  const s = String(text ?? '')
+  let width = tier.width
+  let height = tier.height
+  if (/(竖屏|竖版|竖着|手机壁纸|手机屏|9\s*[:：]\s*16|9x16)/i.test(s)) [width, height] = [height, width]
+  else if (/(方图|正方形|1\s*[:：]\s*1|1x1)/i.test(s)) { const side = Math.max(640, height); width = side; height = side }
+  return { key: q, label: tier.label, width, height, steps: tier.steps, note: tier.note }
+}
+
 export const VIDEO_DEFAULTS = Object.freeze({
   enabled: false,
   // 不填就用 draw.serviceUrl（同一个 ComfyUI）
@@ -423,6 +465,12 @@ export async function makeVideo(req = {}, ctx = {}) {
     return { ok: false, code: 'not_configured', error: '视频没开：把 config.video.enabled 设成 true 再用（Wan2.2 模型要先在 ComfyUI 里下好）' }
   }
 
+  // 画质档：描述里说了就听描述，没说用配置（std/hd/uhd）；显式宽高仍然最高优先
+  const qKey = pickQualityFromText(prompt) || (QUALITY_TIERS[String(cfg.quality ?? '')] ? String(cfg.quality) : 'std')
+  const explicit = pickResolutionFromText(prompt)
+  const shape = explicit ? { ...qualityShape(qKey, prompt), width: explicit.width, height: explicit.height } : qualityShape(qKey, prompt)
+  const qualityNote = explicit?.note || (shape.key === 'uhd' ? '超清档 720p 在 16G 卡上很可能爆显存：要么换 24G 卡，要么改回「高清」' : '')
+
   const baseUrl = String(cfg.serviceUrl || ctx.cfg?.draw?.serviceUrl || '').replace(/\/+$/, '')
   if (!baseUrl) return { ok: false, code: 'not_configured', error: '没配 ComfyUI 地址（config.video.serviceUrl 或 config.draw.serviceUrl）' }
 
@@ -485,7 +533,7 @@ export async function makeVideo(req = {}, ctx = {}) {
       fps: req?.fps ?? cfg.fps,
       seconds: req?.seconds ?? cfg.seconds,
       seed: req?.seed,
-      steps: req?.steps ?? cfg.steps,
+      steps: Number(req?.steps) || Math.max(Number(cfg.steps) || 0, shape.steps),
       cfg: cfg.cfg,
       shift: cfg.shift,
       sampler: cfg.sampler,
@@ -565,8 +613,11 @@ export async function makeVideo(req = {}, ctx = {}) {
       loraTriggers: picked.triggers,
       seconds,
       fps,
-      width: Math.round(Number(req?.width ?? cfg.width)),
-      height: Math.round(Number(req?.height ?? cfg.height)),
+      width: Math.round(Number(req?.width) || shape.width),
+      height: Math.round(Number(req?.height) || shape.height),
+      quality: shape.key,
+      qualityLabel: shape.label,
+      qualityNote,
       audio,
     },
   }
@@ -628,6 +679,14 @@ export function selfTest() {
   push('残留占位符能报出来', leftoverPlaceholders('{{a}} {{a}} {{b}}').join(',') === 'a,b')
 
   push('帧数凑 4n+1：16fps×5s=81', frameCount(16, 5) === 81, frameCount(16, 5))
+  push('画质：说「高清」→ hd', pickQualityFromText('要高清一点') === 'hd', pickQualityFromText('要高清一点'))
+  push('画质：说「超清/720p」→ uhd', pickQualityFromText('超清 720p') === 'uhd', pickQualityFromText('超清 720p'))
+  push('画质：没提就是空（跟配置）', pickQualityFromText('雨夜街头 5 秒') === '', pickQualityFromText('雨夜街头 5 秒'))
+  push('画质：高清竖屏 576×1024', qualityShape('hd', '竖屏 高清').width === 576 && qualityShape('hd', '竖屏 高清').height === 1024, JSON.stringify(qualityShape('hd', '竖屏 高清')))
+  push('分辨率：1280x720 显式优先', JSON.stringify(pickResolutionFromText('分辨率 1280x720 5秒')) === JSON.stringify({ width: 1280, height: 720, note: '' }), JSON.stringify(pickResolutionFromText('分辨率 1280x720 5秒')))
+  push('分辨率：1080p 降到 720 并给提示', pickResolutionFromText('1080p 5秒')?.width === 1280 && /1080p/.test(pickResolutionFromText('1080p 5秒')?.note || ''), JSON.stringify(pickResolutionFromText('1080p 5秒')))
+  push('分辨率：宽高 16 对齐', pickResolutionFromText('1025x577').width === 1024 && pickResolutionFromText('1025x577').height === 576, JSON.stringify(pickResolutionFromText('1025x577')))
+  push('画质：标清方图 640×640', qualityShape('std', '方图').width === 640 && qualityShape('std', '方图').height === 640, JSON.stringify(qualityShape('std', '方图')))
   push('帧数最少 9', frameCount(16, 0.1) === 9, frameCount(16, 0.1))
   push('两步切分：20 步 → 10', splitStep(20) === 10, splitStep(20))
 

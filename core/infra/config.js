@@ -647,6 +647,8 @@ export const DEFAULTS = Object.freeze({
     timeoutMs: 900000,
     // 落盘目录（相对包根或绝对）；null = 出图落盘根目录下的 video\
     outDir: null,
+    // 画质档：std(832×480/4步) / hd(1024×576/6步) / uhd(1280×720/8步)；描述说「高清/超清」也会覆盖
+    quality: 'std',
     // 视频动作 LoRA：描述里说到才挂（登记表 assets/comfyui/video-loras.json）
     loraEnabled: true,
     loraMax: 2,

@@ -724,6 +724,18 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'video.quality',
+    group: 'video',
+    type: 'select',
+    label: '画质档',
+    hint: '标清 832×480（16G 最稳）/ 高清 1024×576（慢 1.5–2 倍）/ 超清 1280×720（16G 大概率爆显存）；描述里说「高清/超清」优先于这里',
+    options: [
+      { value: 'std', label: '标清 832×480' },
+      { value: 'hd', label: '高清 1024×576' },
+      { value: 'uhd', label: '超清 1280×720（要 24G+）' },
+    ],
+  },
+  {
     id: 'video.steps',
     group: 'video',
     type: 'number',
