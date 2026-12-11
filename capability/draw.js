@@ -627,6 +627,52 @@ const RATIO_WORDS = [
 ]
 
 /**
+ * 图生图强度：从话里读「图生图 0.35 / 强度 60% / 重绘 0.2」，读不到看配置 d.img2imgDenoise。
+ * 返回 null = 用模板默认 0.45。范围夹在 0.1~0.95（0 不重绘、1 换底图，模型都会崩）。
+ * @param {string} text
+ * @param {object} d 合并后的 cfg.draw
+ * @returns {number|null}
+ */
+export function img2imgDenoiseOf(text = '', d = {}) {
+  const s = String(text ?? '')
+  const m = s.match(/(?:图生图|参考强度|重绘强度|重绘|denoise|强度)\s*(?:调到|设为|改成|=|:|：)?\s*(\d+(?:\.\d+)?)\s*%?/i)
+  if (m) {
+    let n = Number(String(m[1]).replace(/%/g, ''))
+    if (Number.isFinite(n) && n <= 100) {
+      if (n > 1) n = n / 100
+      if (n > 0 && n < 1) return Math.min(0.95, Math.max(0.1, Math.round(n * 100) / 100))
+    }
+  }
+  // 没给数字的说法：偏保守（脸/构图别跑） vs 偏改（换风格换氛围）
+  if (/(更像原图|更像参考|保留原图|别改脸|不要改脸|脸别变|保持构图|构图别变|只换风格)/.test(s)) return 0.3
+  if (/(大改|改多一点|彻底改|随便改|换掉)/.test(s)) return 0.65
+  const cfgV = Number(d?.img2imgDenoise)
+  if (Number.isFinite(cfgV) && cfgV > 0 && cfgV < 1) return Math.round(cfgV * 100) / 100
+  return null
+}
+
+/**
+ * 把强度写进工作流里的 KSampler.denoise（模板里原本是 0.45）。
+ * 只动有 denoise 输入的 KSampler；返回改了几个节点（0 = 这个模板没这项，别硬编）。
+ * @param {object} workflow
+ * @param {number} denoise
+ */
+export function applyImg2imgDenoise(workflow, denoise) {
+  const v = Number(denoise)
+  if (!workflow || typeof workflow !== 'object' || !Number.isFinite(v) || v <= 0 || v >= 1) return 0
+  let n = 0
+  for (const node of Object.values(workflow)) {
+    if (!node || typeof node !== 'object') continue
+    if (String(node.class_type ?? '') !== 'KSampler') continue
+    if (node.inputs && typeof node.inputs === 'object' && 'denoise' in node.inputs) {
+      node.inputs.denoise = v
+      n += 1
+    }
+  }
+  return n
+}
+
+/**
  * 猜画布。猜不出就给默认，并说明理由。
  * @param {string} text
  * @param {{width?:number,height?:number}} override
@@ -1507,6 +1553,19 @@ async function drawOnce(input = {}) {
   } catch (err) {
     return { ok: false, stage: 'workflow', code: 'error', error: `工作流构造失败：${err?.message ?? err}` }
   }
+
+  // 图生图强度（2026-12-11 18:4x 主人问「图生图能不能做到完美参考」）：
+  // 模板里写死 0.45。想让脸/构图更贴原图就降强度（0.2~0.35），想改更多就升（0.55~0.7）。
+  // 只对图生图生效；参考图分支（reference）走编码器参考，不采样重绘，没有强度这回事。
+  if (String(branch || '') === 'img2img' && workflow) {
+    const wantDenoise = img2imgDenoiseOf(text, d)
+    if (wantDenoise != null) {
+      const patched = applyImg2imgDenoise(workflow, wantDenoise)
+      if (patched > 0) {
+        workflow.__report = { ...(workflow.__report || {}), img2img: { denoise: wantDenoise, why: '主人指定强度' } }
+      }
+    }
+  }
   if (!workflow || typeof workflow !== 'object') {
     return { ok: false, stage: 'workflow', code: 'error', error: '工作流构造器没返回对象' }
   }
@@ -2351,6 +2410,32 @@ export function selfTest() {
       got: `${loaded.fast.source} vs ${loaded.scene.source}`,
     })
 
+    /* ---- 5b 图生图强度（2026-12-11） ---- */
+    cases.push({
+      name: '图生图强度：话里 0.35 / 60% / 重绘 2 都读对，读不到给 null',
+      pass:
+        img2imgDenoiseOf('图生图 0.35') === 0.35 &&
+        img2imgDenoiseOf('强度调到 60%') === 0.6 &&
+        img2imgDenoiseOf('重绘 0.2') === 0.2 &&
+        img2imgDenoiseOf('画个妹子') === null &&
+        img2imgDenoiseOf('画个妹子', { img2imgDenoise: 0.3 }) === 0.3 &&
+        img2imgDenoiseOf('只换风格，更像原图') === 0.3 &&
+        img2imgDenoiseOf('彻底改成油画') === 0.65,
+      got: JSON.stringify([img2imgDenoiseOf('图生图 0.35'), img2imgDenoiseOf('强度调到 60%'), img2imgDenoiseOf('画个妹子')]),
+    })
+    cases.push({
+      name: '图生图强度夹在 0.1~0.95（0.02 抬到 0.1，150 当无效）',
+      pass: img2imgDenoiseOf('图生图 0.02') === 0.1 && img2imgDenoiseOf('强度 150') === null,
+      got: JSON.stringify([img2imgDenoiseOf('图生图 0.02'), img2imgDenoiseOf('强度 150')]),
+    })
+    const fakeWf = { 9: { class_type: 'KSampler', inputs: { denoise: 0.45, seed: 1 } }, 5: { class_type: 'EmptyLatent', inputs: {} } }
+    const patchedN = applyImg2imgDenoise(fakeWf, 0.3)
+    cases.push({
+      name: '强度只写进 KSampler.denoise，别的节点不动',
+      pass: patchedN === 1 && fakeWf[9].inputs.denoise === 0.3 && fakeWf[9].inputs.seed === 1 && !('inputs' in fakeWf[5] && 'denoise' in fakeWf[5].inputs),
+      got: JSON.stringify({ patchedN, wf: fakeWf }),
+    })
+
     /* ---- 6 落盘 + 白名单 ---- */
     const svGroup = await saveDrawing({ bytes: Buffer.from('png-a'), scene: 'group', groupId: 'group:123456', cfg })
     cases.push({
@@ -3178,6 +3263,30 @@ export function selfTest() {
           name: '带图 + 「改成…画风」走 img2img 而不是 reference',
           pass: r.ok === true && r.data?.branch === 'img2img',
           got: `${r.ok ? r.data?.branch : r.error}`,
+        })
+      }
+      // 图生图强度真的写进提交的工作流（2026-12-11）：说「图生图 0.3」时 KSampler.denoise 必须是 0.3
+      {
+        let wfSeen = null
+        const capD = {
+          ...capClient,
+          async run(arg) {
+            wfSeen = arg?.workflow ?? arg ?? null
+            return { ok: true, data: { bytes: Buffer.from('img'), seed: 1, workflow: {} } }
+          },
+        }
+        const r = await draw({
+          text: '#画 图生图 0.3 改成写实画风',
+          media: [{ type: 'image', path: png }],
+          cfg: { ...cfg, draw: { ...cfg.draw, outDir: os.tmpdir() } },
+          client: capD,
+          queue: { submit: async (j) => j.run() },
+        })
+        const ks = wfSeen && Object.values(wfSeen).find((n) => n && n.class_type === 'KSampler' && n.inputs && 'denoise' in n.inputs)
+        cases.push({
+          name: '说「图生图 0.3」时 KSampler.denoise 真的是 0.3',
+          pass: r.ok === true && ks?.inputs?.denoise === 0.3,
+          got: JSON.stringify({ ok: r.ok, err: r.error, denoise: ks?.inputs?.denoise }),
         })
       }
       // 图生图：模板里 LoadImage 写死 1image.png，必须把参考图真上传后再指节点；
