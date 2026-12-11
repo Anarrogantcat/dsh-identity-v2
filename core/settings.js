@@ -605,6 +605,14 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'draw.learnFile',
+    group: 'draw',
+    type: 'text',
+    label: '学习数据文件',
+    hint: '出图经验/反例/蒸馏卡片的落盘位置，默认 D:/AI/大肥鱼/状态/draw-learn.json（不写 C 盘）。改完下一张图就生效，老数据在首次读取时自动迁过来',
+    placeholder: 'D:/AI/大肥鱼/状态/draw-learn.json',
+  },
+  {
     id: 'draw.workflowBranches',
     group: 'draw',
     type: 'map',

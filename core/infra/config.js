@@ -300,6 +300,9 @@ export const DEFAULTS = Object.freeze({
     learnEnabled: true,
     distillEvery: 12,
     lastDistillAt: 0,
+   // 学习数据（经验/反例/蒸馏卡片）落盘文件；null = 用 core/learnStore.js 的默认（D:/AI/大肥鱼/状态/draw-learn.json）
+   // 2026-12-11 主人：不要放 C 盘 —— 这些数据不再写 config，老键只留作一次性迁移
+   learnFile: null,
     distillTimeoutMs: 20000,
     learnedPacks: [],
     /**

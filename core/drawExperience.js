@@ -2,10 +2,11 @@
  * 出图经验库（2026-12-11 主人：「会不会收集经验？」「提示词包补充用联网辅助」）。
  *
  * 只记「哪句话 + 什么风格 + 自检过没过 + 反馈」这一层，不传任何图。
- * 上限 40 条，写进 config.draw.experience，掉电不丢；之后导演写词时可以把
- * 验收过的句子当少样本（topExamples），避免同一种要求每次都从零想。
+ * 上限 40 条；2026-12-11 起落在独立学习文件（默认 D:/AI/大肥鱼/状态/draw-learn.json，
+ * 见 core/learnStore.js），不再写 config（C 盘）。导演写词时把验收过的句子当少样本。
  */
-import { loadConfig, saveConfig } from './infra/config.js'
+import { loadConfig } from './infra/config.js'
+import { loadLearn, saveLearn } from './learnStore.js'
 
 export const MAX_ENTRIES = 40
 
@@ -53,11 +54,13 @@ export async function markLastRating(rating, note = '') {
     const r = rating === 'up' || rating === 'down' ? rating : ''
     if (!r) return { ok: false, error: 'rating 只能是 up/down' }
     const cfg = await loadConfig({ fresh: true })
-    const list = Array.isArray(cfg?.draw?.experience) ? cfg.draw.experience : []
+    const learn = await loadLearn(cfg)
+    const list = learn.experience
     if (!list.length) return { ok: false, error: '经验库还是空的，先画一张' }
     const next = list.map((x, i) => (i === 0 ? { ...x, rating: r, note: String(note ?? '').slice(0, 60) } : x))
-    await saveConfig({ draw: { experience: next } })
-    return { ok: true, rating: r, text: String(list[0]?.text ?? '') }
+    const saved = await saveLearn(cfg, { experience: next })
+    if (!saved.ok) return { ok: false, error: saved.error }
+    return { ok: true, rating: r, text: String(list[0]?.text ?? ''), file: saved.path }
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
   }
@@ -68,10 +71,12 @@ export async function recordExperience(entry = {}) {
     const cfg = await loadConfig({ fresh: true })
     // 老库里有「画 [图片]」「生成 图生图 [图片]」这类占位文本（只记了原始指令、没记最终提示词），
     // 学不到东西还会挤掉样本：入库前统一清掉。
-    const clean = sanitize(cfg?.draw?.experience)
+    const learn = await loadLearn(cfg)
+    const clean = sanitize(learn.experience)
     const next = pushEntry(clean, entry)
-    await saveConfig({ draw: { experience: next } })
-    return { ok: true, size: next.length }
+    const saved = await saveLearn(cfg, { experience: next })
+    if (!saved.ok) return { ok: false, error: saved.error }
+    return { ok: true, size: next.length, file: saved.path }
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
   }
@@ -123,9 +128,11 @@ export function topNegatives(list, n = 2) {
 export async function recordFailure(entry = {}) {
   try {
     const cfg = await loadConfig({ fresh: true })
-    const next = pushNegative(cfg?.draw?.experienceNegatives, entry)
-    await saveConfig({ draw: { experienceNegatives: next } })
-    return { ok: true, size: next.length }
+    const learn = await loadLearn(cfg)
+    const next = pushNegative(learn.negatives, entry)
+    const saved = await saveLearn(cfg, { negatives: next })
+    if (!saved.ok) return { ok: false, error: saved.error }
+    return { ok: true, size: next.length, file: saved.path }
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
   }

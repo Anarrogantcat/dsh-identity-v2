@@ -69,6 +69,7 @@ import { isDrawRequest, isEditAsk, lockIntent } from './intent.js'
 import { pickIdea } from './drawIdeas.js'
 import { authorPrompts } from './drawDirector.js'
 import { topExamples, topNegatives } from './drawExperience.js'
+import { loadLearn } from './learnStore.js'
 import { topicOf } from './topic.js'
 import { BUDGET_MS } from './weights.js'
 import * as registry from './registry.js'
@@ -361,13 +362,15 @@ async function replyDrawInBackground(ev, opts = {}) {
     let fallbackText = ev.text
     let authoredStyle = String(opts.style ?? '')
     if (!prompts && opts.author && typeof opts.author === 'object') {
+      // 经验/反例在独立学习文件里（2026-12-11 起不写 config）
+      const learn = await loadLearn(opts.cfg).catch(() => null)
       const ai = await authorPrompts({
         text: String(opts.author.text ?? ev.text ?? ''),
         count,
         style: opts.author.style,
         cfg: opts.cfg,
-        examples: topExamples(opts.cfg?.draw?.experience, 2),
-        negatives: topNegatives(opts.cfg?.draw?.experienceNegatives, 2),
+        examples: topExamples(learn?.experience, 2),
+        negatives: topNegatives(learn?.negatives, 2),
       })
       if (ai.ok) {
         prompts = ai.data.prompts
@@ -729,8 +732,8 @@ async function runDraw(ev, opts = {}) {
       raw: String(ev.text ?? '').slice(0, 160),
     })
     // 经验攒够了就提炼一次「经验卡片」（模型调用，后台跑，不阻塞出图）
-    const { shouldDistill, distill } = await import('./drawLearn.js')
-    if (shouldDistill(cfg)) void distill({ cfg })
+    const { shouldDistillLearn, distill } = await import('./drawLearn.js')
+    if (await shouldDistillLearn(cfg)) void distill({ cfg })
   } catch { /* 经验库失败不影响出图 */ }
 
   // 体验记账：她也该记得自己刚才画了什么
@@ -1050,7 +1053,8 @@ async function handleInner(raw, opts = {}) {
     const n = Math.max(1, Math.min(3, Number(idea.count) || 1))
     // 2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」。
     // 先让模型当导演写（有画面感的自然语言 + 自己选风格），写不出来再回退题材库。
-    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg, examples: topExamples(cfg?.draw?.experience, 2), negatives: topNegatives(cfg?.draw?.experienceNegatives, 2) })
+    const learn = await loadLearn(cfg).catch(() => null)
+    const ai = await authorPrompts({ text: '', count: n, style: idea.style, cfg, examples: topExamples(learn?.experience, 2), negatives: topNegatives(learn?.negatives, 2) })
     void audit('draw.selfIdea', {
       scope: ev.scope,
       by: ai.ok ? 'llm' : 'bank',

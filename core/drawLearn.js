@@ -4,7 +4,8 @@
  * 经验库是例句本：会照例句写，还不会总结规律。这一层每隔 N 条成功经验，
  * 让模型读一遍经验（+ 失败反例），提炼成可复用的「经验卡片」：
  *   {name, keywords[], styleWords}
- * 存进 config.draw.learnedPacks，命中关键词就像提示词包一样加进提示词。
+ * 2026-12-11 起和出图经验一起落在独立学习文件（core/learnStore.js，默认 D 盘），
+ * 不写 config；命中关键词就像提示词包一样加进提示词。
  *
  * 约束：
  *  - 只从给到的例子里提炼，不许编造；
@@ -13,7 +14,8 @@
  *  - 卡片数量上限 8，id 由名字生成，重复名字合并（保最新）。
  */
 import { generate } from '../llm/index.js'
-import { loadConfig, saveConfig } from './infra/config.js'
+import { loadConfig } from './infra/config.js'
+import { loadLearn, saveLearn } from './learnStore.js'
 import { audit } from './infra/audit.js'
 
 export const MAX_RULES = 8
@@ -132,19 +134,20 @@ export async function distill({ cfg } = {}) {
   try {
     const c = cfg ?? (await loadConfig({ fresh: true }))
     const d = c?.draw ?? {}
+    const learn = await loadLearn(c)
     // 蒸馏是后台活：标 learn，让 llm 层在画图跑着的时候跳过它（白天画图时别抢显卡）
     const got = await authorRules({
-      experiences: d.experience,
-      negatives: d.experienceNegatives,
+      experiences: learn.experience,
+      negatives: learn.negatives,
       timeoutMs: Math.max(8000, Number(d.distillTimeoutMs) || 20000),
       purpose: 'learn',
     })
     if (!got.ok) return { ok: false, error: got.error }
-    const prev = Array.isArray(d.learnedPacks) ? d.learnedPacks : []
     const learned = got.data.rules.map((r) => ({ ...r, id: idOf(r), src: 'learned', enabled: true }))
     const seen = new Set(learned.map((x) => x.id))
-    const merged = [...learned, ...prev.filter((x) => !seen.has(x.id))].slice(0, MAX_RULES)
-    await saveConfig({ draw: { learnedPacks: merged, lastDistillAt: Date.now() } })
+    const merged = [...learned, ...learn.learned.filter((x) => !seen.has(x.id))].slice(0, MAX_RULES)
+    const saved = await saveLearn(c, { learned: merged, lastDistillAt: Date.now() })
+    if (!saved.ok) return { ok: false, error: saved.error }
     void audit('draw.distill', { added: learned.length, total: merged.length, eventClass: 'action' })
     return { ok: true, data: { rules: learned, total: merged.length } }
   } catch (err) {
@@ -152,14 +155,27 @@ export async function distill({ cfg } = {}) {
   }
 }
 
-/** 该不该提炼：开关开 + 经验够数 + 距上次超过 6 小时（避免每张图都调一次模型） */
-export function shouldDistill(cfg) {
+/** 纯函数：开关开 + 经验够数 + 距上次超过 6 小时（避免每张图都调一次模型） */
+export function shouldDistillFrom({ enabled = true, count = 0, lastAt = 0, every = 12 } = {}) {
+  if (enabled === false) return false
+  const n = Number(count) || 0
+  if (n < Math.max(4, Number(every) || 12)) return false
+  return Date.now() - (Number(lastAt) || 0) > 6 * 3600 * 1000
+}
+
+/** 兼容旧签名（同步、只吃 cfg.draw 的老字段）；新代码用 shouldDistillLearn */
+export function shouldDistill(cfg, learn = null) {
   const d = cfg?.draw ?? {}
-  if (d.learnEnabled === false) return false
-  const n = Array.isArray(d.experience) ? d.experience.length : 0
-  if (n < Math.max(4, Number(d.distillEvery) || 12)) return false
-  const last = Number(d.lastDistillAt) || 0
-  return Date.now() - last > 6 * 3600 * 1000
+  const count = learn ? (Array.isArray(learn.experience) ? learn.experience.length : 0) : (Array.isArray(d.experience) ? d.experience.length : 0)
+  const lastAt = learn ? learn.lastDistillAt : d.lastDistillAt
+  return shouldDistillFrom({ enabled: d.learnEnabled !== false, count, lastAt, every: d.distillEvery })
+}
+
+/** 异步版：从学习文件读条数/上次时间（新数据都在文件里，config 已不再写） */
+export async function shouldDistillLearn(cfgOrNull) {
+  const cfg = cfgOrNull ?? (await loadConfig({ fresh: true }))
+  const learn = await loadLearn(cfg)
+  return shouldDistill(cfg, learn)
 }
 
 export function selfTest() {

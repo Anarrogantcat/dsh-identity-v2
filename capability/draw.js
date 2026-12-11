@@ -42,6 +42,7 @@ import { diagnose, qualityHint } from './diagnose.js'
 import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
 import { checkImage, makePng } from '../core/imagecheck.js'
+import { loadLearn } from '../core/learnStore.js'
 
 /** 包根（模板默认路径按它解析，不按进程 cwd） */
 const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -1008,6 +1009,8 @@ async function drawOnce(input = {}) {
 
   const cfg = input.cfg ?? {}
   const baseDraw = cfg.draw ?? cfg
+  // 学习数据（经验/反例/蒸馏卡片）在独立文件里，默认 D 盘；读不到就不加卡片，绝不影响出图
+  const learn = await loadLearn(cfg).catch(() => null)
   // 分支可以按次传（面板/调试），也可以走配置默认；一次调用只认一个来源。
   let branch = String(input.branch ?? baseDraw.branch ?? '').trim()
   // 需要参考图的分支：没图时不能进。2026-12-10 主人报「生图路径有问题」，
@@ -1244,7 +1247,7 @@ async function drawOnce(input = {}) {
   // 命中就补风格词/收尾句/反向词，不命中零成本；模板类（三视图）还会改写张数。
   let skill = { ids: [], names: [], styleWords: '', suffix: '', negative: [], size: '', count: 0 }
   try {
-    skill = resolvePacks(input.text ?? '', [...(d.promptPacks ?? []), ...(Array.isArray(d.learnedPacks) ? d.learnedPacks.filter((p) => p && p.enabled !== false) : [])])
+    skill = resolvePacks(input.text ?? '', [...(d.promptPacks ?? []), ...(Array.isArray(learn?.learned) ? learn.learned.filter((p) => p && p.enabled !== false) : [])])
     if (skill.ids.length) {
       void audit('draw.skill', {
         ids: skill.ids,
