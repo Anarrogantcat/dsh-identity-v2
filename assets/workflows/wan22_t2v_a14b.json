@@ -1,0 +1,106 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "_meta": { "title": "UNETLoader (high noise)" },
+    "inputs": { "unet_name": "{{unet_high}}", "weight_dtype": "default" }
+  },
+  "2": {
+    "class_type": "UNETLoader",
+    "_meta": { "title": "UNETLoader (low noise)" },
+    "inputs": { "unet_name": "{{unet_low}}", "weight_dtype": "default" }
+  },
+  "3": {
+    "class_type": "CLIPLoader",
+    "_meta": { "title": "CLIPLoader (umt5)" },
+    "inputs": { "clip_name": "{{clip}}", "type": "wan", "device": "default" }
+  },
+  "4": {
+    "class_type": "VAELoader",
+    "_meta": { "title": "VAELoader (wan 2.1)" },
+    "inputs": { "vae_name": "{{vae}}" }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "正向提示词" },
+    "inputs": { "text": "{{prompt}}", "clip": ["3", 0] }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "负向提示词" },
+    "inputs": { "text": "{{negative}}", "clip": ["3", 0] }
+  },
+  "7": {
+    "class_type": "ModelSamplingSD3",
+    "_meta": { "title": "ModelSamplingSD3 (high)" },
+    "inputs": { "shift": 8.0, "model": ["1", 0] }
+  },
+  "8": {
+    "class_type": "ModelSamplingSD3",
+    "_meta": { "title": "ModelSamplingSD3 (low)" },
+    "inputs": { "shift": 8.0, "model": ["2", 0] }
+  },
+  "9": {
+    "class_type": "EmptyHunyuanLatentVideo",
+    "_meta": { "title": "空 latent（帧数=4n+1）" },
+    "inputs": { "width": {{width}}, "height": {{height}}, "length": {{length}}, "batch_size": 1 }
+  },
+  "10": {
+    "class_type": "KSamplerAdvanced",
+    "_meta": { "title": "高噪阶段" },
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": {{seed}},
+      "steps": {{steps}},
+      "cfg": {{cfg}},
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 0,
+      "end_at_step": {{mid}},
+      "return_with_leftover_noise": "enable",
+      "model": ["7", 0],
+      "positive": ["5", 0],
+      "negative": ["6", 0],
+      "latent_image": ["9", 0]
+    }
+  },
+  "11": {
+    "class_type": "KSamplerAdvanced",
+    "_meta": { "title": "低噪阶段" },
+    "inputs": {
+      "add_noise": "disable",
+      "noise_seed": {{seed}},
+      "steps": {{steps}},
+      "cfg": {{cfg}},
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": {{mid}},
+      "end_at_step": {{steps}},
+      "return_with_leftover_noise": "disable",
+      "model": ["8", 0],
+      "positive": ["5", 0],
+      "negative": ["6", 0],
+      "latent_image": ["10", 0]
+    }
+  },
+  "12": {
+    "class_type": "VAEDecode",
+    "_meta": { "title": "解码" },
+    "inputs": { "samples": ["11", 0], "vae": ["4", 0] }
+  },
+  "13": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": { "title": "存 mp4（VideoHelperSuite）" },
+    "inputs": {
+      "images": ["12", 0],
+      "frame_rate": {{fps}},
+      "loop_count": 0,
+      "filename_prefix": "{{prefix}}",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

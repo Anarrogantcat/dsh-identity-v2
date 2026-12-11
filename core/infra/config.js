@@ -16,7 +16,7 @@ import { putJson } from './writequeue.js'
 export const DEFAULTS = Object.freeze({
   llm: {
     // 给模型的工具白名单（空 = 不给工具）。名字见 capability/abilities.js
-    allowedTools: ['draw_image', 'speak', 'draw_status', 'draw_history', 'cancel_draw', 'remember', 'recall'],
+    allowedTools: ['draw_image', 'speak', 'draw_status', 'draw_history', 'cancel_draw', 'remember', 'recall', 'make_video'],
     /**
      * 宿主 llm 服务的提供方 id。改过两次名字，这里跟着宿主实际注册的走：
      *   - 旧库/我们早期默认写的是 'workbuddy'（旧插件自己的 provider，宿主没注册过），
@@ -581,6 +581,34 @@ export const DEFAULTS = Object.freeze({
       waitRemote: true,
     },
   },
+  /**
+   * 文生视频（Wan 2.2 T2V-A14B，走同一个 ComfyUI）。
+   * 默认关：模型没下完之前开了只会浪费一次几分钟的排队。
+   * 模型文件名必须和 ComfyUI 里实际的一致，对不上会报「模型名不在列表里」。
+   */
+  video: {
+    enabled: false,
+    // 不填就用 draw.serviceUrl（同一个 ComfyUI）
+    serviceUrl: '',
+    // 显式模板（API 格式 JSON，相对包根或绝对路径）；null = 用 assets/workflows/wan22_t2v_a14b.json
+    workflowPath: null,
+    models: {
+      unetHigh: 'wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors',
+      unetLow: 'wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors',
+      clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
+      vae: 'wan_2.1_vae.safetensors',
+    },
+    width: 832,
+    height: 480,
+    fps: 16,
+    seconds: 5,
+    steps: 20,
+    cfg: 3.5,
+    // 视频比图慢得多：5 秒 480p 在 5060 Ti 上 3-6 分钟，给 15 分钟兜底
+    timeoutMs: 900000,
+    // 落盘目录（相对包根或绝对）；null = media/videos
+    outDir: null,
+  },
 })
 
 /** 把 a 深合并到 base 上（只合并 plain object） */
@@ -641,6 +669,13 @@ function repairLegacy(cfg) {
   const legacyNeg = ['worst quality', 'low quality', 'bad anatomy', 'extra limbs', 'missing limbs', 'bad hands', 'text', 'watermark', 'signature']
   if (Array.isArray(cfg?.draw?.negative) && cfg.draw.negative.length === legacyNeg.length && legacyNeg.every((x, i) => cfg.draw.negative[i] === x)) {
     cfg.draw.negative = [...DEFAULTS.draw.negative]
+    repaired = true
+  }
+  // 5. 开了文生视频但白名单里没有 make_video：工具清单是主人手工维护的，
+  //    旧清单（2026-12-11 之前）里不可能有它。只在 video.enabled===true 时补，
+  //    没开视频的人工具清单一个字都不动。
+  if (cfg?.video?.enabled === true && Array.isArray(cfg?.llm?.allowedTools) && !cfg.llm.allowedTools.includes('make_video')) {
+    cfg.llm.allowedTools = [...cfg.llm.allowedTools, 'make_video']
     repaired = true
   }
   return repaired

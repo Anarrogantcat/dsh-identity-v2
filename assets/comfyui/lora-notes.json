@@ -973,5 +973,113 @@
     "probeSec": 29,
     "probeAt": "2026-12-09",
     "invalid": true
+  },
+  {
+    "group": "姿势",
+    "name": "yogaPosesKrea_v1.safetensors",
+    "label": "瑜伽柔体姿势",
+    "desc": "civitai #3025609（Krea 2 v1；站上标 NSFW 但内容主要是瑜伽/柔体动作，无官方触发词，用动作描述驱动）。强度 1.0；拉伸、蹲坐、柔韧性姿势好用。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "光影",
+    "name": "v67Lighting_v1.safetensors",
+    "label": "V67 电影打光",
+    "desc": "civitai #2939697（Krea 2 / MOSS / ZImage 通用）。触发词是一整串：(Lighting:1.5), cinematic lighting, dramatic shadows, volumetric light, neon glow, golden hour, chiaroscuro, softbox, rim light, backlight, god rays, spotlight, caustic, moonlight, firelight, LED strips, noir, lens flare, dust motes, wet reflections, high contrast。强度 1.0，想换灯位/氛围时挂。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "材质",
+    "name": "OiledSkinKrea_V1.safetensors",
+    "label": "油亮皮肤（汗湿）",
+    "desc": "civitai #87685（Krea 2 v1.0）。触发词 OiledSkin；1.0 = 最湿，降强度就减量；和写实系同挂效果最好。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "NSFW（按需自挂）",
+    "name": "POV_Sideview_Deepthroat_Krea_2_krea2_3303792_epoch_18.safetensors",
+    "label": "POV/侧位 深喉",
+    "desc": "civitai #143472（Krea 2 专训，站上 dl 3.5万+）。触发词 sideways_deepthroat / pov_deepthroat / pov_reverse_deepthroat,scrotum visible / ballsdeep；强度 1.0。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "角色",
+    "name": "阿哈.safetensors",
+    "label": "阿哈（星铁 cos）",
+    "desc": "civitai #2854494「Krea 2 星穹铁道 cos服合集」文件1/2。触发词：aha 1girl, solo, blue eyes, pale silver hair, long hair, angular headpiece, black and white geometric headpiece, red and white outfit, corset, layered ruffles, checkered pattern, oversized bow, red heart motifs, playing card motifs, red accents, high heels。强度 0.9。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "角色",
+    "name": "季莹莹.safetensors",
+    "label": "季莹莹（永劫 cos）",
+    "desc": "civitai #2862344「Krea 2 其他 cos服合集」文件1/2。触发词：ji_yingying 1girl, solo, white hair, long hair, white halter top, sheer skirt, gold jewelry, pearl accents。强度 0.9。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "光影",
+    "name": "Rim Lighting.safetensors",
+    "label": "轮廓光",
+    "desc": "civitai #3001875（Krea 2，Portrait Lighting Effects）。触发词 Rim lighting；强度 1.0，人像侧逆光/发丝光好用。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "光影",
+    "name": "V67_Golden_Hour_epoch_1.safetensors",
+    "label": "V67 黄金时刻",
+    "desc": "civitai #2455960（Krea 2 / Flux / MOSS）。触发词：(Golden Hour:1.3), sunset, golden hour, cinematic, warm tones, vintage, atmospheric, soft light, ethereal, romantic, blue hour, backlight, rim light, amber haze, long shadows, analog film grain, candid storytelling。强度 1.0。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "文字",
+    "name": "@handwritten_speech_bubble_94255_moss_v0.0.0.safetensors",
+    "label": "手写气泡（漫画台词）",
+    "desc": "civitai #2904556（MOSS Image 训，Krea 2 可试）。触发词是一整段日文描摹（白色背景/粉色渐变吹气泡/纵向手写文字/多行长音一笔写/爱心/二重线颤动），用来在画面里画字幕气泡；强度 1.0。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "画质 / 质感",
+    "name": "Verite_realism.safetensors",
+    "label": "Krea 2 NSFW V5（Verite 写实）",
+    "desc": "civitai #2725430「Krea 2 NSFW V5」436MB。主打照片级写实/皮肤质感，写实人像挂 0.6~0.8；无通用触发词。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "NSFW（按需自挂）",
+    "name": "Full_Nelson_Reverse_Cowgirl_Anal_V1.safetensors",
+    "label": "全尼尔森 / 反向骑乘",
+    "desc": "civitai #199865（Krea 2 + SDXL）。触发词：fullnelsonpose, woman in full nelson position, carried from behind by a man during anal sex...；reversepose, woman in reverse cowgirl anal sex position...；强度 1.0。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
+  },
+  {
+    "group": "NSFW（按需自挂）",
+    "name": "RidingSexScene_MOSS_v01.safetensors",
+    "label": "骑乘场景（MOSS 训）",
+    "desc": "civitai #107576「Riding Sex Scene [SMF]」，主训 MOSS Image，Krea 2 只作兼容条目；触发词未公开，用动作描述驱动；强度 1.0，效果不如 Krea2 专训件时换 Full_Nelson 或 POV 系。",
+    "arch": "krea2",
+    "probe": "待测",
+    "invalid": false
   }
 ]
