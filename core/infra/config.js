@@ -201,6 +201,13 @@ export const DEFAULTS = Object.freeze({
       // 断线期间最多缓冲多少条，超出丢最旧（防止重启后一次性刷屏）
       maxBacklog: 200,
     },
+    // Telegram：长轮询（不需要公网回调）。token 从 @BotFather 拿，填上才连。
+    telegram: {
+      enabled: true,
+      token: '',
+      // 主人 / 群里允许用命令的 Telegram user id（数字串）。空 = 谁都只能聊天，不给管理命令
+      owners: [],
+    },
   },
   // 重任务（生图、批量跑）的运行窗口：这些时段内不做
   work: {

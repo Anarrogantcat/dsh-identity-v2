@@ -420,6 +420,7 @@ export const SCHEMA = Object.freeze([
     id: 'draw.moss.animePreset.loras',
     group: 'draw',
     type: 'list',
+    itemsAreLoras: true,
     label: '动漫档额外 LoRA',
     hint: '每行「文件名@强度」，默认挂 rda moss base1.0@1.1（真实细节二次元）；清空=不挂',
     maxItems: 4,
@@ -1278,6 +1279,28 @@ export function coerce(field, raw) {
     const list = arr.filter(Boolean)
     const maxItems = field.maxItems ?? 60
     if (list.length > maxItems) return { ok: false, error: `${field.label} 最多 ${maxItems} 条` }
+    // 有些列表项的每条是 {name, strength}（动漫档额外 LoRA）：界面上一行一条
+    // 「文件名@强度」，这里再拆回对象 —— 以前直接 join 成 "[object Object]"，
+    // 存回去就把配置写坏了。
+    if (field.itemsAreLoras) {
+      const out = []
+      for (const line of list) {
+        const at = line.lastIndexOf('@')
+        const tail = at > 0 ? line.slice(at + 1) : ''
+        const hasStrength = at > 0 && /^\d+(?:\.\d+)?$/.test(tail)
+        const name = (hasStrength ? line.slice(0, at) : line).trim()
+        if (!name) return { ok: false, error: `${field.label} 缺文件名：${line}` }
+        if (!/\.(safetensors|pt|ckpt|bin)$/i.test(name)) {
+          return { ok: false, error: `${field.label} 要带扩展名（.safetensors）：${line}` }
+        }
+        const strength = hasStrength ? Number(tail) : 1
+        if (!Number.isFinite(strength) || strength < 0 || strength > 2) {
+          return { ok: false, error: `${field.label} 强度要 0~2：${line}` }
+        }
+        out.push({ name, strength })
+      }
+      return { ok: true, value: out }
+    }
     const itemMax = field.itemMaxLen ?? 200
     if (list.some((x) => x.length > itemMax)) return { ok: false, error: `${field.label} 单条最多 ${itemMax} 字` }
     return { ok: true, value: list }
@@ -1430,7 +1453,18 @@ export function describe(cfg = {}) {
     let defaultValue = f.secret ? '' : def
     // 复合值（列表/规则/映射）在界面上是文本，统一序列化成可编辑的行。
     const show = (x) => {
-      if (f.type === 'list' && Array.isArray(x)) return x.join('\n')
+      if (f.type === 'list' && Array.isArray(x)) {
+        if (f.itemsAreLoras) {
+          return x
+            .map((v) =>
+              v && typeof v === 'object'
+                ? `${v.name ?? ''}${v.strength != null ? `@${v.strength}` : ''}`
+                : String(v ?? ''),
+            )
+            .join('\n')
+        }
+        return x.join('\n')
+      }
       if (f.type === 'rules' && Array.isArray(x)) {
         return x.map((r) => `${r.when}=>${r.lora ?? r.name}@${r.strength}`).join('\n')
       }
