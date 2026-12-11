@@ -1998,6 +1998,31 @@ export async function stage12Test() {
     const rgBuilt = wfMod.build(rg, { prompt: 'p', loras: [{ name: 'her.safetensors' }] })
     all = line(!JSON.stringify(rgBuilt.workflow).includes('lora_1'), '不去猜 rgthree 的私有槽位') && all
 
+    /* ---- 1b Qwen-Image 2.1 Turbo 分支（2026-12-11 主人下好模型后接入） ---- */
+    // 这段模板没有 KSampler 三件套，analyze() 认不出；必须用专用 qwenBuilder 注入，
+    // 且「海报/带字」要能被 branchFromText 路由到 qwen（非默认引擎）。
+    try {
+      const qwenTpl = JSON.parse(await readFile(new URL('../assets/comfyui/qwen21_turbo.json', import.meta.url), 'utf8'))
+      const vq = wfMod.validateWorkflow(qwenTpl)
+      all = line(vq.ok, 'Qwen 模板的节点类型都已登记', vq.unknown.map((x) => x.type).join(',')) && all
+      const qb = wfMod.qwenBuilder(qwenTpl, { qwenClip: 'qwen3vl_8b_w4a8.safetensors' })
+      const qw = qb({ prompt: '海报：秋天的街道', negative: '低清', canvas: { width: 2048, height: 1152 }, seed: 987654321, filenamePrefix: 'QWX' })
+      const qEnc = Object.values(qw).find((n) => n.class_type === 'TextEncodeQwenImage21GH')
+      const qNoise = Object.values(qw).find((n) => n.class_type === 'RandomNoise')
+      const qSave = Object.values(qw).find((n) => n.class_type === 'SaveImage')
+      const qClip = Object.values(qw).find((n) => n.class_type === 'CLIPLoader')
+      all = line(qEnc?.inputs?.prompt === '海报：秋天的街道' && qEnc?.inputs?.negative_prompt === '低清', 'Qwen 正负提示词注入') && all
+      all = line(qEnc?.inputs?.latent_width === 2048 && qEnc?.inputs?.latent_height === 1152, 'Qwen 画布写进 latent 宽高') && all
+      all = line(qNoise?.inputs?.noise_seed === 987654321, 'Qwen 种子写进 RandomNoise') && all
+      all = line(qSave?.inputs?.filename_prefix === 'QWX', 'Qwen 文件名前缀注入') && all
+      all = line(qClip?.inputs?.clip_name === 'qwen3vl_8b_w4a8.safetensors', 'Qwen 文本编码器可配置') && all
+      all = line(qw.__report?.engine === 'qwen-image-2.1' && !qw.__report.skipped?.length, 'Qwen 注入报告完整', JSON.stringify(qw.__report)) && all
+      all = line(drawMod.branchFromText('做一张海报，标题写着「夜航」') === 'qwen', '海报+文字路由到 Qwen') && all
+      all = line(drawMod.branchFromText('画个白发的少女') === null, '普通描述不误切 Qwen') && all
+    } catch (err) {
+      all = line(false, 'Qwen 分支模板自检', err?.message ?? String(err)) && all
+    }
+
     /* ---- 2 ComfyUI 真实队列 ---- */
     const qu = await queueMod.selfTest()
     all = line(qu.ok, `排队 ${qu.count} 条自检`) && all

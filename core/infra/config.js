@@ -532,6 +532,9 @@ export const DEFAULTS = Object.freeze({
     autoLoraMax: 3,
     // 去塑料感（2026-12-11）：真人/画她时自动补「未修图肤质」正向词；不想要就设 false
     skinRealism: true,
+    // Qwen-Image 2.1 的海报/带字分支用的文本编码器（默认 w4a8：5.9GB，和 6.8GB 底模能同卡跑；
+    // 显存富裕可换 qwen3vl_8b_int8_convrot.safetensors）
+    qwenClip: 'qwen3vl_8b_w4a8.safetensors',
     // 用户写得够细时别再随机补脸（原话优先）；false = 每条都补脸
     respectUserPrompt: true,
     // ComfyUI 挂了/没起时的自愈命令（如 "python main.py --listen"）；留空=只重试不拉起

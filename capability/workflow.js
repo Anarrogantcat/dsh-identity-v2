@@ -97,6 +97,9 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'Krea2T-Enhancer-Advanced', 'ModelSamplingAuraFlow', 'ColorMatch', 'UltimateSDUpscale',
   // Z-Image Turbo：负向用 ConditioningZeroOut（cfg=1 下不需要负向文本）
   'ConditioningZeroOut',
+  // Qwen-Image 2.1 Turbo（2026-12-11）：文本编码/负向/latent 一体的自定义节点 + 手动 sigmas 9 步
+  'TextEncodeQwenImage21GH', 'RandomNoise', 'CFGGuider', 'ManualSigmas', 'SamplerCustomAdvanced',
+  'QwenImage21Cache',
 ])
 
 /** 反查：class_type → 角色名 */
@@ -878,6 +881,76 @@ export function createBuilder(template, defaults = {}) {
 /** 随机种子（ComfyUI 用 64 位整数，这里取安全整数范围） */
 export function randomSeed() {
   return Math.floor(Math.random() * 1e15)
+}
+
+/**
+ * Qwen-Image 2.1 Turbo 专用注入器（2026-12-11 主人下好模型后接入）。
+ *
+ * 和 Krea2 模板结构不同：没有 KSampler 的 positive/negative/latent_image 三件套，
+ * 而是 TextEncodeQwenImage21GH 一个节点同时出 positive/negative/latent（槽 0/1/2），
+ * 采样走 SamplerCustomAdvanced + RandomNoise + CFGGuider + ManualSigmas(9 步)。
+ * analyze() 认不出这种形状，所以这里不走 build()，直接把「提示词/尺寸/种子/前缀」写到
+ * 固定字段上；认不出节点一律抛错，不静默出一张没注入的图。
+ *
+ * @param {object} template assets/comfyui/qwen21_turbo.json 的 API 对象
+ * @param {{qwenClip?:string, filenamePrefix?:string, negative?:string, width?:number, height?:number}} defaults
+ */
+export function qwenBuilder(template, defaults = {}) {
+  return function builder(ctx = {}) {
+    const wf = clone(template)
+    const applied = []
+    const skipped = []
+    const prompt = ctx.prompt ?? defaults.prompt
+    const negative = ctx.negative ?? defaults.negative
+    const width = Math.round(Number(ctx.canvas?.width ?? defaults.width ?? 0))
+    const height = Math.round(Number(ctx.canvas?.height ?? defaults.height ?? 0))
+    const seed = ctx.seed ?? defaults.seed ?? randomSeed()
+    const prefix = ctx.filenamePrefix ?? defaults.filenamePrefix
+
+    const encodeId = Object.keys(wf).find((id) => wf[id]?.class_type === 'TextEncodeQwenImage21GH')
+    if (!encodeId) throw new Error('Qwen 模板里没有 TextEncodeQwenImage21GH')
+    const enc = wf[encodeId].inputs
+    if (prompt !== undefined) {
+      enc.prompt = String(prompt)
+      applied.push('prompt')
+    } else skipped.push('prompt')
+    if (negative !== undefined) {
+      enc.negative_prompt = String(negative)
+      applied.push('negative')
+    } else skipped.push('negative')
+    if (width && height) {
+      // 16 的倍数：Qwen 文本编码节点的 latent 宽高按 16 取整最稳
+      enc.latent_width = Math.max(256, Math.round(width / 16) * 16)
+      enc.latent_height = Math.max(256, Math.round(height / 16) * 16)
+      applied.push('size')
+    } else skipped.push('size')
+
+    const noiseId = Object.keys(wf).find((id) => wf[id]?.class_type === 'RandomNoise')
+    if (noiseId && Number.isFinite(Number(seed))) {
+      wf[noiseId].inputs.noise_seed = Math.floor(Number(seed))
+      applied.push('seed')
+    } else skipped.push('seed')
+
+    let saveHit = 0
+    for (const id of Object.keys(wf)) {
+      if (wf[id]?.class_type === 'SaveImage') {
+        wf[id].inputs.filename_prefix = String(prefix ?? 'QW21')
+        saveHit += 1
+      }
+    }
+    if (saveHit) applied.push('prefix')
+    else skipped.push('prefix')
+
+    const clipId = Object.keys(wf).find((id) => wf[id]?.class_type === 'CLIPLoader')
+    if (clipId && defaults.qwenClip) {
+      wf[clipId].inputs.clip_name = String(defaults.qwenClip)
+      applied.push('clip')
+    }
+
+    return Object.assign(wf, {
+      __report: { engine: 'qwen-image-2.1', applied, skipped, problems: skipped.length ? [`未注入：${skipped.join(', ')}`] : [] },
+    })
+  }
 }
 
 /* ---------------- 自检 ---------------- */

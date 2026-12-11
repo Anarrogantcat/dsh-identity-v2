@@ -31,7 +31,7 @@ import { resolveCharacter } from './character.js'
 import { compose, stripCommand } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
-import { createBuilder, randomSeed, validateWorkflow } from './workflow.js'
+import { createBuilder, qwenBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
@@ -201,6 +201,9 @@ export const BRANCH_FILES = Object.freeze({
   // 2026-12-11 Z-Image Turbo（第三引擎试装）：Qwen3-4B 文本编码 + Flux AE + 8 步 res_multistep，
   // 6B 底模 int8 5.8GB；中文文字与出图速度是它的强项，接成独立分支便于按次/按配置切换。
   zimage: 'assets/comfyui/z_image_turbo.json',
+  // 2026-12-11 主人下好 Qwen-Image 2.1 Turbo 后接入：9 步蒸馏、中文文字/复杂指令/海报专用，
+  // 非默认，说「海报/带字/标题/招牌」或显式 qwen 才走（见 branchFromText）。
+  qwen: 'assets/comfyui/qwen21_turbo.json',
 })
 
 /**
@@ -277,6 +280,10 @@ async function loadLoraArch() {
 export function branchFromText(text) {
   const s = String(text ?? '')
   if (!s) return null
+  // 显式点名引擎
+  if (/(qwen\s*(-?\s*image)?|千问)/i.test(s) && /(引擎|画|出图|生图|用|走)/.test(s)) return 'qwen'
+  // 海报/封面/招牌上的文字：中文标题这类「要写对字」的活归 Qwen-Image 2.1（K2 文字常崩）
+  if (/(海报|封面|广告牌|招牌).{0,10}(字|文字|标题)|文字海报|带字|标题字|文字标题|招牌字|中文文字/.test(s)) return 'qwen'
   const anime = /(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)
   const duo = /(双人|两个人|两人|情侣)/.test(s)
   const fine = /(精修|高清|两段|细修|高质量)/.test(s)
@@ -766,6 +773,20 @@ export async function loadWorkflow(input, cfg) {
   }
 
   try {
+    // Qwen-Image 2.1：latent 与正负都长在 TextEncodeQwenImage21GH 上，analyze() 认不出，
+    // 用专用注入器；也不走 Krea2 的底模/VAE 覆盖（模板自带 2.1 的 unet/vae，换错直接崩）。
+    if (branch === 'qwen') {
+      return {
+        ok: true,
+        branch,
+        source,
+        builder: qwenBuilder(clean, {
+          qwenClip: d.qwenClip,
+          filenamePrefix: d.filenamePrefix,
+          negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
+        }),
+      }
+    }
     return {
       ok: true,
       branch,
