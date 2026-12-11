@@ -811,6 +811,29 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function TelegramCard({ sum }) {
+      const tg = sum?.channel?.telegram ?? null
+      const configured = Boolean(tg?.configured)
+      const state = tg?.state === 'open' ? '在线（已开始长轮询）' : (tg?.state ?? '—')
+      return h(Card, { title: 'Telegram', field: 'channel.telegram', badge: configured ? (tg?.state === 'open' ? '在线' : '已配置') : '未配置', badgeKind: configured ? 'have' : 'todo' },
+        h('div', null,
+          h('table', { className: 'idn7-table' },
+            h('tbody', null,
+              h('tr', null, h('td', null, '状态'), h('td', null, state)),
+              h('tr', null, h('td', null, 'bot'), h('td', null, tg?.bot ? `@${tg.bot}` : '—')),
+              h('tr', null, h('td', null, '最近收到'), h('td', null, fmtTime(tg?.lastSeenAt))),
+              tg?.lastError ? h('tr', null, h('td', null, '最近错误'), h('td', null, String(tg.lastError).slice(0, 120))) : null,
+            ),
+          ),
+          h('div', { className: 'idn7-caps-note' },
+            configured
+              ? '私聊直接聊；群里 @ 她 或回她一句才接话；命令同 QQ（#画 / #视频 / #画风 / #状态 / #帮助）。'
+              : '还没填 token。到 设置 → 通道：填「Telegram bot token」（来路 BotFather），再开「Telegram 通道」。',
+          ),
+        ),
+      )
+    }
+
     const TICK_NAMES = {
       'tick:audit': '审计清理',
       'tick:mood': '情绪衰减',
@@ -1365,9 +1388,10 @@ window.__ModuleLoader__.load({
         h(Section, { idx: '系统', title: '正常吗', cite: '给维护者看' },
           h('div', { className: 'idn7-grid' },
             h(ChannelCard, { sum }),
-            h(CronCard, { sum }),
+            h(TelegramCard, { sum }),
           ),
           h('div', { className: 'idn7-grid' },
+            h(CronCard, { sum }),
             h(AuditCard, { sum }),
             h(RisksCard, { sum }),
           ),
