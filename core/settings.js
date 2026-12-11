@@ -829,8 +829,9 @@ export const SCHEMA = Object.freeze([
     id: 'llm.local.model',
     group: 'chat',
     type: 'string',
+    dynamicOptions: 'ollama',
     label: '本机模型名',
-    hint: 'ollama list 里的完整名字；留空则本机兜底不可用',
+    hint: '面板下拉会列出本机已装模型（自动识别）；留空则本机兜底不可用',
     maxLen: 200,
   },
   {

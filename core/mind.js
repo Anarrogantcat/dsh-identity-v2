@@ -252,6 +252,19 @@ function askKeyOf(ev) {
   return `${ev?.scope ?? ''}|${ev?.who ?? ''}`
 }
 
+/**
+ * 自然语言画图要不要放行（主人 2026-12-11 20:46 定的规矩）。
+ *
+ * 私聊：想说就说，不用 @。
+ * 群聊：**必须 @ 她（或被点名/她主动）才画**；不 @ 就只能走 #画 / #生图 这类指令。
+ * 这条只在自然语言这一层生效；命令层和主动画图（selfDraw/proactive）不受影响。
+ */
+export function allowNaturalDraw(ev) {
+  const scope = String(ev?.scope ?? '')
+  if (!scope.startsWith('group:')) return true
+  return ev?.mentionsMe === true || ev?.toMe === true || ev?.proactive === true || ev?.selfDraw === true
+}
+
 /** 从一句话里取要画几张：1-3。抽卡没说张数时给 2。 */
 export function countOf(text) {
   const s = String(text ?? '')
@@ -1066,6 +1079,9 @@ async function handleInner(raw, opts = {}) {
   // 生图依赖 capability/，但这里是**动态 import** —— core 静态依赖 capability
   // 会让「只用聊天」的部署也被迫带着 ComfyUI 那一摊。
   if (ev.text) {
+    // 2026-12-11 20:46 主人：「画/生图相关除了私聊，群聊之类的必须 @ 才能触发或者 #指令」。
+    // #画/#生图 命令层在更上面已经先走了；这里只管自然语言。群里没被点名就只聊天、不画。
+    const allowDraw = allowNaturalDraw(ev)
     const askKey = askKeyOf(ev)
     const pend = drawAsk.get(askKey)
     const hasMedia = Array.isArray(ev.media) && ev.media.some((m) => m && m.type === 'image')
@@ -1109,7 +1125,7 @@ async function handleInner(raw, opts = {}) {
 
     // 3.4b) 重画：上一张不满意，说一句就重画，不用再发提示词。
     //       取这个会话最近一次画图请求（6 小时内），换新 seed 重跑同一条链路。
-    const lastDraw = redrawSpec(ev.scope, ev.text)
+    const lastDraw = allowDraw ? redrawSpec(ev.scope, ev.text) : null
     if (lastDraw) {
       return replyDrawInBackground(
         { ...ev, text: lastDraw.text },
@@ -1131,7 +1147,7 @@ async function handleInner(raw, opts = {}) {
     }
 
     const d = isDrawRequest(ev.text)
-    if (d.data.draw) {
+    if (d.data.draw && allowDraw) {
       // 2026-12-10（主人要「她想主题、数量、风格」）：没写尺寸/档位（spec）就由她补全。
       //   只说了张数/风格 → 主体+场景+光线+尺寸全都她自己挑；
       //   说了主体（「画一张赛博朋克少女」）→ 沿用主体，只补风格/场景/尺寸。

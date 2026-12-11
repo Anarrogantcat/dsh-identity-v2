@@ -391,7 +391,32 @@ export function mountRoutes(ctx, opts = {}) {
               const mt = await import('./capability/model-table.js')
               models = typeof mt?.modelRows === 'function' ? mt.modelRows() : []
             } catch { /* 建模表坏了不拖累设置页 */ }
-            sendJson(res, 200, { ok: true, data: { groups: grouped(cfg), models } })
+            // 2026-12-11 20:46 主人：「本地模型支持下拉切换，能支持获取识别本地模型吗？」
+            // 服务端现问 Ollama 有哪些模型，把「本机模型名」这一项临时改成下拉枚举；
+            // 拉不到就保持原来的人工填写，绝不因为本机没开 Ollama 就把设置页打挂。
+            const groups = grouped(cfg)
+            let localModels = []
+            try {
+              const base = String(cfg?.llm?.local?.baseUrl ?? 'http://127.0.0.1:11434/v1').replace(/\/+$/, '')
+              const root = base.replace(/\/v1$/, '')
+              const ac = new AbortController()
+              const timer = setTimeout(() => ac.abort(), 1500)
+              const tags = await fetch(`${root}/api/tags`, { signal: ac.signal })
+              clearTimeout(timer)
+              const body = await tags.json().catch(() => ({}))
+              localModels = Array.isArray(body?.models) ? body.models.map((m) => String(m?.name ?? '')).filter(Boolean) : []
+            } catch { localModels = [] }
+            const field = groups.flatMap((g) => g.items).find((x) => x?.id === 'llm.local.model')
+            if (field) {
+              const cur = String(cfg?.llm?.local?.model ?? '')
+              const opts = localModels.length ? [...new Set([...localModels, ...(cur ? [cur] : [])])] : (cur ? [cur] : [])
+              if (opts.length) {
+                field.type = 'enum'
+                field.options = opts
+                field.optionLabels = Object.fromEntries(opts.map((o) => [o, o]))
+              }
+            }
+            sendJson(res, 200, { ok: true, data: { groups, models, localModels } })
           } catch (err) {
             sendJson(res, 200, { ok: false, error: `读配置失败：${err?.message ?? err}` })
           }
