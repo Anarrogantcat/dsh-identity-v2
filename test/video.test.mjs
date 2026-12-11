@@ -119,3 +119,21 @@ test('video.selfTest 全绿', () => {
   assert.equal(r.ok, true, JSON.stringify(r.cases.filter((c) => !c.pass)))
   assert.ok(r.count >= 15)
 })
+
+test('没配 video.outDir 时跟着 draw.outDir 走，落到 <draw.outDir>/video', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dsh-video-default-'))
+  const { server, baseUrl } = await startFakeComfy()
+  try {
+    const r = await video.makeT2V(
+      { prompt: '码头黄昏', seconds: 1, width: 320, height: 192 },
+      { videoCfg: { enabled: true, serviceUrl: baseUrl }, cfg: { draw: { outDir: root } } },
+    )
+    assert.equal(r.ok, true, JSON.stringify(r))
+    const expected = path.join(root, 'video')
+    assert.equal(path.dirname(r.data.path), expected)
+    assert.match(path.basename(r.data.path), /t2v\.mp4$/)
+  } finally {
+    server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

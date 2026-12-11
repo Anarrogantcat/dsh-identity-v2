@@ -17,6 +17,7 @@
  */
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from './comfy.js'
@@ -51,7 +52,7 @@ export const VIDEO_DEFAULTS = Object.freeze({
   cfg: 3.5,
   // 视频比图片慢得多：5 秒 480p 在 5060 Ti 上 3-6 分钟，给 15 分钟兜底
   timeoutMs: 900_000,
-  // 落盘目录（相对包根或绝对）；null = media/videos
+  // 落盘目录（相对包根或绝对）；null = 跟着图片走：<draw.outDir>/video
   outDir: null,
 })
 
@@ -172,6 +173,21 @@ export function buildT2VWorkflow(o = {}) {
 
 /* ---------------- 主流程 ---------------- */
 
+function expandHome(p) {
+  const s = String(p ?? '').trim()
+  if (s === '~') return os.homedir()
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(os.homedir(), s.slice(2))
+  return s
+}
+
+// 视频默认落盘目录：跟着生图的出图根走（主人 D:\AI\大肥鱼 → D:\AI\大肥鱼\video）。
+// 只认 config.draw.outDir 这个键，不自己另造一套根目录；没配就和 draw 一样退到 ~/Pictures/大肥鱼/video。
+function defaultOutDir(cfg) {
+  const raw = String(cfg?.draw?.outDir ?? '').trim()
+  const base = raw ? expandHome(raw) : path.join(os.homedir(), 'Pictures', '大肥鱼')
+  return path.join(base, 'video')
+}
+
 function resolveMaybe(p) {
   const s = String(p ?? '')
   return path.isAbsolute(s) ? s : path.resolve(PKG_ROOT, s)
@@ -238,7 +254,7 @@ export async function makeT2V(req = {}, ctx = {}) {
   const got = await client.fetchFile(file)
   if (!got?.ok) return { ok: false, code: 'error', error: `取视频失败：${got?.error ?? '未知'}`, promptId: r.data?.promptId }
 
-  const outDir = resolveMaybe(cfg.outDir || 'media/videos')
+  const outDir = cfg.outDir ? resolveMaybe(cfg.outDir) : defaultOutDir(ctx.cfg)
   await mkdir(outDir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const ext = (path.extname(file.filename) || '.mp4').toLowerCase()
