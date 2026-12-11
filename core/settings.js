@@ -1084,6 +1084,22 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'transport.telegram.token',
+    group: 'channel',
+    type: 'string',
+    label: 'Telegram bot token',
+    hint: 'BotFather 给的 token；读取时一律遮住，留空表示不改动。填了就会自动开始长轮询',
+    maxLen: 200,
+    secret: true,
+  },
+  {
+    id: 'transport.telegram.enabled',
+    group: 'channel',
+    type: 'bool',
+    label: 'Telegram 通道',
+    hint: '关掉就不连 Telegram；token 留着不会自动连',
+  },
+  {
     id: 'scope.groups',
     group: 'channel',
     type: 'list',

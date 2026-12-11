@@ -247,6 +247,80 @@ export async function bootstrap(opts = {}) {
     started.push('transport:qq(未配置，跳过)')
   }
 
+  // ---- 3.5 Telegram 通道 ----
+  // 令牌有了就连；「关了开关」或「没令牌」都算没配，不是错误。
+  // 长轮询零公网入口，和 QQ 的正向 ws 互不干扰，可以同时在线。
+  let tgLink = null
+  const tg = cfg?.transport?.telegram ?? {}
+  const tgToken = String(tg.token ?? '').trim()
+  const wantTg = (opts.connectTelegram ?? Boolean(tgToken)) && tg.enabled !== false
+  if (wantTg) {
+    if (!tgToken) {
+      problems.push('要连 Telegram 但没配 transport.telegram.token')
+    } else {
+      try {
+        const { adapter, createLink: makeTgLink } = await import('../channels/telegram.js')
+        const rc = registerChannel(adapter)
+        if (rc.ok) started.push(`channel:${adapter.id}`)
+        else problems.push(`telegram 适配器未注册：${rc.error}`)
+        tgLink = makeTgLink({
+          token: tgToken,
+          onEvent: opts.onEvent ?? (() => {}),
+          onStatus: (s) => {
+            // 与 QQ 共用一份快照：qq 放顶层保持原形状，telegram 单独一栏
+            transportStatus = { ...(transportStatus ?? {}), telegram: { ...s, at: Date.now() } }
+            void audit('transport.status', { channel: 'telegram', ...s, eventClass: 'noise' })
+          },
+          logger,
+        })
+        const r = await tgLink.start()
+        if (r.ok) started.push('transport:telegram')
+        else {
+          started.push(`transport:telegram(未连上：${r.error})`)
+          void audit('transport.offline', { channel: 'telegram', why: String(r.error ?? ''), eventClass: 'noise' })
+        }
+      } catch (err) {
+        problems.push(`Telegram 通道加载失败：${String(err?.message ?? err)}`)
+      }
+    }
+  } else {
+    started.push('transport:telegram(未配置，跳过)')
+  }
+
+  // 主动说（promise.setDeliver）：先 QQ，发不出去再看 Telegram。
+  // 两个通道的 scope 都是 group:/dm: + 数字 id，形状一致；
+  // 发错通道会直接抛错，不会静默吞掉。
+  if (tgLink && typeof promise.setDeliver === 'function') {
+    const prev = typeof promise.getDeliver === 'function' ? promise.getDeliver() : null
+    promise.setDeliver(async ({ scope, text, id }) => {
+      const m = /^(group|dm):(.+)$/.exec(String(scope ?? ''))
+      if (!m) return { ok: false, error: 'scope 不合法' }
+      const where = m[1] === 'group' ? { groupId: m[2] } : { userId: m[2] }
+      if (prev) {
+        try {
+          const r = await prev({ scope, text, id })
+          if (r?.ok) return r
+        } catch {
+          /* 换下一个通道 */
+        }
+      }
+      try {
+        await tgLink.send({ text }, where)
+        return { ok: true, id, via: 'telegram' }
+      } catch (err) {
+        return { ok: false, error: String(err?.message ?? err).slice(0, 80) }
+      }
+    })
+    started.push('promise:deliver(telegram)')
+  }
+  // Telegram 一人也能跑：补话/主动回话没有 QQ link 时用 telegram
+  if (!link && tgLink) {
+    link = {
+      send: (reply, where) => tgLink.send(reply, where),
+      status: () => tgLink.status(),
+    }
+  }
+
   // ---- 4 起 scheduler ----
   try {
     // R1 的补话要先于 scheduler 启动注册好，否则第一分钟没人管超时。

@@ -79,6 +79,8 @@ export function toEvent(raw = {}) {
     channel: raw.channel ?? 'unknown',
     scope: scope ?? '',
     who: raw.who ?? null,
+    senderName: raw.senderName ?? null,
+    senderCard: raw.senderCard ?? null,
     relation: raw.relation ?? null,
     text: raw.text ?? '',
     media: raw.media ?? [],

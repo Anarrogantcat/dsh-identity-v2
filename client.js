@@ -773,24 +773,41 @@ window.__ModuleLoader__.load({
       }
       const caps = Array.isArray(ch?.caps) ? ch.caps : []
       const stateText = ch?.state === 'open' ? '在线' : (ch?.state ?? '—')
+      const tg = ch?.telegram ?? null
+      const tgState = tg?.state === 'open' ? '在线' : (tg?.state ?? '—')
+      const tgCaps = Array.isArray(tg?.caps) ? tg.caps : []
       return h(Card, { title: '通道', field: 'registry.channels[]', badge: '已接', badgeKind: 'have' },
         ch
           ? h('div', null,
               h('table', { className: 'idn7-table' },
                 h('tbody', null,
-                  h('tr', null, h('td', null, '状态'),
+                  h('tr', null, h('td', null, 'QQ 状态'),
                     h('td', null, h('span', { className: `idn7-state ${ch.state === 'open' ? 'ok' : 'bad'}` }, stateText))),
-                  h('tr', null, h('td', null, '账号'), h('td', null, ch.selfId ?? '—')),
+                  h('tr', null, h('td', null, 'QQ 账号'), h('td', null, ch.selfId ?? '—')),
+                  h('tr', null, h('td', null, 'Telegram 状态'),
+                    h('td', null, tg
+                      ? h('span', { className: `idn7-state ${tg.state === 'open' ? 'ok' : 'bad'}` },
+                          tg.configured ? tgState : '未配置（设置→通道 填 token）')
+                      : '—')),
+                  h('tr', null, h('td', null, 'Telegram bot'),
+                    h('td', null, tg?.bot ? `@${tg.bot}` : (tg?.configured ? '连接中' : '—'))),
                   h('tr', null, h('td', null, '最近收到'), h('td', null, fmtTime(ch.lastSeenAt))),
                 ),
               ),
-              h('div', { className: 'idn7-caps-title' }, `能力（${caps.length} 项）`),
+              h('div', { className: 'idn7-caps-title' }, `QQ 能力（${caps.length} 项）`),
               caps.length
                 ? h('div', { className: 'idn7-caps' }, caps.map((c) => h('span', { key: c, className: 'idn7-cap', title: c }, CAP_LABELS[c] ?? c)))
                 : h('p', { className: 'idn7-empty' }, '适配器还没报能力，QQ 可能没连上。'),
-              h('div', { className: 'idn7-caps-note' }, '来自 QQ 适配器 can_* 探测；鼠标悬停可看原始动作名。'),
+              tg?.configured
+                ? h('div', null,
+                    h('div', { className: 'idn7-caps-title' }, `Telegram 能力（${tgCaps.length} 项）`),
+                    tgCaps.length
+                      ? h('div', { className: 'idn7-caps' }, tgCaps.map((c) => h('span', { key: c, className: 'idn7-cap', title: c }, CAP_LABELS[c] ?? c)))
+                      : h('p', { className: 'idn7-empty' }, 'Telegram 适配器还没报能力（可能没连上）。'))
+                : null,
+              h('div', { className: 'idn7-caps-note' }, 'QQ 来自 can_* 探测；Telegram 为 Bot API 长轮询（文字/图片/视频）。'),
             )
-          : h('p', { className: 'idn7-empty' }, '通道没接上。QQ 适配器在 channels/qq.js，靠 registry.registerChannel 接线。'),
+          : h('p', { className: 'idn7-empty' }, '通道没接上。QQ 适配器在 channels/qq.js，Telegram 在 channels/telegram.js，靠 registry.registerChannel 接线。'),
       )
     }
 

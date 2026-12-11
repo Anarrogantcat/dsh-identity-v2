@@ -76,6 +76,10 @@ export function makeEvent(input = {}) {
       // 没传才按 scope 推 —— scope 推不出来「qq 群里的私聊」这种细活。
       scene: input.scene ?? sceneOf(scope),
       who: input.who == null ? null : String(input.who),
+      // 群名片/昵称：人卡显示「谁」要靠它。以前没这个字段，
+      // 人卡只能拿 QQ 号当名字（主人截图：一排 2722625807）。
+      senderName: input.senderName == null ? null : String(input.senderName),
+      senderCard: input.senderCard == null ? null : String(input.senderCard),
       relation,
       text: String(input.text ?? ''),
       media: Array.isArray(input.media) ? input.media.map(normalizeMedia) : [],

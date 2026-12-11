@@ -252,6 +252,11 @@ export function setDeliver(fn) {
   return { ok: true }
 }
 
+/** 读回当前出口（多通道接力时先试前一个，发不出去再换下一个） */
+export function getDeliver() {
+  return deliverFn
+}
+
 /** 执行器：到点真去做。默认占位（能力层阶段 7 接真通道） */
 // gate:test-only
 export function setExecutor(fn) {

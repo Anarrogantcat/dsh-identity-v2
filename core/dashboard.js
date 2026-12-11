@@ -535,6 +535,14 @@ async function channelCard({ cfg, auditMod }) {
   const caps = qqChan?.capabilities && typeof qqChan.capabilities === 'object'
     ? Object.entries(qqChan.capabilities).filter(([, v]) => v).map(([k]) => k)
     : null
+  const tg = cfg?.transport?.telegram ?? {}
+  const tgSt = (st && typeof st.telegram === 'object' ? st.telegram : null) ?? null
+  const tgCapsArr = (() => {
+    const a = reg?.getChannel?.('telegram') ?? chans.find((c) => c?.id === 'telegram') ?? null
+    return a?.capabilities && typeof a.capabilities === 'object'
+      ? Object.entries(a.capabilities).filter(([, v]) => v).map(([k]) => k)
+      : null
+  })()
   return {
     // 没配 url = 明确 off；配了但没状态可读 = unknown（不是假装正常）
     state: String(st?.state ?? (url ? 'unknown' : 'off')),
@@ -545,6 +553,16 @@ async function channelCard({ cfg, auditMod }) {
     // 适配器能力：bootstrap 连 QQ 时注册进 registry；没连上就是 null
     caps,
     lastSeenAt,
+    // Telegram：独立一栏，没配 token 就明确 off，不混进 QQ 的状态里
+    telegram: {
+      configured: Boolean(String(tg.token ?? '').trim()),
+      state: String(tgSt?.state ?? (String(tg.token ?? '').trim() ? 'unknown' : 'off')),
+      bot: tgSt?.bot?.username ?? null,
+      attempts: Number(tgSt?.attempts) || 0,
+      lastError: String(tgSt?.lastError ?? '') || null,
+      lastSeenAt: Number(tgSt?.at) || null,
+      caps: tgCapsArr,
+    },
   }
 }
 
