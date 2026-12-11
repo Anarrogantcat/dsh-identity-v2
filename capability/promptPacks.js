@@ -36,6 +36,7 @@ export const BUILTIN_PACKS = Object.freeze([
     src: 'builtin',
     enabled: true,
     keywords: ['摄影', '写真', '照片', '实拍', '人像照', '拍一张'],
+    avoid: ['二次元', '动漫', '赛璐璐', '平涂', '插画', '漫画', 'Q版', '水彩', '粉彩', '马卡龙', '薄涂'],
     styleWords: '纪实人像摄影，自然光，浅景深，真实皮肤纹理，布料可见织纹',
     suffix: '',
     size: '',
@@ -62,6 +63,7 @@ export const BUILTIN_PACKS = Object.freeze([
     src: 'builtin',
     enabled: true,
     keywords: ['电影感', '出片', '海报', '大片', '镜头感', '壁纸'],
+    avoid: ['二次元', '动漫', '赛璐璐', '平涂', '插画', '漫画', 'Q版', '水彩', '粉彩', '马卡龙', '薄涂', '简笔'],
     styleWords: '电影级构图，宽画幅，强侧逆光，空气透视，低饱和高对比调色',
     suffix: '',
     size: '',
@@ -88,6 +90,7 @@ export const BUILTIN_PACKS = Object.freeze([
     src: 'builtin',
     enabled: true,
     keywords: ['概念设计', '原画', '设定', '机甲', '世界观', '工业设计'],
+    avoid: ['二次元', '动漫', '赛璐璐', '平涂', '插画', '漫画', 'Q版', '水彩', '粉彩', '马卡龙', '薄涂', '少女'],
     styleWords: '概念设计原画，结构线清楚，硬表面与软材质对比强，笔刷利落',
     suffix: '',
     size: '',
@@ -116,7 +119,9 @@ export const BUILTIN_PACKS = Object.freeze([
     desc: '远景/环境人像：极远景、广角、人物占画面很小、大量留白。',
     src: 'builtin',
     enabled: true,
-    keywords: ['大场景', '远景', '环境人像', '留白', '空景', '壁纸'],
+    // 2026-12-11：原来裸「留白」会命中「纯白背景，留白」（用户只是要背景干净），
+    // 被追加「极远景、人物身高不足画面 1/10」后画面主体全丢。只认明确的构图词。
+    keywords: ['大场景', '远景', '环境人像', '空景', '空镜'],
     styleWords: '极远景，广角镜头，环境占画面90%以上，人物位于画面边缘、身高不足画面高度十分之一，大面积留白，空间纵深',
     suffix: '',
     size: '',
@@ -220,7 +225,10 @@ export const BUILTIN_PACKS = Object.freeze([
     desc: '日系动画/动漫：干净线稿、赛璐璐上色。',
     src: 'builtin',
     enabled: true,
-    keywords: ['二次元', '日系', '动画风', '动漫', '赛璐璐', '平涂'],
+    // 2026-12-11：裸「日系」会命中「日系水彩风」，把水彩压成赛璐璐；
+    // 只认明确的动画/平涂说法，并且用户写了具体画材时整包不生效（avoid）。
+    keywords: ['二次元', '动漫', '赛璐璐', '平涂', '动画风', '日系动画'],
+    avoid: ['水彩', '水粉', '粉彩', '马卡龙', '薄涂', '厚涂', '油画', '彩铅', '铅笔', '素描', '水墨', '胶片'],
     styleWords: '二次元动漫插画，干净线稿，赛璐璐上色，平涂阴影，眼睛高光清楚',
     suffix: '',
     size: '',
@@ -292,6 +300,12 @@ export function normPack(p) {
       .map((k) => String(k ?? '').trim())
       .filter(Boolean)
       .slice(0, 20),
+    // 「反触发词」：用户句子里出现这些词时，整包不生效（比删关键词更细，
+    // 用来挡住「日系水彩」→平涂、「留白」→超远景这类语义撞车）。
+    avoid: (Array.isArray(x.avoid) ? x.avoid : [])
+      .map((k) => String(k ?? '').trim())
+      .filter(Boolean)
+      .slice(0, MAX_KEYWORDS),
   }
 }
 
@@ -319,7 +333,9 @@ export function allPacks(userPacks) {
 export function resolvePacks(text, userPacks) {
   const t = String(text ?? '')
   const packs = allPacks(userPacks).filter((p) => p.enabled)
-  const hit = packs.filter((p) => p.keywords.some((k) => t.includes(k)))
+  const hit = packs.filter(
+    (p) => p.keywords.some((k) => t.includes(k)) && !p.avoid.some((w) => t.includes(w)),
+  )
   return {
     ids: hit.map((p) => p.id),
     names: hit.map((p) => p.name),
@@ -345,7 +361,9 @@ export function viewPacks(userPacks) {
     size: p.size,
     count: p.count,
     negative: p.negative,
+    avoid: p.avoid,
     keywordsText: p.keywords.join('、'),
+    avoidText: p.avoid.join('、'),
   }))
 }
 
@@ -459,6 +477,23 @@ export function selfTest() {
     const many = Array.from({ length: 40 }, (_, i) => `k${i}`)
     const p = normPack({ id: 'z', keywords: many })
     eq(p.keywords.length, 20, 'cap')
+  })
+  // 2026-12-11 回归：主人实测「日系水彩风/薄涂/粉彩/铅笔/留白」被追加了
+  // 「极远景小人」+「赛璐璐平涂」，画风被压掉。这两条锁住修好的行为。
+  t('日系水彩/薄涂不触发平涂包和大场景包', () => {
+    const r = resolvePacks('日系水彩风，轻小说插画，薄涂，粉彩/马卡龙色调，精致的铅笔草稿线，纯白背景，留白，空灵的氛围', [])
+    if (r.ids.includes('style-anime2d')) throw new Error(`平涂包误命中: ${r.ids.join(',')}`)
+    if (r.ids.includes('comp-wide')) throw new Error(`大场景包误命中: ${r.ids.join(',')}`)
+    if (r.styleWords.includes('赛璐璐')) throw new Error('提示词里混进赛璐璐')
+    if (r.styleWords.includes('极远景')) throw new Error('提示词里混进极远景')
+  })
+  t('明确要二次元/大场景时照旧命中', () => {
+    eq(resolvePacks('画个二次元少女', []).ids, ['style-anime2d'], 'anime')
+    eq(resolvePacks('画个大场景，人站在远处', []).ids, ['comp-wide'], 'wide')
+  })
+  t('avoid 对用户自建包同样生效', () => {
+    const r = resolvePacks('水彩风，来点赛博', [{ id: 'my-cyber', keywords: ['赛博'], styleWords: '霓虹', avoid: ['水彩'] }])
+    eq(r.ids, [], 'ids')
   })
 
   return { ok: cases.every((c) => c.ok), count: cases.length, fail: cases.filter((c) => !c.ok) }

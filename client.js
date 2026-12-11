@@ -1113,7 +1113,11 @@ window.__ModuleLoader__.load({
               onChange: (e) => editKw(p, e.target.value),
               onBlur: () => commitKw(p),
             })),
-            h('td', { className: 'idn7-settings-why' }, h('div', null, p.desc || '—')),
+            h('td', { className: 'idn7-settings-why' },
+              h('div', null, p.desc || '—'),
+              p.avoidText
+                ? h('div', { className: 'idn7-settings-id', style: { marginTop: '3px' } }, '反触发词：' + p.avoidText)
+                : null),
           ))),
         ),
         h('div', { style: { marginTop: '12px' } },
