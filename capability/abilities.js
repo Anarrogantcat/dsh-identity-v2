@@ -92,16 +92,18 @@ export const TOOL_SPECS = Object.freeze({
     parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
     toParams: (args = {}) => ({ url: String(args.url ?? '') }),
   },
-  // 文生视频：同样不挂 registry cap，走 capability/video.js 的 makeT2V。
-  // 描述里写清「5 秒、480p、要几分钟」，否则模型会拿它当秒出的图来用。
+  // 视频：同样不挂 registry cap，走 capability/video.js 的 makeVideo。
+  // 给 image = 图生（拿一张图当首帧），不给 = 文生。描述里写清「5 秒、480p、要几分钟」，
+  // 否则模型会拿它当秒出的图来用。
   make_video: {
     cap: null,
-    description: '生成一段短视频（默认 5 秒、832×480、无声）。prompt 写画面动作与运镜；要几分钟，别连环调用。尺寸时长可改：seconds/width/height',
+    description: '生成一段短视频（默认 5 秒、832×480、无声）。给 image（本地图片路径）就是图生视频：拿它当首帧；不给就是文生视频。prompt 写画面动作与运镜；要几分钟，别连环调用。尺寸时长可改：seconds/width/height',
     parameters: {
       type: 'object',
       properties: {
         prompt: { type: 'string' },
         negative: { type: 'string' },
+        image: { type: 'string', description: '首帧图片的本地路径（可选）' },
         seconds: { type: 'number' },
         width: { type: 'integer' },
         height: { type: 'integer' },
@@ -112,6 +114,7 @@ export const TOOL_SPECS = Object.freeze({
     toParams: (args = {}) => ({
       prompt: String(args.prompt ?? ''),
       negative: String(args.negative ?? ''),
+      image: String(args.image ?? ''),
       seconds: Number(args.seconds) || undefined,
       width: Number(args.width) || undefined,
       height: Number(args.height) || undefined,
@@ -356,12 +359,13 @@ async function runToolInner(name, args, ctx = {}) {
     return { ok: true, text: items.map((m) => `- ${String(m.text ?? '').slice(0, 120)}`).join('\n') }
   }
 
-  // 文生视频：跑完把落盘路径给模型（发不发得出去由宿主决定，插件只保证文件在）
+  // 视频：跑完把落盘路径给模型（发不发得出去由宿主决定，插件只保证文件在）
   if (name === 'make_video') {
-    const r = await video.makeT2V(
+    const r = await video.makeVideo(
       {
         prompt: String(args?.prompt ?? ''),
         negative: String(args?.negative ?? ''),
+        image: String(args?.image ?? ''),
         seconds: Number(args?.seconds) || undefined,
         width: Number(args?.width) || undefined,
         height: Number(args?.height) || undefined,
@@ -373,7 +377,8 @@ async function runToolInner(name, args, ctx = {}) {
     const d = r.data ?? {}
     const mb = (Number(d.bytes || 0) / 1048576).toFixed(1)
     const cost = Math.round(Number(d.ms || 0) / 1000)
-    return { ok: true, text: `视频好了：${d.path}（${d.seconds ?? '?'} 秒 / ${d.width ?? '?'}×${d.height ?? '?'} / ${mb} MB / 用时 ${cost} 秒）` }
+    const kind = d.mode === 'i2v' ? '图生视频' : '文生视频'
+    return { ok: true, text: `${kind}好了：${d.path}（${d.seconds ?? '?'} 秒 / ${d.width ?? '?'}×${d.height ?? '?'} / ${mb} MB / 用时 ${cost} 秒）` }
   }
 
   const r = await registry.runCapability(spec.cap, { params: spec.toParams(args) }, ctx)
@@ -396,7 +401,8 @@ export function selfTest() {
   cases.push({ name: '上网工具在清单里且不挂 cap', pass: ['web_search', 'read_url'].every((n) => TOOL_NAMES.includes(n) && TOOL_SPECS[n].cap === null) })
   cases.push({ name: '上网工具能进白名单', pass: toolsFor(['web_search', 'read_url']).map((t) => t.name).join() === 'web_search,read_url' })
   cases.push({ name: '能力话术里有「上网」', pass: /上网/.test(abilitiesText()) })
-  cases.push({ name: '文生视频工具在清单里且不挂 cap', pass: TOOL_NAMES.includes('make_video') && TOOL_SPECS.make_video.cap === null })
-  cases.push({ name: '文生视频能进白名单且带参数', pass: toolsFor(['make_video']).length === 1 && toolsFor(['make_video'])[0].parameters.required[0] === 'prompt' })
+  cases.push({ name: '视频工具在清单里且不挂 cap', pass: TOOL_NAMES.includes('make_video') && TOOL_SPECS.make_video.cap === null })
+  cases.push({ name: '视频工具能进白名单且带参数', pass: toolsFor(['make_video']).length === 1 && toolsFor(['make_video'])[0].parameters.required[0] === 'prompt' })
+  cases.push({ name: '视频工具带 image（图生视频）', pass: !!TOOL_SPECS.make_video.parameters.properties.image })
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

@@ -582,19 +582,20 @@ export const DEFAULTS = Object.freeze({
     },
   },
   /**
-   * 文生视频（Wan 2.2 T2V-A14B，走同一个 ComfyUI）。
-   * 默认关：模型没下完之前开了只会浪费一次几分钟的排队。
+   * 视频（Wan 2.2 I2V-A14B GGUF 闪电版，走同一个 ComfyUI）。
+   * 默认关：第一次用之前先去面板「设置 → 视频」确认三个底模文件名。
    * 模型文件名必须和 ComfyUI 里实际的一致，对不上会报「模型名不在列表里」。
+   * 2026-12-11 主人下好 GGUF 后对齐：高低噪都是 NSFW fast_move Q8 lightning 版，4 步、cfg 1.0。
    */
   video: {
     enabled: false,
     // 不填就用 draw.serviceUrl（同一个 ComfyUI）
     serviceUrl: '',
-    // 显式模板（API 格式 JSON，相对包根或绝对路径）；null = 用 assets/workflows/wan22_t2v_a14b.json
+    // 显式模板（API 格式 JSON，相对包根或绝对路径）；null = 用包里自带的 wan22_i2v_a14b_gguf.json
     workflowPath: null,
     models: {
-      unetHigh: 'wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors',
-      unetLow: 'wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors',
+      unetHigh: 'Wan2_2-I2V-A14B-NSFW_fast_move-HIGH_Q8(lightning_edition)V2.gguf',
+      unetLow: 'Wan2_2-I2V-A14B-NSFW_fast_move-LOW_Q8lightning_edition)V2.gguf',
       clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
       vae: 'wan_2.1_vae.safetensors',
     },
@@ -602,11 +603,12 @@ export const DEFAULTS = Object.freeze({
     height: 480,
     fps: 16,
     seconds: 5,
-    steps: 20,
-    cfg: 3.5,
-    // 视频比图慢得多：5 秒 480p 在 5060 Ti 上 3-6 分钟，给 15 分钟兜底
+    // 闪电版 4 步就够；换回普通权重再调到 20
+    steps: 4,
+    cfg: 1.0,
+    // 视频比图慢得多：5 秒 480p 在 5060 Ti 上 2.5-4 分钟，给 15 分钟兜底
     timeoutMs: 900000,
-    // 落盘目录（相对包根或绝对）；null = media/videos
+    // 落盘目录（相对包根或绝对）；null = 出图落盘根目录下的 video\
     outDir: null,
   },
 })

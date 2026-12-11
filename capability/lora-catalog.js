@@ -224,8 +224,21 @@ const CATALOG_INTENTS = [
   { re: /机能|赛博|科技风|街头|机械感|urban/i, label: 'urbantechwear', strength: 0.5, why: '要机能/赛博风' },
   { re: /古风|汉服|国潮|旗袍|古装|唐宋|仕女|国风/i, label: 'yijinggufeng', strength: 0.5, why: '要古风/汉服' },
   { re: /长发|头发更长|及腰|长卷发/i, label: '发长', strength: 0.6, why: '要长发' },
-  { re: /背后|背面|后视/i, label: '背后视角 · 胸部', strength: 0.5, why: '要背后视角' },
+  // 「画背影」是主体的背面，不是这个「背后视角」LoRA（那条是拍胸口视角），所以只认明确视角说法
+  { re: /背后视角|背面视角|后视|从背后拍|背后机位|from behind/i, label: '背后视角 · 胸部', strength: 0.5, why: '要背后视角' },
   { re: /丰满|巨乳|大胸|上围傲人/i, label: '胸部尺寸', strength: 0.4, why: '要胸部尺寸' },
+  /* ---------------- NSFW：2026-12-11 主人要求「不设限制、按说法自动挂」 ----------------
+   * 只在说了具体动作/身体时才挂，纯艺术裸像不碰（避免每张都糊一条 NSFW 上去）。
+   */
+  { re: /裸体|全裸|一丝不挂|光着身子|脱光|不穿衣服|nude/i, label: 'krea2 nud3', strength: 0.5, why: '要裸体' },
+  { re: /自慰|手淫|抠弄|摸自己|masturbat/i, label: 'HMMasturbationV1', strength: 0.6, why: '要自慰动作' },
+  { re: /做爱|性交|交合|性爱|抽插|插入|sex position/i, label: 'krea2 sex positions v1', strength: 0.6, why: '要性交/体位' },
+  { re: /口交|深喉|吹箫|含住|deepthroat/i, label: 'POV/侧位 深喉', strength: 0.6, why: '要口交/深喉' },
+  { re: /骑乘|女上位|骑上去|观音坐莲|cowgirl/i, label: '骑乘场景（MOSS 训）', strength: 0.6, why: '要骑乘' },
+  { re: /尼尔森|反向骑乘|抱起来操|full ?nelson/i, label: '全尼尔森 / 反向骑乘', strength: 0.6, why: '要全尼尔森/反向骑乘' },
+  { re: /透明衣|湿衣|湿透|透出来/i, label: '透明衣（K2）', strength: 0.5, why: '要透明衣/湿衣' },
+  { re: /潮湿|湿漉漉|水光|湿润|wetness/i, label: 'wetness krea2 loraholic', strength: 0.45, why: '要潮湿/水光' },
+  { re: /后庭|肛门|菊穴|anal/i, label: 'a-holes（局部）', strength: 0.5, why: '要后庭局部（明确说了才挂）' },
 ]
 
 /**

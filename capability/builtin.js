@@ -153,6 +153,65 @@ export function capabilityEntries() {
       },
     },
     {
+      // 2026-12-11：主人要「文生视频流程」。不给图 = 文生；消息里带图 = 图生（首帧）。
+      // 视频比出图还慢（16GB 卡约 2.5–3 分钟），超时给到 15 分钟。
+      id: '视频',
+      provider: 'comfyui',
+      timeoutMs: 900_000,
+      desc: '文生视频/图生视频：#视频 <描述>（带一张图就是图生视频）；#视频 帮助 看用法',
+      async run({ cfg, params }) {
+        const text = String(params?.text ?? '').trim()
+        const ev = params?.ev ?? {}
+        if (!text) {
+          return { ok: false, code: 'bad_request', error: '用法：#视频 <描述>｜带图发「#视频 让她眨眼」= 图生视频（3–5 秒，约 3 分钟）' }
+        }
+        if (/^(帮助|help|教程|用法|怎么用)$/i.test(text)) {
+          return {
+            ok: true,
+            data: {
+              say: [
+                '视频：#视频 <描述>',
+                '  · 不给图 = 文生视频（Wan 2.2 14B GGUF，4 步，默认横屏 832×480、5 秒）',
+                '  · 带一张图 = 图生视频（拿它当首帧动起来）：发图 + 「#视频 让她慢慢转头」',
+                '  · 说「竖屏 / 9:16 / 手机壁纸」= 480×832 竖版',
+                '  · 说「3秒 / 5秒」「8步」这类会照做；不写就是 5 秒 4 步',
+                '  · 跑一次 2–4 分钟，出完直接发视频；落盘在出图目录的 video/ 里',
+              ].join('\n'),
+            },
+          }
+        }
+        const { makeVideo, pickSizeFromText } = await import('./video.js')
+        // 入站图：type 以 image 开头即可（image/png、image/jpeg 都算）
+        const img = Array.isArray(ev.media)
+          ? ev.media.find((m) => m && String(m.type ?? '').startsWith('image') && (m.path || m.file))
+          : null
+        const size = pickSizeFromText(text, null)
+        const secM = text.match(/(\d+(?:\.\d+)?)\s*秒/)
+        const stepM = text.match(/(\d{1,2})\s*步/)
+        const r = await makeVideo(
+          {
+            prompt: text,
+            image: img ? String(img.path ?? img.file) : '',
+            width: size.width,
+            height: size.height,
+            seconds: secM ? Math.max(1, Math.min(10, Number(secM[1]))) : undefined,
+            steps: stepM ? Math.max(2, Math.min(20, Number(stepM[1]))) : undefined,
+          },
+          { cfg },
+        )
+        if (!r?.ok) return { ok: false, code: r?.code ?? 'error', error: `视频没出来：${r?.error ?? '未知原因'}` }
+        const d = r.data ?? {}
+        const secs = d.seconds ?? (d.frameCount ? (d.frameCount / (d.fps || 16)).toFixed(1) : '?')
+        return {
+          ok: true,
+          data: {
+            say: `${d.mode === 'i2v' ? '图生视频' : '文生视频'}好了：${secs} 秒、${d.width}×${d.height}、${((d.bytes ?? 0) / 1024 / 1024).toFixed(1)} MB，用了 ${Math.round((d.ms ?? 0) / 1000)} 秒。`,
+            media: [{ type: 'video', path: d.path, name: String(d.path ?? 'video.mp4').split(/[\\/]/).pop() }],
+          },
+        }
+      },
+    },
+    {
       id: '底模',
       provider: 'comfyui',
       desc: '看/切底模：#底模 列出引擎与底模；#底模 jib|sft|base|miao|dirty|yogi 切 MOSS 底模；#引擎 moss|k2 切引擎',

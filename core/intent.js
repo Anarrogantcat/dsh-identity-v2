@@ -40,8 +40,21 @@ const DRAW_HEAD = /^(用\s*[^，。,.]{0,10}?\s*)?(帮我|给我|请|麻烦|能�
 /** 「画你 / 画我 / 画个猫」这类 */
 const DRAW_OBJECT = /(画|绘制|生成)\s*(你|我|她|他|自己|本人|个|一只|一张|一幅|只|张|幅)/
 
-/** 「来张 / 来一张 / 整张」 */
-const DRAW_QUANT = /(来|整|搞|弄)\s*(一\s*[张个幅]|一张|个|张|幅)/
+/** 「来张 / 来一张 / 整张 / 整两张 / 搞几张」 */
+const DRAW_QUANT = /(来|整|搞|弄)\s*(一\s*[张个幅]|[一二两三四五六七八九十几多]+\s*[张个幅]|[张个幅])/
+
+/**
+ * 「照着这个姿势画 / 按这个动作画一张」—— 2026-12-11 主人实测漏判。
+ * 句首是「照着/按」而不是画，DRAW_HEAD 锚在句首，DRAW_OBJECT 又要求「画」紧跟着对象。
+ */
+const DRAW_POSE = /^(照着|按照|按|照|根据)\s*(这个|那个|这张|那张|这张图|上图|原图|参考图|刚才那张)?\s*(姿势|动作|构图|姿态)/
+
+/** 「画质/画风/画面/画展/画家/画廊/画室」这些名词出现在哪儿都要先摘掉再判：
+ * 同一批名词的「全文版」：这些词出现在句中也要先摘掉再判。
+ * 2026-12-11 主人实测：「画质拉满，画一张赛博朋克」「画风跟上次一样，再来一张」
+ * 被上面那条句首版整句判成聊天 —— 摘掉名词后后半句明明是要画。
+ */
+const NOUN_ANY = /画\s*(?:质|风|面|家|廊|展|室|笔|法|师|作|报|集|册|轴|框|板|纸|布|架|像)/g
 
 /**
  * 「画几张 / 画三张 / 画几张图发到群里」这类 —— 2026-12-10 主人实测漏判。
@@ -84,12 +97,17 @@ const NOT_DRAW_PRAISE = /画.{0,3}(得|的)\s*(真|太|很|好|不错|棒|厉害
  * @returns {{ok:boolean, data:{draw:boolean, reason:string, target?:'her'|'user'|'none'}}}
  */
 export function isDrawRequest(text) {
-  const s = String(text ?? '').trim()
-  if (!s) return { ok: true, data: { draw: false, reason: '空' } }
+  const raw = String(text ?? '').trim()
+  if (!raw) return { ok: true, data: { draw: false, reason: '空' } }
 
   // 1 排除：疑问与评价优先于一切
-  if (NOT_DRAW_QUESTION.test(s)) {
+  if (NOT_DRAW_QUESTION.test(raw)) {
     return { ok: true, data: { draw: false, reason: '疑问句，不算请求' } }
+  }
+  // 「画质/画风」这类名词先摘掉：摘完还像请求就继续判，只剩名词才判成聊天
+  const s = raw.replace(NOUN_ANY, ' ').replace(/\s+/g, ' ').trim()
+  if (s !== raw.replace(/\s+/g, ' ').trim() && !(DRAW_HEAD.test(s) || DRAW_POSE.test(s) || DRAW_QTY.test(s) || DRAW_OBJECT.test(s) || DRAW_QUANT.test(s))) {
+    return { ok: true, data: { draw: false, reason: '说的是画质/画风/画展这类名词，不算请求' } }
   }
   if (NOT_DRAW_PRAISE.test(s)) {
     return { ok: true, data: { draw: false, reason: '评价句，不算请求' } }
@@ -98,6 +116,11 @@ export function isDrawRequest(text) {
   // 2 确认式
   if (DRAW_GO.test(s)) {
     return { ok: true, data: { draw: true, reason: '明确确认', target: 'none' } }
+  }
+
+  // 2.5 「照着这个姿势画」
+  if (DRAW_POSE.test(s)) {
+    return { ok: true, data: { draw: true, reason: '照着参考图/姿势画', target: pickTarget(s) } }
   }
 
   // 3 请求式开头
@@ -182,7 +205,7 @@ function pickTarget(s) {
     // 「画大肥鱼和我」这种同时出现的，按她算
     return 'her'
   }
-  if (/画\s*(你|自己|本人)/.test(s)) return 'her'
+  if (/画\s*(你|她|自己|本人)/.test(s)) return 'her'
   if (/画\s*(我|咱)/.test(s)) return 'user'
   return 'none'
 }

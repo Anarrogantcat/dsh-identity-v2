@@ -247,7 +247,43 @@ export function createClient(opts = {}) {
     }
   }
 
-  return { ping, run, interrupt, queueState, fetchFile, deleteQueued, baseUrl }
+  /**
+   * 把本地图片塞进 ComfyUI 的 input 目录，返回可用于 LoadImage 的文件名。
+   *
+   * 图生视频绕不开这一步：LoadImage 只认 input 目录里的文件名（或子目录/文件名），
+   * 直接把绝对路径写进工作流会被拒。同名文件会被覆盖（overwrite=true），
+   * 这样同一个文件名反复用也不会在 input 里堆垃圾。
+   *
+   * @param {string} filePath 本地图片绝对路径
+   * @param {{subfolder?:string, overwrite?:boolean}} o
+   */
+  async function uploadImage(filePath, o = {}) {
+    if (!baseUrl) return { ok: false, code: 'not_configured', error: '没配 ComfyUI 地址' }
+    if (typeof FormData !== 'function' || typeof Blob !== 'function') {
+      return { ok: false, code: 'error', error: '运行时没有 FormData/Blob，传不了图' }
+    }
+    try {
+      const { readFile } = await import('node:fs/promises')
+      const path = await import('node:path')
+      const bytes = await readFile(filePath)
+      const name = path.basename(filePath)
+      const fd = new FormData()
+      fd.append('image', new Blob([bytes]), name)
+      fd.append('overwrite', o.overwrite === false ? 'false' : 'true')
+      const sub = String(o.subfolder ?? '').trim()
+      if (sub) fd.append('subfolder', sub)
+      const res = await withTimeout(fetchImpl(url('/upload/image'), { method: 'POST', body: fd }), 60000, 'upload')
+      if (!res?.ok) return { ok: false, code: 'error', error: `上传图片失败 ${res?.status}` }
+      const data = await res.json()
+      const stored = String(data?.name ?? name)
+      const folder = String(data?.subfolder ?? sub)
+      return { ok: true, data: { name: folder ? `${folder}/${stored}` : stored, subfolder: folder } }
+    } catch (err) {
+      return { ok: false, code: 'error', error: `上传图片失败：${String(err?.message ?? err)}` }
+    }
+  }
+
+  return { ping, run, interrupt, queueState, fetchFile, uploadImage, deleteQueued, baseUrl }
 }
 
 /* ---------------- 纯函数部分（可单测） ---------------- */

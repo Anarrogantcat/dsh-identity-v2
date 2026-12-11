@@ -1,15 +1,20 @@
 /**
- * 文生视频（T2V）—— Wan 2.2 T2V-A14B 那套，走 ComfyUI 的 /prompt 接口。
+ * 视频（图生视频 / 文生视频）—— Wan 2.2 I2V-A14B（GGUF Q8 闪电版）那套，走 ComfyUI 的 /prompt 接口。
  *
  * 为什么单独一个文件而不是塞进 draw.js：
  *   draw.js 是「一张图」的整条链路（分支选择、LoRA 合并、导演、落盘、消息发送），
  *   视频只共用最底下那层 ComfyUI 客户端（capability/comfy.js），别的一概不同：
  *   时长按秒算、帧数要凑 4n+1、输出是 mp4、跑一次几分钟。
  *
+ * 两条路，同一个模板：
+ *   图生视频：主人给一张图 → 先 /upload/image 传进 ComfyUI 的 input → LoadImage → WanImageToVideo(start_image)。
+ *   文生视频：没有图 → 把模板里的 LoadImage / start_image 两处摘掉，同一套 I2V 权重走空 latent。
+ *   （实测 0.48.1 + 这套 GGUF：摘掉首帧也能出片，4 步闪电版 49 帧 480×832 约 3 分钟。）
+ *
  * 工作流从模板文件来（API 格式 JSON），不写死在代码里：
  *   主人自己下完模型、在 ComfyUI 里搭好、导出一份 API 格式的 workflow，
  *   把路径填进 config.video.workflowPath 就能用；没填就用包里自带的
- *   assets/workflows/wan22_t2v_a14b.json（官方 2.2 T2V A14B 那套节点）。
+ *   assets/workflows/wan22_i2v_a14b_gguf.json（UnetLoaderGGUF + WanImageToVideo 那套）。
  *   —— 这样模型文件名/节点版本变了，改的是模板，不是插件。
  *
  * 一条铁律：模版里所有可变量都走 {{占位符}}，提交前必须全填掉；
@@ -24,13 +29,16 @@ import { createClient } from './comfy.js'
 
 export const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
 
-/** 自带模板（相对包根目录） */
-export const DEFAULT_TEMPLATE = 'assets/workflows/wan22_t2v_a14b.json'
+/** 自带模板（相对包根目录）：I2V-A14B 的 GGUF 版本，图生/文生共用 */
+export const DEFAULT_TEMPLATE = 'assets/workflows/wan22_i2v_a14b_gguf.json'
 
-/** 模型名默认值：和 ComfyUI 官方 Wan2.2 模板里的一致，不对就改 config.video.models */
+/** 另一套模板：官方 T2V-A14B 权重（主人以后下了 t2v 权重才用得上） */
+export const T2V_TEMPLATE = 'assets/workflows/wan22_t2v_a14b.json'
+
+/** 模型名默认值：主人机器上真实存在的 GGUF（ComfyUI-GGUF 的 UnetLoaderGGUF） */
 export const DEFAULT_MODELS = Object.freeze({
-  unetHigh: 'wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors',
-  unetLow: 'wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors',
+  unetHigh: 'Wan2_2-I2V-A14B-NSFW_fast_move-HIGH_Q8(lightning_edition)V2.gguf',
+  unetLow: 'Wan2_2-I2V-A14B-NSFW_fast_move-LOW_Q8lightning_edition)V2.gguf',
   clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
   vae: 'wan_2.1_vae.safetensors',
 })
@@ -48,9 +56,14 @@ export const VIDEO_DEFAULTS = Object.freeze({
   height: DEFAULT_SIZE.height,
   fps: 16,
   seconds: 5,
-  steps: 20,
-  cfg: 3.5,
-  // 视频比图片慢得多：5 秒 480p 在 5060 Ti 上 3-6 分钟，给 15 分钟兜底
+  // 闪电版（lightning）权重：4 步、cfg 1.0 就够；换普通权重就把 steps/cfg 调回 20/3.5
+  steps: 4,
+  cfg: 1.0,
+  // Wan 官方模板的高/低噪 shift
+  shift: 8.0,
+  sampler: 'euler',
+  scheduler: 'simple',
+  // 视频比图片慢得多：49 帧 480×832 实测约 3 分钟，5 秒 81 帧要给到 15 分钟兜底
   timeoutMs: 900_000,
   // 落盘目录（相对包根或绝对）；null = 跟着图片走：<draw.outDir>/video
   outDir: null,
@@ -132,19 +145,38 @@ export function explainError(err) {
 /* ---------------- 工作流 ---------------- */
 
 /**
- * 用模板生成一份可提交的 workflow 对象。
- * @param {{template:string, prompt:string, negative?:string, width?:number, height?:number, fps?:number, seconds?:number, seed?:number, steps?:number, cfg?:number, models?:object, prefix?:string}} o
+ * 从描述里猜尺寸：视频默认横屏，说「竖屏/手机/9:16」才转竖。
+ * 只认明确的词，不猜「人物」这种——竖屏横屏由主人自己说。
  */
-export function buildT2VWorkflow(o = {}) {
+export function pickSizeFromText(text, fallback = DEFAULT_SIZE) {
+  const s = String(text ?? '')
+  if (/(竖屏|竖版|竖着|手机壁纸|手机屏|9\s*[:：]\s*16|9x16)/i.test(s)) return { width: 480, height: 832 }
+  if (/(方图|正方形|1\s*[:：]\s*1|1x1)/i.test(s)) return { width: 640, height: 640 }
+  if (/(横屏|横版|宽屏|16\s*[:：]\s*9|16x9|电脑壁纸|桌面)/i.test(s)) return { width: 832, height: 480 }
+  return { width: Number(fallback?.width) || DEFAULT_SIZE.width, height: Number(fallback?.height) || DEFAULT_SIZE.height }
+}
+
+/**
+ * 用模板生成一份可提交的 workflow 对象。
+ *
+ * image 给了 → 模板里的 LoadImage 保留（文件名在这里直接写进节点）；
+ * image 没给 → 把 LoadImage 节点和 WanImageToVideo.start_image 两处摘掉，走空 latent 文生视频。
+ *
+ * @param {{template:string, prompt:string, negative?:string, image?:string|null, width?:number, height?:number, fps?:number, seconds?:number, seed?:number, steps?:number, cfg?:number, shift?:number, sampler?:string, scheduler?:string, models?:object, prefix?:string}} o
+ */
+export function buildVideoWorkflow(o = {}) {
   const fps = Number(o.fps) || VIDEO_DEFAULTS.fps
   const seconds = Number(o.seconds) || VIDEO_DEFAULTS.seconds
   const steps = Math.max(2, Math.round(Number(o.steps) || VIDEO_DEFAULTS.steps))
   const models = { ...DEFAULT_MODELS, ...(o.models ?? {}) }
+  const image = String(o.image ?? '').trim()
   const vars = {
     prompt: String(o.prompt ?? ''),
     negative: String(o.negative ?? ''),
-    width: Math.round(Number(o.width) || VIDEO_DEFAULTS.width),
-    height: Math.round(Number(o.height) || VIDEO_DEFAULTS.height),
+    // 没图时这两个占位符也照样填（填了再摘节点），不留残留
+    image: image || 'unused.png',
+    width: Math.max(16, Math.round(Number(o.width) || VIDEO_DEFAULTS.width)),
+    height: Math.max(16, Math.round(Number(o.height) || VIDEO_DEFAULTS.height)),
     fps,
     seconds, // 只给模板里可能用到的「秒」，帧数由 length 决定
     length: frameCount(fps, seconds),
@@ -152,11 +184,14 @@ export function buildT2VWorkflow(o = {}) {
     steps,
     mid: splitStep(steps),
     cfg: Number(o.cfg) || VIDEO_DEFAULTS.cfg,
+    shift: Number(o.shift) || VIDEO_DEFAULTS.shift,
+    sampler: String(o.sampler ?? VIDEO_DEFAULTS.sampler),
+    scheduler: String(o.scheduler ?? VIDEO_DEFAULTS.scheduler),
     unet_high: models.unetHigh,
     unet_low: models.unetLow,
     clip: models.clip,
     vae: models.vae,
-    prefix: String(o.prefix ?? 'wan22_t2v'),
+    prefix: String(o.prefix ?? 'wan22_i2v'),
   }
   const text = substituteTemplate(o.template, vars)
   const left = leftoverPlaceholders(text)
@@ -168,7 +203,22 @@ export function buildT2VWorkflow(o = {}) {
     throw new Error(`模板不是合法 JSON（${String(err?.message ?? err).slice(0, 120)}）—— 导出 ComfyUI 的 API 格式，不是前端保存的普通格式`)
   }
   if (!wf || typeof wf !== 'object' || Array.isArray(wf)) throw new Error('模板解析出来不是对象')
+
+  // 摘 / 接首帧：靠节点形状找人（不写死节点号，模板换了号也能用）
+  const loadId = Object.keys(wf).find((id) => wf[id]?.class_type === 'LoadImage')
+  const i2vId = Object.keys(wf).find((id) => /Wan(Image|22Image)ToVideo/.test(String(wf[id]?.class_type ?? '')))
+  if (!image) {
+    if (i2vId) delete wf[i2vId].inputs?.start_image
+    if (loadId) delete wf[loadId]
+  } else if (loadId) {
+    wf[loadId].inputs = { ...(wf[loadId].inputs ?? {}), image }
+  }
   return wf
+}
+
+/** 兼容老调用：等同 buildVideoWorkflow 不带图 */
+export function buildT2VWorkflow(o = {}) {
+  return buildVideoWorkflow({ ...o, image: null })
 }
 
 /* ---------------- 主流程 ---------------- */
@@ -194,21 +244,22 @@ function resolveMaybe(p) {
 }
 
 /**
- * 生成一段视频并存盘。
- * @param {{prompt:string, negative?:string, seconds?:number, width?:number, height?:number, seed?:number, steps?:number, fps?:number, timeoutMs?:number, onProgress?:Function}} req
+ * 生成一段视频并存盘（给图 = 图生视频，不给图 = 文生视频）。
+ * @param {{prompt:string, negative?:string, image?:string, seconds?:number, width?:number, height?:number, seed?:number, steps?:number, fps?:number, timeoutMs?:number, onProgress?:Function}} req
  * @param {{cfg?:object, now?:()=>number}} ctx
  */
-export async function makeT2V(req = {}, ctx = {}) {
+export async function makeVideo(req = {}, ctx = {}) {
   const cfg = { ...VIDEO_DEFAULTS, ...(ctx.videoCfg ?? ctx.cfg?.video ?? {}) }
   const prompt = String(req?.prompt ?? '').trim()
   if (!prompt) return { ok: false, code: 'not_allowed', error: '没给要生成什么画面' }
   if (cfg.enabled === false) {
-    return { ok: false, code: 'not_configured', error: '文生视频没开：把 config.video.enabled 设成 true 再用（Wan2.2 模型要先在 ComfyUI 里下好）' }
+    return { ok: false, code: 'not_configured', error: '视频没开：把 config.video.enabled 设成 true 再用（Wan2.2 模型要先在 ComfyUI 里下好）' }
   }
 
   const baseUrl = String(cfg.serviceUrl || ctx.cfg?.draw?.serviceUrl || '').replace(/\/+$/, '')
   if (!baseUrl) return { ok: false, code: 'not_configured', error: '没配 ComfyUI 地址（config.video.serviceUrl 或 config.draw.serviceUrl）' }
 
+  const imagePath = String(req?.image ?? '').trim()
   // 1 模板
   const tplPath = resolveMaybe(cfg.workflowPath || DEFAULT_TEMPLATE)
   let template
@@ -218,13 +269,32 @@ export async function makeT2V(req = {}, ctx = {}) {
     return { ok: false, code: 'error', error: `读不到视频模板 ${tplPath}：${String(err?.message ?? err).slice(0, 120)}` }
   }
 
-  // 2 组装
+  const client = createClient({ baseUrl })
+
+  // 2 给了首帧就先传进 ComfyUI（LoadImage 只认 input 目录里的文件名）
+  let imageName = ''
+  if (imagePath) {
+    const abs = resolveMaybe(imagePath)
+    let st = null
+    try {
+      st = await stat(abs)
+    } catch {
+      return { ok: false, code: 'not_allowed', error: `首帧图不存在：${abs}` }
+    }
+    if (!st?.isFile()) return { ok: false, code: 'not_allowed', error: `首帧不是文件：${abs}` }
+    const up = await client.uploadImage(abs)
+    if (!up?.ok) return { ok: false, code: up?.code || 'error', error: `首帧传不进 ComfyUI：${up?.error ?? '未知'}` }
+    imageName = up.data.name
+  }
+
+  // 3 组装
   let workflow
   try {
-    workflow = buildT2VWorkflow({
+    workflow = buildVideoWorkflow({
       template,
       prompt,
       negative: req?.negative ?? '',
+      image: imageName || null,
       width: req?.width ?? cfg.width,
       height: req?.height ?? cfg.height,
       fps: req?.fps ?? cfg.fps,
@@ -232,15 +302,17 @@ export async function makeT2V(req = {}, ctx = {}) {
       seed: req?.seed,
       steps: req?.steps ?? cfg.steps,
       cfg: cfg.cfg,
+      shift: cfg.shift,
+      sampler: cfg.sampler,
+      scheduler: cfg.scheduler,
       models: cfg.models,
-      prefix: cfg.prefix ?? 'wan22_t2v',
+      prefix: imageName ? 'wan22_i2v' : 'wan22_t2v',
     })
   } catch (err) {
     return { ok: false, code: 'error', error: String(err?.message ?? err) }
   }
 
-  // 3 跑
-  const client = createClient({ baseUrl })
+  // 4 跑
   const timeoutMs = Number(req?.timeoutMs) || Number(cfg.timeoutMs) || VIDEO_DEFAULTS.timeoutMs
   const started = Date.now()
   const r = await client.run({ workflow, timeoutMs, onProgress: req?.onProgress })
@@ -248,7 +320,7 @@ export async function makeT2V(req = {}, ctx = {}) {
     return { ok: false, code: r?.code || 'error', error: explainError(r?.error ?? '生成失败'), promptId: r?.promptId }
   }
 
-  // 4 落盘
+  // 5 落盘
   const file = pickVideoFile(r.data?.files)
   if (!file) return { ok: false, code: 'empty', error: '任务跑完但没有视频文件（模板最后一段要接视频保存节点）', promptId: r.data?.promptId }
   const got = await client.fetchFile(file)
@@ -258,7 +330,8 @@ export async function makeT2V(req = {}, ctx = {}) {
   await mkdir(outDir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const ext = (path.extname(file.filename) || '.mp4').toLowerCase()
-  const dest = path.join(outDir, `${stamp}-t2v${ext}`)
+  const mode = imageName ? 'i2v' : 't2v'
+  const dest = path.join(outDir, `${stamp}-${mode}${ext}`)
   await writeFile(dest, got.data.bytes)
   let size = 0
   try {
@@ -272,6 +345,8 @@ export async function makeT2V(req = {}, ctx = {}) {
       bytes: size,
       promptId: r.data?.promptId,
       ms: Date.now() - started,
+      mode,
+      sourceImage: imageName || null,
       seconds: Number(req?.seconds ?? cfg.seconds),
       fps: Number(req?.fps ?? cfg.fps),
       width: Math.round(Number(req?.width ?? cfg.width)),
@@ -279,6 +354,9 @@ export async function makeT2V(req = {}, ctx = {}) {
     },
   }
 }
+
+/** 兼容老调用（= 文生视频） */
+export const makeT2V = makeVideo
 
 /* ---------------- 单测（不连真 ComfyUI） ---------------- */
 
@@ -318,6 +396,23 @@ export function selfTest() {
   push('能装出可提交的工作流', wf?.[10]?.inputs?.width === 832 && wf?.[13]?.inputs?.frame_rate === 16, err)
   push('残留占位符会被拒', (() => { try { buildT2VWorkflow({ template: '{"x":"{{nope}}"}', prompt: 'p' }); return false } catch { return true } })())
   push('坏 JSON 会被拒并提示 API 格式', (() => { try { buildT2VWorkflow({ template: '{oops', prompt: 'p' }); return false } catch (e) { return /API 格式/.test(String(e?.message ?? e)) } })())
+
+  // 首帧：给图就接上 LoadImage，不给图就连节点带 start_image 一起摘掉
+  const tplI2V = JSON.stringify({
+    9: { class_type: 'LoadImage', inputs: { image: '{{image}}' } },
+    10: { class_type: 'WanImageToVideo', inputs: { width: '{{width}}', start_image: ['9', 0] } },
+  })
+  const withImage = buildVideoWorkflow({ template: tplI2V, prompt: 'p', image: 'frame.png', width: 480, height: 832 })
+  push('给首帧：LoadImage 写进文件名', withImage?.[9]?.inputs?.image === 'frame.png', JSON.stringify(withImage?.[9]))
+  push('给首帧：WanImageToVideo 保留 start_image', Array.isArray(withImage?.[10]?.inputs?.start_image), JSON.stringify(withImage?.[10]?.inputs))
+  const withoutImage = buildVideoWorkflow({ template: tplI2V, prompt: 'p', image: null })
+  push('不给首帧：LoadImage 节点被摘掉', !withoutImage?.[9], JSON.stringify(Object.keys(withoutImage ?? {})))
+  push('不给首帧：start_image 也摘掉', !withoutImage?.[10]?.inputs?.start_image, JSON.stringify(withoutImage?.[10]?.inputs))
+
+  // 尺寸：视频默认横屏，主人说了才转
+  push('尺寸：说了竖屏 → 480×832', pickSizeFromText('竖屏，女孩回头').width === 480 && pickSizeFromText('竖屏，女孩回头').height === 832)
+  push('尺寸：没说就默认横屏 832×480', pickSizeFromText('海边日落').width === 832 && pickSizeFromText('海边日落').height === 480)
+  push('尺寸：说了方图 → 640×640', pickSizeFromText('方图').width === 640 && pickSizeFromText('方图').height === 640)
 
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

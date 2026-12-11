@@ -69,7 +69,7 @@ export async function dashboardSummary(opts = {}) {
   const auditMod = await import('./infra/audit.js').catch(() => null)
   const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, video, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     // 不带 scope 时 stats() 返回全库聚合（scopes/total/active）——面板记忆卡要一直有数，
@@ -87,6 +87,8 @@ export async function dashboardSummary(opts = {}) {
     safe('voice', () => voiceCard(), null),
     // 通道：配置 + 传输状态 + 适配器能力（适配器由 bootstrap 注册进 registry）
     safe('channel', () => channelCard({ cfg, auditMod }), null),
+    // 视频：只报配置面（开没开、用的哪套底模、落哪），不主动去 ping ComfyUI
+    safe('video', () => videoCard({ cfg }), null),
     // tick 表：面板要看清「哪几个定时任务真的挂着、上次几点跑的」
     safe('ticks', () => {
       const t = schedMod?.listTicks?.()
@@ -350,6 +352,7 @@ export async function dashboardSummary(opts = {}) {
     draw,
     voice,
     channel,
+    video,
     llm: llmCardRes,
     ticks,
     // 「她怎么想」：最近三次思考的永久摘要（没有 gist 的短思考不入 index）
@@ -370,7 +373,7 @@ export async function dashboardSummary(opts = {}) {
           .map((l) => ({ at: l.at, event: l.event, eventClass: l.eventClass }))
       : null,
     // 哪些项取不到：面板据此显示「取不到」，而不是把 null 当 0
-    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think]
+    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, video, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think]
       .filter((x) => x && typeof x === 'object' && x.__error)
       .map((x) => x.__error),
     // 数据来源标注，让面板知道自己拿到的是真数据还是降级结果
@@ -385,6 +388,7 @@ export async function dashboardSummary(opts = {}) {
       voice: voice != null && !voice.__error,
       channel: channel != null && !channel.__error,
       llm: llmCardRes != null && !llmCardRes.__error,
+      video: video != null && !video.__error,
       ticks: Array.isArray(ticks),
     },
   }
@@ -437,6 +441,29 @@ async function drawCard({ cfg, at }) {
     maxPending: pickNum(qcfg.maxPending ?? defaults.maxPending, null),
     // 同时最多几组 LoRA
     loras: Number(cfg?.draw?.loras?.max) || null,
+    ok: true,
+  }
+}
+
+/**
+ * 视频卡：只摊配置面，不 ping ComfyUI。
+ * 面板「功能状态」要一条灯：开没开、底模三件套填没填、落哪。
+ * 真跑通不通由 #视频 自己回话（会带 ComfyUI 的原始错误）。
+ */
+function videoCard({ cfg }) {
+  const v = cfg?.video ?? {}
+  const models = v.models ?? {}
+  return {
+    enabled: v.enabled !== false,
+    unetHigh: String(models.unetHigh ?? ''),
+    unetLow: String(models.unetLow ?? ''),
+    clip: String(models.clip ?? ''),
+    vae: String(models.vae ?? ''),
+    seconds: Number.isFinite(Number(v.seconds)) ? Number(v.seconds) : null,
+    steps: Number.isFinite(Number(v.steps)) ? Number(v.steps) : null,
+    width: Number.isFinite(Number(v.width)) ? Number(v.width) : null,
+    height: Number.isFinite(Number(v.height)) ? Number(v.height) : null,
+    outDir: v.outDir ? String(v.outDir) : null,
     ok: true,
   }
 }

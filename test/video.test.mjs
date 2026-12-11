@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +35,12 @@ function startFakeComfy({ submitMode = 'ok', videoBytes = Buffer.from('FAKE-MP4-
       })
       return
     }
+    if (u.pathname === '/upload/image' && req.method === 'POST') {
+      // 首帧上传：把 body 吞掉，回一个 ComfyUI 风格的名字
+      req.on('data', () => {})
+      req.on('end', () => send(200, { name: 'frame_upload.png', subfolder: '', type: 'input' }))
+      return
+    }
     if (u.pathname === '/history/p1') {
       return send(200, {
         p1: {
@@ -58,18 +64,28 @@ function startFakeComfy({ submitMode = 'ok', videoBytes = Buffer.from('FAKE-MP4-
 }
 
 test('自带模板能装成可提交的工作流（含引号/换行的提示词不破 JSON）', async () => {
-  const template = await readFile(TEMPLATE, 'utf8')
+  const template = await readFile(path.join(PKG_ROOT, 'assets', 'workflows', 'wan22_i2v_a14b_gguf.json'), 'utf8')
   const prompt = '一个女孩在海边回头\n"裙摆"扬起，慢镜头 push in'
-  const wf = video.buildT2VWorkflow({ template, prompt, negative: 'lowres', seconds: 5, fps: 16, width: 832, height: 480, steps: 20 })
+  const wf = video.buildVideoWorkflow({ template, prompt, negative: 'lowres', image: 'frame.png', seconds: 5, fps: 16, width: 832, height: 480, steps: 20 })
   assert.equal(wf['5'].inputs.text, prompt)
   assert.equal(wf['6'].inputs.text, 'lowres')
-  assert.equal(wf['9'].inputs.length, 81, '16fps × 5s 要补成 4n+1 = 81 帧')
-  assert.equal(wf['10'].inputs.end_at_step, 10)
-  assert.equal(wf['11'].inputs.start_at_step, 10)
-  assert.equal(wf['13'].inputs.frame_rate, 16)
-  assert.equal(wf['13'].inputs.format, 'video/h264-mp4')
-  assert.ok(wf['1'].inputs.unet_name.includes('t2v_high_noise'), '默认用 A14B 高噪分片')
+  assert.equal(wf['9'].inputs.image, 'frame.png', '首帧文件名进 LoadImage')
+  assert.equal(wf['10'].inputs.length, 81, '16fps × 5s 要补成 4n+1 = 81 帧')
+  assert.deepEqual(wf['10'].inputs.start_image, ['9', 0], 'WanImageToVideo 接首帧')
+  assert.equal(wf['11'].inputs.end_at_step, 10)
+  assert.equal(wf['12'].inputs.start_at_step, 10)
+  assert.deepEqual(wf['11'].inputs.latent_image, ['10', 2], '首段采样的 latent 从 WanImageToVideo 的 2 号口出（不是 0 号 conditioning）')
+  assert.deepEqual(wf['12'].inputs.latent_image, ['11', 0], '第二段接第一段的输出')
+  assert.equal(wf['14'].inputs.frame_rate, 16)
+  assert.equal(wf['14'].inputs.format, 'video/h264-mp4')
+  assert.ok(wf['1'].inputs.unet_name.includes('Wan2_2-I2V-A14B-NSFW_fast_move-HIGH'), '默认用主人机器上的 GGUF 高噪分片')
   assert.equal(video.leftoverPlaceholders(JSON.stringify(wf)).length, 0)
+
+  // 不给首帧：LoadImage 节点与 start_image 一起摘掉，剩下 13 个节点
+  const t2v = video.buildT2VWorkflow({ template, prompt: '海边日落', negative: '', seconds: 5, fps: 16, width: 832, height: 480 })
+  assert.equal(t2v['9'], undefined)
+  assert.equal(t2v['10'].inputs.start_image, undefined)
+  assert.equal(Object.keys(t2v).length, 13)
 })
 
 test('假 ComfyUI 上跑通全链路并落盘', async () => {
@@ -104,6 +120,40 @@ test('模型名不对时把 ComfyUI 报错翻成「改 config.video.models」', 
     server.close()
     await rm(outDir, { recursive: true, force: true })
   }
+})
+
+test('首帧图存在就上传并以图生视频落盘（i2v）', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'dsh-video-i2v-'))
+  const imgDir = await mkdtemp(path.join(tmpdir(), 'dsh-video-img-'))
+  const img = path.join(imgDir, 'start.png')
+  await writeFile(img, Buffer.from('PNG'))
+  const { server, seen, baseUrl } = await startFakeComfy()
+  try {
+    const r = await video.makeVideo(
+      { prompt: '她回头，头发被风扬起', image: img, seconds: 3, width: 480, height: 832 },
+      { videoCfg: { enabled: true, serviceUrl: baseUrl, outDir } },
+    )
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.data.mode, 'i2v')
+    assert.match(r.data.path, /i2v\.mp4$/)
+    assert.equal(seen.submitted.prompt['9'].inputs.image, 'frame_upload.png', 'LoadImage 用上传后的名字')
+    assert.deepEqual(seen.submitted.prompt['10'].inputs.start_image, ['9', 0])
+    assert.equal(seen.submitted.prompt['10'].inputs.width, 480)
+    assert.equal(seen.submitted.prompt['10'].inputs.length, 49, '16fps × 3s 补成 4n+1 = 49 帧')
+  } finally {
+    server.close()
+    await rm(outDir, { recursive: true, force: true })
+    await rm(imgDir, { recursive: true, force: true })
+  }
+})
+
+test('首帧图不存在：不动 ComfyUI，直接说清楚', async () => {
+  const r = await video.makeVideo(
+    { prompt: 'x', image: path.join(tmpdir(), 'no-such-frame-xyz.png') },
+    { videoCfg: { enabled: true, serviceUrl: 'http://127.0.0.1:1' } },
+  )
+  assert.equal(r.ok, false)
+  assert.match(String(r.error), /首帧图不存在/)
 })
 
 test('没给 prompt / 没配地址都不发请求', async () => {

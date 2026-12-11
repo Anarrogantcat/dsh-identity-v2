@@ -156,7 +156,9 @@ export function wantsOwnFace(text) {
   const s = String(text ?? '')
   // 自拍类：明确说"我的照片/自拍"时不算角色库，留给描述/参考图
   if (/我的?(照片|自拍|长相|脸)/.test(s)) return false
-  return /(画我|画我自己|我本人|把我画进|画一下我|画我的?角色|画我的?人物|画我的?(女主|男主|主角|人设)|画我的小说)/.test(s)
+  // 「画我家猫 / 画我说的话 / 画我的猫」里的「我」是修饰语，不是要画自己
+  const OWN_FACE = /(画我(?!家|说|们|身边|的?(?:猫|狗|宠物|电脑|手机|房间|书|床|衣服|鞋|手|脚|嘴|眼睛|脸模))|画我自己|我本人|把我画进|画一下我|画我的?角色|画我的?人物|画我的?(女主|男主|主角|人设)|画我的小说)/
+  return OWN_FACE.test(s)
 }
 
 /**
@@ -291,7 +293,8 @@ export function branchFromText(text) {
   // 显存/省资源：只在不是动漫时切 nvfp4 底模（动漫有自己那套快档）
   if (!anime && /(nvfp4|显存小|省显存|低显存|小显存)/i.test(s)) return 'fastNvfp4'
   // 深度/构图控制：吃一张图（draw() 里没图会明确要图，不会静默换分支）
-  if (/(深度|景深|深度图|姿态参考|构图控制)/i.test(s)) return 'depth'
+  // 只认「明确要深度控制」的说法 —— 「浅景深/85mm 大光圈」是摄影词，不是要传深度图（2026-12-11 主人实测误触发）
+  if (/(深度图|深度控制|深度信息|深度辅助|depth\s*map|姿态参考|姿势参考|构图控制)/i.test(s)) return 'depth'
   if (anime) return quick ? 'animeFast' : 'anime'
   if (duo) return fine ? 'duoFine' : 'duo'
   if (/(分镜|文字场景|场景图|镜头脚本)/i.test(s)) return 'scene'
@@ -399,7 +402,7 @@ export function singleSubjectOf(text = '') {
  * 写了任何服饰词就不插手（用户要什么穿什么）。
  */
 const CLOTH_RE =
-  /(衣|裙|裤|外套|夹克|衬衫|制服|旗袍|风衣|卫衣|T恤|毛衣|西服|西装|短裤|长裤|牛仔|背心|吊带|内衣|胸衣|泳装|比基尼|丝袜|袜|鞋|靴|帽|围巾|披风|斗篷|盔甲|护甲|战甲|古装|汉服|和服|JK|Dress)/i
+  /(衣|裙|裤|外套|夹克|衬衫|制服|旗袍|风衣|卫衣|T恤|毛衣|西服|西装|短裤|长裤|牛仔|背心|吊带|内衣|胸衣|泳装|比基尼|丝袜|袜|鞋|靴|帽|围巾|披风|斗篷|盔甲|护甲|战甲|古装|汉服|和服|JK|Dress|装|露背|露肩|深V|开衩|开叉|V领|抹胸)/i
 // 2026-12-10 22:5x 主人问「自动加服饰会不会影响 NSFW」：之前只认「有衣服词」，没认「明确裸体」，
 // 裸体/情趣类请求会被自动套上针织衫。这里把显式 NSFW/裸体说法也当「用户已表态」，一律不补衣服。
 const NSFW_SKIP_RE =
@@ -604,7 +607,9 @@ function sized(ratio, longEdge, why, step = 32) {
  *   3 竖屏/横屏这类量词（先判竖，再判横：「手机壁纸」别被「壁纸」带成横图）
  *   4 构图词（特写 > 方图 > 人像），最后默认竖图
  */
-const LANDSCAPE_WORDS = ['风景', '全景', '横', '场景', '宽屏', '壁纸', '桌面', '显示器', '横版', '横幅', '海报', 'landscape', 'wallpaper', 'desktop', 'banner', 'cityscape', 'background', 'wide']
+// 「横屏/横图」是量词（跟竖屏对称），2026-12-11 自检「横屏 特写」露过：只认「横版」不认「横屏」，
+// 被「特写」压成 3:4。裸「横」已移除（「横穿马路」会误判），横屏只认这两个词。
+const LANDSCAPE_WORDS = ['风景', '全景', '场景', '宽屏', '壁纸', '桌面', '显示器', '横版', '横幅', '横屏', '横图', '海报', 'landscape', 'wallpaper', 'desktop', 'banner', 'cityscape', 'background', 'wide']
 const VERTICAL_WORDS = ['竖屏', '竖版', '竖图', '手机壁纸', '手机屏幕', '书封', '封面竖']
 const SQUARE_WORDS = ['头像', '方图', '正方形', 'avatar', 'icon']
 const PORTRAIT_WORDS = ['立绘', '全身', '半身', '人像', 'portrait', '全身像']
@@ -1965,7 +1970,7 @@ export async function draw(input = {}) {
       // 带图默认走参考图；说「改成…画风 / 图生图 / 转风格」这类要求保留构图的重画走 img2img。
       const wantsImg2Img = /图生图|img2img|画风|风格|转成|改成|换成/i.test(String(input.text ?? ''))
       // 深度控制也是「吃一张图」的出口：说深度/景深/构图控制就交给 depth（模板内部再接 DepthAnythingV2）
-      const wantsDepth = /(深度|景深|深度图|构图控制)/i.test(String(input.text ?? ''))
+      const wantsDepth = /(深度图|深度控制|深度信息|深度辅助|depth\s*map|姿态参考|姿势参考|构图控制)/i.test(String(input.text ?? ''))
       // 姿势控制（2026-12-10）：发一张参考图说「摆这个姿势/照这个动作画」→ pose（模板内部 DWPreprocessor 抠骨架）
       const wantsPose = /(姿势|动作|照着这个姿势|照着这个动作|摆成|摆个|摆这个)/i.test(String(input.text ?? ''))
       const want = input.branch ?? (wantsPose ? 'pose' : wantsDepth ? 'depth' : wantsImg2Img ? 'img2img' : 'reference')

@@ -570,10 +570,12 @@ window.__ModuleLoader__.load({
       const voice = sum?.voice
       const channel = sum?.channel
       const llm = sum?.llm
+      const video = sum?.video
       const chState = channel?.state ?? 'unknown'
       const chOn = chState === 'open' || chState === 'online'
       const llmOn = Boolean(llm && llm.effort) && llm.configured !== false
       const voiceOn = Boolean(voice && voice.engine && voice.silk)
+      const videoOn = Boolean(video && video.enabled && video.unetHigh && video.unetLow)
       const drawOn = Boolean(draw && draw.ok !== false && !draw.__error)
       return h(Card, { title: '功能状态', field: 'features.*', badge: '已接', badgeKind: 'have' },
         h('div', { className: 'idn7-lights' },
@@ -586,6 +588,13 @@ window.__ModuleLoader__.load({
             state: voiceOn ? 'on' : (voice ? 'warn' : 'off'),
             name: '语音',
             why: voiceOn ? `可用 · ${voice?.engine ?? 'engine'}` : voice ? `检查中 · 引擎 ${voice?.engine ? '✓' : '✗'} / silk ${voice?.silk ? '✓' : '✗'}` : '检查中 · 诊断没过',
+          }),
+          h(Light, {
+            state: videoOn ? 'on' : 'off',
+            name: '视频',
+            why: videoOn
+              ? `可用 · ${video?.seconds ?? 5} 秒 ${video?.width ?? 832}×${video?.height ?? 480} · ${video?.steps ?? 4} 步${video?.unetHigh ? '' : '（底模名没填）'}`
+              : (video ? `关 · 设置→视频 里打开` : '检查中 · 取不到视频配置'),
           }),
           h(Light, {
             state: chOn ? 'on' : (chState === 'unknown' ? 'warn' : 'off'),
@@ -919,6 +928,9 @@ window.__ModuleLoader__.load({
       'draw.sampler': '出图参数', 'draw.cfg': '出图参数', 'draw.width': '画布', 'draw.height': '画布',
       'draw.vae': 'VAE / 底模', 'draw.model': '底模', 'draw.engine': '引擎', 'draw.maxTokens': '提示词',
       'draw.timeout': '超时', 'draw.single': '单人','draw.custom': '自定义',
+      'video.models': '底模 / 编码器', 'video.width': '画布', 'video.height': '画布',
+      'video.seconds': '时长与帧率', 'video.fps': '时长与帧率', 'video.steps': '采样',
+      'video.cfg': '采样', 'video.timeoutMs': '超时', 'video.outDir': '落盘',
       prompt: '提示词', memory: '记忆', voice: '语音', persona: '人设', tool: '工具',
       web: '联网', state: '状态', comfyui: 'ComfyUI', llm: '模型通道', onebot: 'QQ',
       story: '经历', security: '安全', send: '发送', reasoning: '推理', panel: '面板',
@@ -948,6 +960,7 @@ window.__ModuleLoader__.load({
       { key: 'memory', label: '记忆' },
       { key: 'persona', label: '人设' },
       { key: 'draw', label: '画图' },
+      { key: 'video', label: '视频' },
       { key: 'skills', label: '技能' },
       { key: 'voice', label: '语音' },
       { key: 'channel', label: '通道' },

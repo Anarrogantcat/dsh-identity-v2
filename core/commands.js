@@ -55,6 +55,9 @@ export const COMMANDS = Object.freeze([
   { name: '底模', alias: ['model'], usage: '#底模｜#底模 jib ｜#底模 redmix', desc: '看/切底模（MOSS: dirty/sft/base/miao/jib/yogi；K2: redmix）' },
   { name: '引擎', alias: ['engine'], usage: '#引擎 moss｜#引擎 k2', desc: '切换生图引擎（也可以一次请求里说「用 MOSS 画」）' },
 
+  // ---- 视频（2026-12-11：文生视频 / 图生视频，Wan 2.2 I2V GGUF 引擎）----
+  { name: '视频', alias: ['video', '出视频', '生成视频'], usage: '#视频 <描述>｜带图发「#视频 让她眨眼」= 图生视频', desc: '文生视频/图生视频：默认 5 秒横屏，约 3 分钟' },
+
   // ---- 语音 ----
   { name: '语音', alias: ['voice'], usage: '#语音 <内容>', desc: '把一句话用语音发出来' },
   { name: '说话', alias: ['say'], usage: '#说话 <内容>', desc: '同上，别名' },
@@ -135,6 +138,9 @@ const HELP_CARDS = Object.freeze({
   '张数': 'draw-help.png',
   '去噪': 'draw-help.png',
   '负面': 'draw-help.png',
+  '视频': 'video-help.png',
+  'video': 'video-help.png',
+  '出视频': 'video-help.png',
 })
 
 function helpCard(topic = '') {
@@ -266,7 +272,14 @@ export async function dispatch(req = {}) {
       return runMemory(p.name, p.args, req)
 
     // ---- 人格 / 情绪 / 承诺 ----
-    case '人设':
+    case '人设': {
+      // 「#人设 列表 / #人设 list」历史上有群友当 #角色 列表 用（2026-12-11 主人实测：
+      // 带参数时 persona 把「列表」吞了，什么也没回）。这类写法转去角色卡列表。
+      if (/^(列表|清单|list|全部|所有)$/i.test(String(args ?? '').trim())) {
+        return runCapability('角色', '列表', req)
+      }
+      return runPersona(p.name, p.args, req)
+    }
     case '心情':
     case '承诺':
     case '兑现':
@@ -311,12 +324,12 @@ export async function dispatch(req = {}) {
     // ---- 生图帮助：出一张图卡（旧插件行为；token 0，不走模型）----
     case '好图':
     case '不像': {
-      const note = String(args ?? '').trim()
-      const r = await markLastRating(name === '好图' ? 'up' : 'down', note)
+      const note = String(p.args ?? '').trim()
+      const r = await markLastRating(p.name === '好图' ? 'up' : 'down', note)
       if (!r.ok) return { text: r.error ?? '没记上。' }
       return {
         text:
-          name === '好图'
+          p.name === '好图'
             ? '记住了，这句算好图：「' + r.text + '」'
             : '记下了，这句算不像：「' + r.text + '」' + (note ? '（' + note + '）' : ''),
       }
@@ -332,6 +345,16 @@ export async function dispatch(req = {}) {
         say: '',
         media: [{ type: 'image', path: png, name: '生图帮助.png' }],
       }
+    }
+
+    // ---- 视频：文生视频 / 图生视频（带图 = 首帧）----
+    case '视频': {
+      const arg = String(p.args ?? '').trim()
+      if (/^(帮助|help|教程|用法|怎么用)$/i.test(arg)) {
+        const card = helpCard('视频')
+        if (card) return { handled: true, ok: true, say: '', media: [card] }
+      }
+      return runCapability(p.name, p.args, req)
     }
 
     // ---- LoRA 清单 / 叠加 ----
