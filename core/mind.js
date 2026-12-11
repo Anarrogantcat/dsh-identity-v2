@@ -65,7 +65,7 @@ import * as reply from './reply.js'
 import * as voice from './voice.js'
 import * as commands from './commands.js'
 import * as vitality from './vitality.js'
-import { isDrawRequest, lockIntent } from './intent.js'
+import { isDrawRequest, isEditAsk, lockIntent } from './intent.js'
 import { pickIdea } from './drawIdeas.js'
 import { authorPrompts } from './drawDirector.js'
 import { topExamples, topNegatives } from './drawExperience.js'
@@ -1151,7 +1151,13 @@ async function handleInner(raw, opts = {}) {
       return { ok: true, data: none.ok ? none.data : null }
     }
 
-    const d = isDrawRequest(ev.text)
+    const asked = isDrawRequest(ev.text)
+    // 2026-12-11 22:0x 主人真机实测：群里自带图发「编辑/修图，把衣服换成…」被判成聊天，
+    //   云端没额度时本机接话，答成一长段自述。带图 + 编辑类词直接算画图（走编辑分支）。
+    const hasImg = Array.isArray(ev.media) && ev.media.length > 0
+    const d = hasImg && !asked.data.draw && isEditAsk(ev.text)
+      ? { ok: true, data: { draw: true, reason: '带图编辑请求', target: 'none' } }
+      : asked
     if (d.data.draw && allowDraw) {
       // 2026-12-10（主人要「她想主题、数量、风格」）：没写尺寸/档位（spec）就由她补全。
       //   只说了张数/风格 → 主体+场景+光线+尺寸全都她自己挑；

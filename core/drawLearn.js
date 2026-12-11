@@ -113,7 +113,7 @@ export async function authorRules({ experiences = [], negatives = [], gen = gene
     .filter(Boolean)
     .join('\n')
   try {
-    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, timeoutMs, maxTokens: 2000 })
+    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, purpose: 'draw', timeoutMs, maxTokens: 2000 })
     if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
     // llm.generate 返回的是信封 {ok, data:{text}}；老写法只读 res.text，
     // 于是「模型明明回了」也报「不是 JSON 数组」——本机兜底接上后这条才暴露。

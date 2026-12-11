@@ -77,7 +77,12 @@ export async function generate(req = {}) {
   if (first.ok || req.__local) return first
   const cfg = req.cfg ?? (await loadConfig())
   const local = cfg?.llm?.local ?? {}
+  // 2026-12-11 22:1x 主人：「改成两个开关，聊天一个、画图相关一个」。
+  // 画图相关的调用点带 purpose:'draw'（导演/学习/自检），其余算聊天。
+  // 必须显式打开才兜底（enabled !== true 就不兜）：没配 local 的测试/环境不会被本机接管
   if (local.enabled !== true) return first
+  const purpose = String(req.purpose ?? 'chat') === 'draw' ? 'draw' : 'chat'
+  if (purpose === 'draw' ? local.drawEnabled === false : local.chatEnabled === false) return first
   const retryable = ['quota', 'timeout', 'error', 'auth', 'empty', 'not_configured']
   if (!retryable.includes(String(first.code))) return first
   // 显式传 transport 的调用点同样允许兜底：只有 __local 标记防递归，
@@ -451,6 +456,20 @@ export function selfTest() {
       const counting = { async chat() { primaryCalls += 1; return { ok: false, code: 'timeout', error: '超时' } } }
       const r = await generate({ user: '在吗', cfg: localCfg, transport: counting, localTransport: { async chat() { return { ok: false, code: 'error', error: '本机超时' } } } })
       cases.push({ name: '兜底只换一次（不来回递归）', pass: r.ok === false && primaryCalls === 1, got: String(primaryCalls) })
+    }
+
+    // 两个开关（2026-12-11 22:1x 主人要求：聊天一个、画图相关一个）
+    {
+      const cfg = { llm: { local: { enabled: true, chatEnabled: false, drawEnabled: true, model: 'gemma-test' } } }
+      const chat = await generate({ user: '在吗', cfg, transport: quota, localTransport: localOk })
+      const draw = await generate({ user: '写提示词', cfg, transport: quota, localTransport: localOk, purpose: 'draw' })
+      cases.push({ name: '聊天开关关掉：聊天不兜底、画图仍兜底', pass: chat.ok === false && chat.code === 'quota' && draw.ok === true, got: `${chat.code}/${draw.ok}` })
+    }
+    {
+      const cfg = { llm: { local: { enabled: true, chatEnabled: true, drawEnabled: false, model: 'gemma-test' } } }
+      const chat = await generate({ user: '在吗', cfg, transport: quota, localTransport: localOk })
+      const draw = await generate({ user: '写提示词', cfg, transport: quota, localTransport: localOk, purpose: 'draw' })
+      cases.push({ name: '画图开关关掉：聊天兜底、画图不兜底', pass: chat.ok === true && draw.ok === false && draw.code === 'quota', got: `${chat.ok}/${draw.code}` })
     }
 
     return { ok: cases.every((c) => c.pass), cases }

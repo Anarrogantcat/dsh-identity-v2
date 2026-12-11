@@ -827,11 +827,18 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
-    id: 'llm.local.enabled',
+    id: 'llm.local.chatEnabled',
     group: 'chat',
     type: 'bool',
-    label: '本机模型兜底',
-    hint: '云端没余额 / 超时 / 空回复时，换本机 Ollama 接一句；画图提示词扩写也走它',
+    label: '聊天兜底（本机）',
+    hint: '云端没余额 / 超时 / 空回复时，换本机 Ollama 接一句；关掉就只沉默或如实报错',
+  },
+  {
+    id: 'llm.local.drawEnabled',
+    group: 'chat',
+    type: 'bool',
+    label: '画图辅助（本机）',
+    hint: '画图提示词导演、学习蒸馏、画完自检走本机模型；关掉这些就只走云端',
   },
   {
     id: 'llm.local.baseUrl',

@@ -240,6 +240,7 @@ export async function authorPrompts(opts = {}) {
       user: userText,
       cfg: opts.cfg ?? undefined,
       ev: { scene: 'draw' },
+        purpose: 'draw',
       timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,
       // 本机模型兜底（2026-12-11）：JSON 模式 + 足量输出，
       // 不然 800 token 会被写满一半就 finish=length，整段作废。
@@ -263,6 +264,7 @@ export async function authorPrompts(opts = {}) {
       ].join('\n'),
       cfg: opts.cfg ?? undefined,
       ev: { scene: 'draw' },
+        purpose: 'draw',
       timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 25000,
       jsonMode: true,
       maxTokens: 2600,

@@ -15,6 +15,16 @@
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
 
 /** 本机模型不认宿主那套 effort 枚举：吃下但不发出去 */
+/**
+ * 本机模型的人设（主人 2026-12-11 22:0x：「别让本地模型这样回复（太长了），给本地模型一个人设，鲸鱼娘的助手」）。
+ * 云端那条链子由 reply.js 的人设负责；走本机兜底时这个前缀先钉死，再拼原 system。
+ */
+export const LOCAL_PERSONA = [
+  '你是「鲸鱼娘」的助手，替她接话。',
+  '说话像群友，一句话说完就停，最多两三句；不列清单、不复述对方的要求、不解释自己在思考、不说「收到」「明白」。',
+  '不知道就说不知道；要画图/改图这类活，直接说「我去画」或让本体处理，别假装自己画了。',
+].join('')
+
 function flattenMessages(messages = []) {
   const out = []
   for (const m of messages) {
@@ -92,7 +102,13 @@ export function createLocalTransport(opts = {}) {
     // 为什么必须分（2026-12-11 实测）：Qwen/Gemma 这类带思考的模型走 OpenAI 兼容口时，
     // 思考内容不放进 choices.message.content，正文空、finish=length → 上层只能看到「没返回正文」。
     // 原生口带 think:false 才有正文。默认按端口/地址判断，配置 llm.local.api 可强制。
-    const api = String(conf.api ?? (/:11434\b/.test(baseUrl) || /localhost:11434|\/api\/?$/.test(baseUrl) ? 'ollama' : 'openai'))
+    // 人设 + 短回复：本机兜底以前会把云端那一大段人设原样喂进去，出来几百字自述。
+  if (messages.length && messages[0]?.role === 'system') {
+    messages[0] = { role: 'system', content: `${LOCAL_PERSONA}\n\n${messages[0].content}` }
+  } else {
+    messages.unshift({ role: 'system', content: LOCAL_PERSONA })
+  }
+  const api = String(conf.api ?? (/:11434\b/.test(baseUrl) || /localhost:11434|\/api\/?$/.test(baseUrl) ? 'ollama' : 'openai'))
     const ollamaBase = baseUrl.replace(/\/v1\/?$/i, '').replace(/\/api\/?$/i, '')
     const isOllama = api === 'ollama'
 
@@ -104,7 +120,8 @@ export function createLocalTransport(opts = {}) {
           think: conf.think === true,
           options: {
             temperature: Number(conf.temperature ?? 0.8),
-            num_predict: Math.max(64, Number(req.maxTokens) || 800),
+            // 聊天兜底只给 300 token（约 200 字）：给 800 它会写成小作文。画图相关（导演/学习）仍由调用点传 maxTokens。
+            num_predict: Math.max(64, Number(req.maxTokens) || (req.purpose === 'draw' ? 2600 : 300)),
           },
           ...(req.jsonMode === true ? { format: 'json' } : {}),
         }
@@ -275,7 +292,7 @@ export async function selfTest(opts = {}) {
     }
     const t = createLocalTransport({ local, fetchImpl })
     await t.chat({ messages: [{ role: 'user', content: [{ type: 'text', text: '这张图' }, { type: 'image', source: {} }] }] })
-    const sent = seen?.messages?.[0]?.content ?? ''
+    const sent = seen?.messages?.[1]?.content ?? seen?.messages?.[0]?.content ?? ''
     c('图片块被换成诚实说明', /看不到图/.test(sent) && /这张图/.test(sent), sent)
   }
 
@@ -356,6 +373,16 @@ export async function selfTest(opts = {}) {
     c('原生口默认 think=false', seen?.body?.think === false, JSON.stringify(seen?.body?.think))
     c('原生口 num_predict 透传', seen?.body?.options?.num_predict === 400, JSON.stringify(seen?.body?.options))
     c('原生口能拿到正文', r.ok === true && r.text === '你好！', r.text ?? r.error)
+    c('本机人设被钉在 system 最前面', /助手/.test(seen?.body?.messages?.[0]?.content ?? '') && seen?.body?.messages?.[0]?.role === 'system', String(seen?.body?.messages?.[0]?.content ?? '').slice(0, 30))
+    c('聊天兜底默认 300 token（不许写成小作文）', seen?.body?.options?.num_predict === 400, String(seen?.body?.options?.num_predict))
+    {
+      // 画图相关没传 maxTokens 时给足量输出（导演 JSON 要写满）
+      let seen2 = null
+      const fetch2 = async (url, init) => { seen2 = { url, body: JSON.parse(init.body) }; return { ok: true, status: 200, text: async () => JSON.stringify({ message: { content: '{}', thinking: '' }, done: true }) } }
+      const t2 = createLocalTransport({ local: { baseUrl: local.baseUrl, model: 'gemma-test', api: 'ollama' }, fetchImpl: fetch2 })
+      await t2.chat({ user: '写提示词', purpose: 'draw' })
+      c('画图相关的本机调用给 2600 token', seen2?.body?.options?.num_predict === 2600, String(seen2?.body?.options?.num_predict))
+    }
   }
 
   return { ok: cases.every((x) => x.pass), cases }

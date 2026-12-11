@@ -88,6 +88,7 @@ export async function judgeDraw(opts = {}) {
   try {
     const res = await gen({
       system: CHECK_SYSTEM,
+    purpose: 'draw',
       user,
       messages: [
         {

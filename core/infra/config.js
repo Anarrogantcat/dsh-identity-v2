@@ -36,6 +36,9 @@ export const DEFAULTS = Object.freeze({
      */
     local: {
       enabled: true,
+      // 主人 2026-12-11 要求：聊天兜底一个开关、画图相关（导演/学习/自检）一个开关
+      chatEnabled: true,
+      drawEnabled: true,
       baseUrl: 'http://127.0.0.1:11434/v1',
       // 本机现有：Gemma-4-E4B-Uncensored（Q6_K，6.25GB）。换模型只改这里。
       model: 'hf.co/HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive:Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q6_K_P.gguf',

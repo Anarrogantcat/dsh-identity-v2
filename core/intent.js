@@ -96,6 +96,16 @@ const NOT_DRAW_PRAISE = /画.{0,3}(得|的)\s*(真|太|很|好|不错|棒|厉害
  * @param {string} text
  * @returns {{ok:boolean, data:{draw:boolean, reason:string, target?:'her'|'user'|'none'}}}
  */
+const EDIT_ASK = /(编辑|修图|改图|换装|把.{0,18}(换成|改成|改为|变成|去掉|删掉|加上|加个|p\s*掉))/i
+
+/**
+ * 带图 + 编辑类词 = 编辑请求（2026-12-11 主人真机踩到：这句以前判成聊天）。
+ * 只判文本，带不带图由调用点决定。
+ */
+export function isEditAsk(text) {
+  return EDIT_ASK.test(String(text ?? ''))
+}
+
 export function isDrawRequest(text) {
   const raw = String(text ?? '').trim()
   if (!raw) return { ok: true, data: { draw: false, reason: '空' } }
