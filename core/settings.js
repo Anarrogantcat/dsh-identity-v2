@@ -737,6 +737,30 @@ export const SCHEMA = Object.freeze([
     hint: '留空 = 跟出图同一个落盘根目录下的 video\\；填了就用这个目录',
     maxLen: 260,
   },
+  {
+    id: 'video.loraEnabled',
+    group: 'video',
+    type: 'bool',
+    label: '动作 LoRA',
+    hint: '描述里说到动作才挂（乳交/口交/深喉/肛交/炮机/丝袜/颜射…）；登记表 assets/comfyui/video-loras.json',
+  },
+  {
+    id: 'video.loraMax',
+    group: 'video',
+    type: 'number',
+    label: '最多挂几个',
+    hint: '一条视频最多同时挂几个动作 LoRA（多了互相压制，默认 2）',
+    min: 0,
+    max: 4,
+    step: 1,
+  },
+  {
+    id: 'video.loraTrigger',
+    group: 'video',
+    type: 'bool',
+    label: '自动补触发词',
+    hint: '把 LoRA 的训练词（civitai 的 trainedWords）自动追加到提示词末尾',
+  },
 
   /* ---------------- 对话 ---------------- */
   {

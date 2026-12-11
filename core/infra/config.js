@@ -610,6 +610,16 @@ export const DEFAULTS = Object.freeze({
     timeoutMs: 900000,
     // 落盘目录（相对包根或绝对）；null = 出图落盘根目录下的 video\
     outDir: null,
+    // 视频动作 LoRA：描述里说到才挂（登记表 assets/comfyui/video-loras.json）
+    loraEnabled: true,
+    loraMax: 2,
+    loraTrigger: true,
+    // 显式钉死（[{file, strength, noise}]）；非空就忽略按词挑
+    loras: [],
+    // 声音默认开（主人 2026-12-11 定的）：说「不要声音/静音」才关
+    audio: {
+      enabled: true,
+    },
   },
 })
 

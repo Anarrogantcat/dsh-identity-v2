@@ -1,0 +1,18 @@
+{
+  "note": "视频动作 LoRA 登记表。keywords 是中文摄入词：描述里说了才挂（不说了就不挂）；trigger 是 civitai 训练词，默认追加到提示词。文件由 scripts/wan-lora-fetch.mjs 下载并追加，手写的请保持同样的字段。",
+  "loras": [
+    {
+      "file": "wan2.2_i2v_highnoise_pov_missionary_v1.0.safetensors",
+      "modelId": 1331682,
+      "name": "Wan 2.2/2.1 POV Missionary",
+      "version": "Wan2.2 I2V Highnoise",
+      "baseModel": "Wan Video 2.2 I2V-A14B",
+      "noise": "high",
+      "keywords": ["骑乘", "传教士", "pov", "missionary"],
+      "trigger": [],
+      "note": "POV 传教士（本机原有）",
+      "sizeMB": 293,
+      "downloadedAt": "2026-12-11 12:00:00"
+    }
+  ]
+}

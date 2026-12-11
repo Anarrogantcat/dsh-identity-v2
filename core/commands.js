@@ -9,6 +9,7 @@
  * 这一层不认识 QQ：只吃 Event，吐一句回复文本。通道层负责发出去。
  */
 import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.js'
+import { viewPacks } from '../capability/promptPacks.js'
 import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
 import { sceneOf } from './event.js'
 import { recallDraw } from './drawRecent.js'
@@ -54,6 +55,7 @@ export const COMMANDS = Object.freeze([
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
   { name: '底模', alias: ['model'], usage: '#底模｜#底模 jib ｜#底模 redmix', desc: '看/切底模（MOSS: dirty/sft/base/miao/jib/yogi；K2: redmix）' },
   { name: '引擎', alias: ['engine'], usage: '#引擎 moss｜#引擎 k2', desc: '切换生图引擎（也可以一次请求里说「用 MOSS 画」）' },
+  { name: '画风', alias: ['风格', 'style', 'styles'], usage: '#画风', desc: '看能说什么画风/风格（说了自动补进提示词）' },
 
   // ---- 视频（2026-12-11：文生视频 / 图生视频，Wan 2.2 I2V GGUF 引擎）----
   { name: '视频', alias: ['video', '出视频', '生成视频'], usage: '#视频 <描述>｜带图发「#视频 让她眨眼」= 图生视频', desc: '文生视频/图生视频：默认 5 秒横屏，约 3 分钟' },
@@ -360,6 +362,27 @@ export async function dispatch(req = {}) {
     // ---- LoRA 清单 / 叠加 ----
     case 'lora':
       return runLora(p.args, req)
+
+    // ---- 画风/风格清单（#画风）：不判断命中，只列「能说什么」 ----
+    case '画风': {
+      const packs = viewPacks(cfg?.draw?.promptPacks ?? []).filter((x) => x.enabled !== false)
+      const GROUP = { comp: '构图', light: '光线', lens: '镜头', mat: '材质', style: '画风', theme: '题材', yusu: '整套画风' }
+      const by = new Map()
+      for (const x of packs) {
+        const g = GROUP[String(x.id).split('-')[0]] ?? '其他'
+        if (!by.has(g)) by.set(g, [])
+        by.get(g).push(x)
+      }
+      const lines = ['能说的画风/风格（说了就自动补进提示词，不用记命令）：']
+      for (const [g, list] of by) {
+        lines.push(`\n【${g}】`)
+        for (const x of list) {
+          lines.push(`${x.name}：${x.keywords.slice(0, 4).join('/')}${x.src === 'user' ? '（自定义）' : ''}`)
+        }
+      }
+      lines.push('\n直接说「日系水彩」「赛博夜景」「水墨风」「雪景」就会命中；想固定某个风格可以让我记住。')
+      return { handled: true, ok: true, say: lines.join('\n') }
+    }
 
     // ---- 引擎 / 底模（只给主人改，问了才给看）----
     case '底模':

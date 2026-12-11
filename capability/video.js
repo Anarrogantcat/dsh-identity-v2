@@ -32,8 +32,11 @@ export const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)
 /** 自带模板（相对包根目录）：I2V-A14B 的 GGUF 版本，图生/文生共用 */
 export const DEFAULT_TEMPLATE = 'assets/workflows/wan22_i2v_a14b_gguf.json'
 
-/** 另一套模板：官方 T2V-A14B 权重（主人以后下了 t2v 权重才用得上） */
+/** 另外一套模板：官方 T2V-A14B 权重（主人以后下了 t2v 权重才用得上）。模板里没有 LoRA 节点 —— 本模块负责按描述「插」进去 */
 export const T2V_TEMPLATE = 'assets/workflows/wan22_t2v_a14b.json'
+
+/** 视频动作 LoRA 登记表（下载脚本 scripts/wan-lora-fetch.mjs 写；文件丢了就当没有） */
+export const LORA_REGISTRY = 'assets/comfyui/video-loras.json'
 
 /** 模型名默认值：主人机器上真实存在的 GGUF（ComfyUI-GGUF 的 UnetLoaderGGUF） */
 export const DEFAULT_MODELS = Object.freeze({
@@ -67,6 +70,12 @@ export const VIDEO_DEFAULTS = Object.freeze({
   timeoutMs: 900_000,
   // 落盘目录（相对包根或绝对）；null = 跟着图片走：<draw.outDir>/video
   outDir: null,
+  // 视频动作 LoRA：按描述命中才挂（登记表 assets/comfyui/video-loras.json）
+  loraEnabled: true,
+  loraMax: 2,
+  loraTrigger: true,
+  // 显式钉死要挂的 LoRA（[{file, strength, noise}]）：填了就忽略「按词挑」
+  loras: [],
   // 声音（MMAudio 44k）：视频跑完再把无声 mp4 过一遍，多花 30–90 秒
   audio: Object.freeze({
     enabled: false,
@@ -228,6 +237,7 @@ export function buildVideoWorkflow(o = {}) {
   } else if (loadId) {
     wf[loadId].inputs = { ...(wf[loadId].inputs ?? {}), image }
   }
+  applyLoras(wf, o.loras)
   return wf
 }
 
@@ -235,6 +245,63 @@ export function buildVideoWorkflow(o = {}) {
 export function buildT2VWorkflow(o = {}) {
   return buildVideoWorkflow({ ...o, image: null })
 }
+
+/**
+ * 按描述挑要挂的视频动作 LoRA：命中关键词才挂（不命中就不挂，宁缺毋滥），最多 max 个。
+ * trigger 是 civitai 上的 trainedWords，默认追加到提示词末尾（它们是英文/触发词，模型吃这个）。
+ */
+export function pickVideoLoras(text = '', opts = {}) {
+  const reg = Array.isArray(opts.registry) ? opts.registry : []
+  const norm = String(text).replace(/\s+/g, '')
+  const hit = []
+  for (const l of reg) {
+    if (!l?.file) continue
+    const kws = (l.keywords ?? []).filter(Boolean)
+    if (!kws.length) continue
+    if (kws.some((k) => norm.includes(String(k).replace(/\s+/g, '')))) hit.push(l)
+  }
+  const max = Math.max(0, Number(opts.max ?? 2))
+  const picked = hit.slice(0, max)
+  const loras = picked.map((l) => ({ file: l.file, strength: Number(l.strength ?? 0.85), noise: 'low' === String(l.noise) ? 'low' : 'high' }))
+  const triggers = opts.appendTrigger === false ? [] : [...new Set(picked.flatMap((l) => (l.trigger ?? []).filter(Boolean)))]
+  return { loras, triggers, matched: picked.map((l) => l.name ?? l.file) }
+}
+
+/**
+ * 把 LoRA 节点插到 UNET 与采样器之间。按节点形状找 UNET（Node 1/2 换了号也能用），
+ * high/low 双噪模型各挂各的：noise=low 的挂低噪那条链，其余挂高噪那条。
+ */
+export function applyLoras(wf, loras = []) {
+  const list = (loras ?? []).filter((x) => x && x.file)
+  if (!list.length || !wf || typeof wf !== 'object') return wf
+  const unetIds = Object.keys(wf).filter((id) => /^(UnetLoaderGGUF|UNETLoader)$/.test(String(wf[id]?.class_type ?? '')))
+  if (!unetIds.length) return wf
+  const isHigh = (id) => /(HIGH|high)/.test(String(wf[id]?.inputs?.unet_name ?? ''))
+  const highId = unetIds.find((id) => isHigh(id)) ?? unetIds[0]
+  const lowId = unetIds.find((id) => id !== highId) ?? highId
+  const pickTarget = (noise) => (noise === 'low' ? lowId : highId)
+  let seq = Math.max(0, ...Object.keys(wf).map((id) => Number(id) || 0)) + 1
+  const tail = new Map() // unetId -> 当前链尾节点 id
+  for (const l of list) {
+    const target = pickTarget(l.noise)
+    const from = tail.get(target) ?? target
+    const id = String(seq++)
+    wf[id] = { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: l.file, strength_model: Number(l.strength ?? 0.85), model: [from, 0] } }
+    tail.set(target, id)
+  }
+  // 引用了被接长那条链的 model 输入，统一改指到链尾
+  for (const id of Object.keys(wf)) {
+    const inputs = wf[id]?.inputs
+    if (!inputs || typeof inputs !== 'object') continue
+    for (const [k, v] of Object.entries(inputs)) {
+      if (!Array.isArray(v) || v.length < 2) continue
+      const src = String(v[0])
+      if (tail.has(src)) inputs[k] = [tail.get(src), v[1]]
+    }
+  }
+  return wf
+}
+
 
 /**
  * 配音工作流：读一段无声 mp4 → MMAudio 按画面生成音轨 → CreateVideo 合并 → SaveVideo。
@@ -360,6 +427,24 @@ export async function makeVideo(req = {}, ctx = {}) {
   if (!baseUrl) return { ok: false, code: 'not_configured', error: '没配 ComfyUI 地址（config.video.serviceUrl 或 config.draw.serviceUrl）' }
 
   const imagePath = String(req?.image ?? '').trim()
+  // 0 动作 LoRA：登记表在盘上就按词挑；挑中的触发词追加到提示词（CJK 描述 + 英文触发词混用是 Wan 的正常用法）
+  let picked = { loras: [], triggers: [], matched: [] }
+  if (cfg.loraEnabled !== false) {
+    const forced = Array.isArray(cfg.loras) ? cfg.loras.filter((x) => x?.file) : []
+    if (forced.length) {
+      picked = { loras: forced.map((x) => ({ file: x.file, strength: Number(x.strength ?? 0.85), noise: x.noise === 'low' ? 'low' : 'high' })), triggers: [], matched: forced.map((x) => x.file) }
+    } else {
+      let registry = []
+      try {
+        const regTxt = await readFile(resolveMaybe(LORA_REGISTRY), 'utf8')
+        registry = JSON.parse(regTxt)?.loras ?? []
+      } catch {
+        registry = [] // 没有登记表就当没 LoRA：不拦视频
+      }
+      picked = pickVideoLoras(prompt, { registry, max: cfg.loraMax, appendTrigger: cfg.loraTrigger !== false })
+    }
+  }
+  const promptFinal = picked.triggers.length ? `${prompt}, ${picked.triggers.join(', ')}` : prompt
   // 1 模板
   const tplPath = resolveMaybe(cfg.workflowPath || DEFAULT_TEMPLATE)
   let template
@@ -392,7 +477,7 @@ export async function makeVideo(req = {}, ctx = {}) {
   try {
     workflow = buildVideoWorkflow({
       template,
-      prompt,
+      prompt: promptFinal,
       negative: req?.negative ?? '',
       image: imageName || null,
       width: req?.width ?? cfg.width,
@@ -406,6 +491,7 @@ export async function makeVideo(req = {}, ctx = {}) {
       sampler: cfg.sampler,
       scheduler: cfg.scheduler,
       models: cfg.models,
+      loras: picked.loras,
       prefix: imageName ? 'wan22_i2v' : 'wan22_t2v',
     })
   } catch (err) {
@@ -475,6 +561,8 @@ export async function makeVideo(req = {}, ctx = {}) {
       ms: Date.now() - started,
       mode,
       sourceImage: imageName || null,
+      loras: picked.matched,
+      loraTriggers: picked.triggers,
       seconds,
       fps,
       width: Math.round(Number(req?.width ?? cfg.width)),
@@ -592,6 +680,29 @@ export function selfTest() {
   push('尺寸：说了竖屏 → 480×832', pickSizeFromText('竖屏，女孩回头').width === 480 && pickSizeFromText('竖屏，女孩回头').height === 832)
   push('尺寸：没说就默认横屏 832×480', pickSizeFromText('海边日落').width === 832 && pickSizeFromText('海边日落').height === 480)
   push('尺寸：说了方图 → 640×640', pickSizeFromText('方图').width === 640 && pickSizeFromText('方图').height === 640)
+
+  // 动作 LoRA：按词挑、双噪分挂、触发词追加、不命中不挂
+  const REG = [
+    { file: 'a_high.safetensors', name: '吐息', noise: 'high', keywords: ['口交', 'blowjob'], trigger: ['blowjob'] },
+    { file: 'b_low.safetensors', name: '灌胀', noise: 'low', keywords: ['灌胀', 'cumflation'], trigger: [] },
+  ]
+  const picked = pickVideoLoras('深一点的口交，然后灌胀', { registry: REG, max: 2 })
+  push('LoRA：按词挑中两个（中英词都认）', picked.loras.length === 2 && picked.loras[0].file === 'a_high.safetensors' && picked.loras[1].file === 'b_low.safetensors', JSON.stringify(picked.loras))
+  push('LoRA：噪声档各挂各的（high/low）', picked.loras[0].noise === 'high' && picked.loras[1].noise === 'low')
+  push('LoRA：触发词能追加（appendTrigger=false 就不加）', picked.triggers.join(',') === 'blowjob' && pickVideoLoras('口交', { registry: REG, appendTrigger: false }).triggers.length === 0)
+  push('LoRA：没说到就不挂', pickVideoLoras('海边日落', { registry: REG }).loras.length === 0)
+  const tplLora = JSON.stringify({
+    1: { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'HIGH_x.gguf' } },
+    2: { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'LOW_x.gguf' } },
+    7: { class_type: 'ModelSamplingSD3', inputs: { shift: '{{shift}}', model: ['1', 0] } },
+    8: { class_type: 'ModelSamplingSD3', inputs: { shift: '{{shift}}', model: ['2', 0] } },
+  })
+  const lw = buildVideoWorkflow({ template: tplLora, prompt: 'p', loras: picked.loras })
+  const loraNodes = Object.values(lw).filter((n) => n?.class_type === 'LoraLoaderModelOnly')
+  const highNode = Object.entries(lw).find(([, n]) => n?.inputs?.lora_name === 'a_high.safetensors')?.[0]
+  push('LoRA：节点真的插进工作流（两个）', loraNodes.length === 2, JSON.stringify(loraNodes.map((n) => n.inputs.lora_name)))
+  push('LoRA：低噪 LoRA 挂在低噪那条链（UNETLoader2→LoraLoader→ModelSampling）', highNode !== '2' && JSON.stringify(lw?.['8']?.inputs?.model) === JSON.stringify([Object.entries(lw).find(([, n]) => n?.inputs?.lora_name === 'b_low.safetensors')?.[0], 0]), JSON.stringify(lw?.['8']?.inputs?.model))
+  push('LoRA：不给就不动工作流', !Object.values(buildVideoWorkflow({ template: tplLora, prompt: 'p' })).some((n) => n?.class_type === 'LoraLoaderModelOnly'))
 
   return { count: cases.length, ok: cases.every((c) => c.pass), cases }
 }

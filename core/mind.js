@@ -1652,7 +1652,7 @@ async function learnFromUser(ev, at, aboutWho) {
           })
           await impl.people?.remember?.({
             who: owner ? 'owner' : ev.who,
-            display: owner ? ev.who : undefined,
+            display: owner ? ev.who : (ev.senderName ?? undefined),
             what: ev.text,
             howItFelt: '被凶了',
             at,
@@ -1676,7 +1676,7 @@ async function learnFromUser(ev, at, aboutWho) {
           })
           await impl.people?.remember?.({
             who: owner ? 'owner' : ev.who,
-            display: owner ? ev.who : undefined,
+            display: owner ? ev.who : (ev.senderName ?? undefined),
             what: ev.text,
             howItFelt: '被夸了',
             at,
