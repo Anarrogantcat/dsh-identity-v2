@@ -304,7 +304,9 @@ export async function dispatch(req = {}) {
         say: '抽卡不归我管呀——那张卡面是另一个 bot 发的。要图直接说「画 …」，我给你写真图。',
       }
     case '画':
+      return runCapability('画', p.args, req)
     case '画状态':
+      return runCapability('画状态', p.args, req)
     case '清显存':
       return runCapability('清显存', {}, req)
     case '画历史':
