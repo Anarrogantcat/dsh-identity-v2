@@ -67,6 +67,21 @@ export const VIDEO_DEFAULTS = Object.freeze({
   timeoutMs: 900_000,
   // 落盘目录（相对包根或绝对）；null = 跟着图片走：<draw.outDir>/video
   outDir: null,
+  // 声音（MMAudio 44k）：视频跑完再把无声 mp4 过一遍，多花 30–90 秒
+  audio: Object.freeze({
+    enabled: false,
+    // 三个模型都是主人机器上已备好的；文件名变了改这里
+    model: 'mmaudio_large_44k_nsfw_gold_8.5k_final_fp16.safetensors',
+    vae: 'mmaudio_vae_44k_fp16.safetensors',
+    synchformer: 'mmaudio_synchformer_fp16.safetensors',
+    clip: 'apple_DFN5B-CLIP-ViT-H-14-384_fp16.safetensors',
+    // MMAudio 的文本编码器是英文训练的：描述用英文短句，别塞中文
+    prompt: 'natural ambient sound, soft breathing, cloth rustle, quiet room tone, no music',
+    negative: 'music, speech, singing',
+    steps: 25,
+    cfg: 4.5,
+    timeoutMs: 600_000,
+  }),
 })
 
 /* ---------------- 纯函数（可单测） ---------------- */
@@ -221,6 +236,91 @@ export function buildT2VWorkflow(o = {}) {
   return buildVideoWorkflow({ ...o, image: null })
 }
 
+/**
+ * 配音工作流：读一段无声 mp4 → MMAudio 按画面生成音轨 → CreateVideo 合并 → SaveVideo。
+ * 节点号写死在这里（这几个节点是 MMAudio / VHS / ComfyUI 内置的原生节点，自带稳定 id）：
+ *   1 VHS_LoadVideoPath  2 MMAudioModelLoader  3 MMAudioFeatureUtilsLoader
+ *   4 MMAudioSampler     5 CreateVideo         6 SaveVideo
+ */
+export function buildAudioWorkflow(o = {}) {
+  const audio = { ...VIDEO_DEFAULTS.audio, ...(o.audio ?? {}) }
+  const videoPath = String(o.videoPath ?? '')
+  if (!videoPath) throw new Error('配音要一段视频路径')
+  const fps = Math.max(1, Math.round(Number(o.fps) || VIDEO_DEFAULTS.fps))
+  const seconds = Math.max(0.5, Number(o.seconds) || VIDEO_DEFAULTS.seconds)
+  const seed = Math.round(Number(o.seed ?? Math.floor(Math.random() * 1e12)))
+  const prefix = String(o.prefix ?? 'wan22_audio')
+  return {
+    1: {
+      class_type: 'VHS_LoadVideoPath',
+      inputs: {
+        video: videoPath,
+        force_rate: 0,
+        custom_width: 0,
+        custom_height: 0,
+        frame_load_cap: 0,
+        skip_first_frames: 0,
+        select_every_nth: 1,
+      },
+    },
+    // 另一路读同一段视频，但强制 25fps 交给音轨采样器：
+    // MMAudio 的同步特征网格是 25fps（mmaudio nodes.py: _SYNC_FPS = 25），
+    // 拿 16fps 的 49 帧进去会被当成「视频太短」，把 duration 截成 49/25=1.96s ——
+    // 3 秒的片子只有前 2 秒有声音。强制重采样到 25fps 后帧数按秒数补齐，音轨长度才跟画面一致。
+    // 画面本身仍走节点 1 的原始 fps 合成，不受这路影响。
+    7: {
+      class_type: 'VHS_LoadVideoPath',
+      inputs: {
+        video: videoPath,
+        force_rate: 25,
+        custom_width: 0,
+        custom_height: 0,
+        frame_load_cap: 0,
+        skip_first_frames: 0,
+        select_every_nth: 1,
+      },
+    },
+    2: {
+      class_type: 'MMAudioModelLoader',
+      inputs: { mmaudio_model: audio.model, base_precision: 'fp16' },
+    },
+    3: {
+      class_type: 'MMAudioFeatureUtilsLoader',
+      inputs: {
+        vae_model: audio.vae,
+        synchformer_model: audio.synchformer,
+        clip_model: audio.clip,
+        mode: '44k',
+        precision: 'fp16',
+      },
+    },
+    4: {
+      class_type: 'MMAudioSampler',
+      inputs: {
+        mmaudio_model: ['2', 0],
+        feature_utils: ['3', 0],
+        duration: Number(seconds.toFixed(2)),
+        steps: Math.max(1, Math.round(Number(audio.steps) || 25)),
+        cfg: Number(audio.cfg) || 4.5,
+        seed,
+        prompt: String(audio.prompt ?? ''),
+        negative_prompt: String(audio.negative ?? ''),
+        mask_away_clip: false,
+        force_offload: true,
+        images: ['7', 0],
+      },
+    },
+    5: {
+      class_type: 'CreateVideo',
+      inputs: { images: ['1', 0], fps, audio: ['4', 0] },
+    },
+    6: {
+      class_type: 'SaveVideo',
+      inputs: { video: ['5', 0], filename_prefix: prefix, format: 'mp4' },
+    },
+  }
+}
+
 /* ---------------- 主流程 ---------------- */
 
 function expandHome(p) {
@@ -331,28 +431,96 @@ export async function makeVideo(req = {}, ctx = {}) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const ext = (path.extname(file.filename) || '.mp4').toLowerCase()
   const mode = imageName ? 'i2v' : 't2v'
-  const dest = path.join(outDir, `${stamp}-${mode}${ext}`)
-  await writeFile(dest, got.data.bytes)
+  const silentPath = path.join(outDir, `${stamp}-${mode}${ext}`)
+  await writeFile(silentPath, got.data.bytes)
   let size = 0
   try {
-    size = (await stat(dest)).size
+    size = (await stat(silentPath)).size
   } catch { /* 落盘后取不到大小不算失败 */ }
+
+  const seconds = Number(req?.seconds ?? cfg.seconds)
+  const fps = Number(req?.fps ?? cfg.fps)
+
+  // 6 配音（可选）：把刚生成的无声 mp4 再过一遍 MMAudio；失败就保留无声版，不整体失败
+  let outPath = silentPath
+  let audio = null
+  const audioCfg = { ...VIDEO_DEFAULTS.audio, ...(cfg.audio ?? {}), ...(req?.audio ?? {}) }
+  const wantAudio = audioCfg.enabled === true || req?.audio === true
+  if (wantAudio) {
+    const muxed = await muxAudio({
+      client,
+      videoPath: silentPath,
+      seconds,
+      fps,
+      seed: req?.seed,
+      audio: audioCfg,
+      timeoutMs: Number(audioCfg.timeoutMs) || VIDEO_DEFAULTS.audio.timeoutMs,
+      onProgress: req?.onProgress,
+    })
+    if (muxed?.ok) {
+      outPath = muxed.data.path
+      audio = { ok: true, seconds: muxed.data.seconds, bytes: muxed.data.bytes, ms: muxed.data.ms }
+    } else {
+      audio = { ok: false, error: muxed?.error ?? '配音失败' }
+    }
+  }
 
   return {
     ok: true,
     data: {
-      path: dest,
+      path: outPath,
+      silentPath,
       bytes: size,
       promptId: r.data?.promptId,
       ms: Date.now() - started,
       mode,
       sourceImage: imageName || null,
-      seconds: Number(req?.seconds ?? cfg.seconds),
-      fps: Number(req?.fps ?? cfg.fps),
+      seconds,
+      fps,
       width: Math.round(Number(req?.width ?? cfg.width)),
       height: Math.round(Number(req?.height ?? cfg.height)),
+      audio,
     },
   }
+}
+
+/**
+ * 给已有视频配音并合并成一个新 mp4（不动原文件）：<原名>-audio.mp4。
+ * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:object}>}
+ */
+export async function muxAudio(o = {}) {
+  const client = o.client
+  const src = String(o.videoPath ?? '')
+  if (!src) return { ok: false, code: 'not_allowed', error: '没给要配音的视频' }
+  const audioCfg = { ...VIDEO_DEFAULTS.audio, ...(o.audio ?? {}) }
+  const started = Date.now()
+  let workflow
+  try {
+    workflow = buildAudioWorkflow({
+      videoPath: src,
+      seconds: o.seconds,
+      fps: o.fps,
+      seed: o.seed,
+      prefix: 'wan22_audio',
+      audio: audioCfg,
+    })
+  } catch (err) {
+    return { ok: false, code: 'error', error: String(err?.message ?? err) }
+  }
+  const r = await client.run({ workflow, timeoutMs: o.timeoutMs || VIDEO_DEFAULTS.audio.timeoutMs, onProgress: o.onProgress })
+  if (!r?.ok) return { ok: false, code: r?.code || 'error', error: explainError(r?.error ?? '配音失败'), promptId: r?.promptId }
+  const file = pickVideoFile(r.data?.files)
+  if (!file) return { ok: false, code: 'empty', error: '配音任务跑完但没有视频文件' }
+  const got = await client.fetchFile(file)
+  if (!got?.ok) return { ok: false, code: 'error', error: `取配音视频失败：${got?.error ?? '未知'}` }
+  const ext = (path.extname(src) || '.mp4').toLowerCase()
+  const dest = src.replace(new RegExp(`\\${ext}$`, 'i'), `-audio${ext}`)
+  await writeFile(dest, got.data.bytes)
+  let bytes = 0
+  try {
+    bytes = (await stat(dest)).size
+  } catch { /* 取不到大小不算失败 */ }
+  return { ok: true, data: { path: dest, bytes, ms: Date.now() - started, seconds: Number(o.seconds) || 0, promptId: r.data?.promptId } }
 }
 
 /** 兼容老调用（= 文生视频） */
@@ -381,6 +549,17 @@ export function selfTest() {
 
   push('报错翻译：节点缺失给导模板建议', /workflowPath/.test(explainError('unknown node type')))
   push('报错翻译：模型名不对给 models 建议', /config\.video\.models/.test(explainError('value not in list')))
+
+  // 配音工作流：节点齐全、画帧接进采样器、采样器接进合成、最后存 mp4
+  const aw = buildAudioWorkflow({ videoPath: 'C:\\x\\a.mp4', seconds: 5, fps: 16, seed: 7, audio: {} })
+  push('配音：节点号 1..7', [1, 2, 3, 4, 5, 6, 7].every((i) => aw[i]?.class_type), Object.values(aw).map((n) => n.class_type).join(',').slice(0, 60))
+  push('配音：读视频路径对', aw[1].inputs.video === 'C:\\x\\a.mp4')
+  push('配音：采样器吃 25fps 那路视频帧', JSON.stringify(aw[4].inputs.images) === '["7",0]')
+  push('配音：音轨那路强制 25fps（否则 16fps 片子的音轨被截短）', aw[7].inputs.force_rate === 25 && aw[1].inputs.force_rate === 0)
+  push('配音：合成接音轨', JSON.stringify(aw[5].inputs.audio) === '["4",0]')
+  push('配音：存成 mp4', aw[6].inputs.format === 'mp4' && JSON.stringify(aw[6].inputs.video) === '["5",0]')
+  push('配音：默认用已下载的 44k 模型', /mmaudio_large_44k/.test(aw[2].inputs.mmaudio_model) && aw[3].inputs.mode === '44k')
+  push('配音：时长按视频秒数传', aw[4].inputs.duration === 5)
 
   // 真模板能不能装出完整工作流
   const tpl = JSON.stringify({
