@@ -26,12 +26,13 @@
 import os from 'node:os'
 import path from 'node:path'
 import { mkdir, mkdtemp, writeFile, copyFile, stat, rm, readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolveCharacter } from './character.js'
 import { compose, stripCommand } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
-import { createBuilder, qwenBuilder, randomSeed, validateWorkflow } from './workflow.js'
+import { createBuilder, qwenBuilder, qwenEditBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
@@ -206,6 +207,9 @@ export const BRANCH_FILES = Object.freeze({
   // 2026-12-11 主人下好 Qwen-Image 2.1 Turbo 后接入：9 步蒸馏、中文文字/复杂指令/海报专用，
   // 非默认，说「海报/带字/标题/招牌」或显式 qwen 才走（见 branchFromText）。
   qwen: 'assets/comfyui/qwen21_turbo.json',
+  // 2026-12-11 主人要「完美参考原图」：Qwen-Image 2.1 原生编辑（保原图、按指令只改指定部分），
+  // 与重绘型 img2img 不同，像素级改图走这条；必须带图。
+  edit: 'assets/comfyui/qwen21_edit.json',
 })
 
 /**
@@ -286,6 +290,8 @@ export function branchFromText(text) {
   if (/(qwen\s*(-?\s*image)?|千问)/i.test(s) && /(引擎|画|出图|生图|用|走)/.test(s)) return 'qwen'
   // 海报/封面/招牌上的文字：中文标题这类「要写对字」的活归 Qwen-Image 2.1（K2 文字常崩）
   if (/(海报|封面|广告牌|招牌).{0,10}(字|文字|标题)|文字海报|带字|标题字|文字标题|招牌字|中文文字/.test(s)) return 'qwen'
+  // 明确说「编辑/修这张图」：像素级改图走 Qwen-Image 2.1 原生编辑（没图会在 draw() 里明确报「要带原图」）
+  if (/(编辑|修图|改图).{0,6}(这张|这张图|照片|一下)|(改|修)这张图/.test(s)) return 'edit'
   const anime = /(动漫|二次元|anime|轻小说|漫画风|动画片?|卡通|chibi)/i.test(s)
   const duo = /(双人|两个人|两人|情侣)/.test(s)
   const fine = /(精修|高清|两段|细修|高质量)/.test(s)
@@ -334,7 +340,7 @@ export function mossEngine(text, d = {}, input = {}) {
 
 const IMAGE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img'])
 /** 具体做法类分支：比「换引擎」更具体，配置钉了 qwen 也不该被它盖掉 */
-const CONCRETE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img', 'anime', 'animeFast', 'duo', 'duoFine', 'scene', 'fine', 'zimage', 'moss'])
+const CONCRETE_BRANCHES = new Set(['depth', 'pose', 'reference', 'img2img', 'edit', 'anime', 'animeFast', 'duo', 'duoFine', 'scene', 'fine', 'zimage', 'moss'])
 /**
  * 配置/单次把引擎钉成 qwen（Qwen-Image 2.1 Turbo，第三引擎）时，这次该走哪个分支。
  * 为什么要有：面板 `draw.engine` 一直是二选一（krea2/moss），而 draw.js 早就有 qwen 出口
@@ -857,6 +863,22 @@ export async function loadWorkflow(input, cfg) {
         branch,
         source,
         builder: qwenBuilder(clean, {
+          qwenClip: d.qwenClip,
+          filenamePrefix: d.filenamePrefix,
+          negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
+        }),
+      }
+    }
+    // Qwen-Image 2.1 原生编辑：保原图、按指令改指定部分（像素级，不重绘整张）
+    if (branch === 'edit') {
+      if (!input.mediaFile) {
+        return { ok: false, branch, error: '编辑要带图：先把要改的那张图发出来，再说「把外套换成白色连衣裙」这类话' }
+      }
+      return {
+        ok: true,
+        branch,
+        source,
+        builder: qwenEditBuilder(clean, {
           qwenClip: d.qwenClip,
           filenamePrefix: d.filenamePrefix,
           negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
@@ -1416,7 +1438,7 @@ async function drawOnce(input = {}) {
     input.twoStage !== undefined
       ? Boolean(input.twoStage)
       : Boolean(d.twoStage) || TWO_STAGE_RE.test(text)
-  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene', 'zimage', 'qwen'].includes(String(resolved.branch || input.branch || ''))
+  const twoStageBranchOk = !resolved.moss && !['reference', 'img2img', 'double', 'duo', 'duoFine', 'depth', 'scene', 'zimage', 'qwen', 'edit'].includes(String(resolved.branch || input.branch || ''))
   const twoStageAsk = twoStageWanted && twoStageBranchOk && !TWO_STAGE_OFF_RE.test(text)
   let buildCanvas = canvas
   if (twoStageAsk) {
@@ -2068,7 +2090,10 @@ export async function draw(input = {}) {
       const wantsDepth = /(深度图|深度控制|深度信息|深度辅助|depth\s*map|姿态参考|姿势参考|构图控制)/i.test(String(input.text ?? ''))
       // 姿势控制（2026-12-10）：发一张参考图说「摆这个姿势/照这个动作画」→ pose（模板内部 DWPreprocessor 抠骨架）
       const wantsPose = /(姿势|动作|照着这个姿势|照着这个动作|摆成|摆个|摆这个)/i.test(String(input.text ?? ''))
-      const want = input.branch ?? (wantsPose ? 'pose' : wantsDepth ? 'depth' : wantsImg2Img ? 'img2img' : 'reference')
+      // 编辑（像素级改图，2026-12-11）：说「把…换成/去掉/加上…」「编辑这张图」→ Qwen-Image 2.1 原生编辑，
+      // 保原图、只改指定处 —— 这是主人要的「完美参考原图再画一遍」，跟重绘型 img2img 是两回事。
+      const wantsEdit = /(编辑|修图|改图|p\s*图|ps\s*图|局部改|只改|(把|给).{0,14}(换成|改成|改为|变成|换成个|去掉|删掉|加上|加个|调成)|(去掉|删掉|加上|加个|换掉).{0,14}(背景|衣服|外套|头发|脸|帽子|眼镜|shirt|dress|background|hair|face))/i.test(String(input.text ?? ''))
+      const want = input.branch ?? (wantsPose ? 'pose' : wantsDepth ? 'depth' : wantsEdit ? 'edit' : wantsImg2Img ? 'img2img' : 'reference')
       input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, mediaFile: path.join(dir, name), branch: want }
       void audit('draw.media.use', { kind: want, src: img, eventClass: 'decision' })
     } else if (input.media.some((m) => m && m.type === 'image')) {
@@ -2087,6 +2112,16 @@ export async function draw(input = {}) {
       stage: 'input',
       code: 'need_media_depth',
       data: { say: '深度控制要一张图：把参考图一起发来（或者直接发图说「按这个构图/景深画」），我再照着控制。' },
+    }
+  }
+
+  // 编辑（Qwen-Image 2.1 原生编辑）必须带图：没有原图就谈不上「只改这一处」
+  if (String(input.branch ?? '') === 'edit' && !input.mediaFile) {
+    return {
+      ok: false,
+      stage: 'input',
+      code: 'need_media_edit',
+      data: { say: '编辑要带原图：把要改的那张发来，再说「把外套换成白色连衣裙」「去掉背景里那个人」这种话，我按指令只改那一处、其他保持原样。' },
     }
   }
 
@@ -2218,6 +2253,48 @@ export function selfTest() {
       pinnedEngineBranch('krea2', 'qwen') === 'qwen' &&
       pinnedEngineBranch('moss', '') === '',
     got: `${pinnedEngineBranch('qwen', 'anime')}/${pinnedEngineBranch('krea2', 'qwen')}`,
+  })
+
+  // 编辑分支（Qwen-Image 2.1 原生编辑）：模板在盘上、节点全白名单、builder 能注入
+  {
+    const file = branchWorkflowFile({ draw: { branch: 'edit' } })
+    let tpl = null
+    try {
+      tpl = JSON.parse(readFileSync(file.file, 'utf8'))
+    } catch { /* 模板缺失下面会判失败 */ }
+    const v = tpl ? validateWorkflow(tpl) : { ok: false, unknown: [{ id: '?', type: 'missing' }] }
+    cases.push({
+      name: '编辑分支：模板在盘上且节点都登记过',
+      pass: file.ok && file.branch === 'edit' && v.ok === true,
+      got: JSON.stringify({ ok: file.ok, unknown: v.unknown ?? [] }),
+    })
+    let built = null
+    try {
+      const b = qwenEditBuilder(tpl ?? {}, { negative: '模糊', filenamePrefix: 'QWEDIT' })
+      built = b({ prompt: '把外套换成白色连衣裙，其他保持原样', seed: 42, filenamePrefix: 'QWEDIT' })
+    } catch (e) {
+      built = { err: String(e?.message ?? e) }
+    }
+    const enc = built && !built.err ? Object.values(built).find((n) => n?.class_type === 'TextEncodeQwenImage21GH') : null
+    const save = built && !built.err ? Object.values(built).find((n) => n?.class_type === 'SaveImage') : null
+    cases.push({
+      name: '编辑分支：指令进 prompt、参考图挂 image_01、前缀/种子注入',
+      pass:
+        !!enc &&
+        enc.inputs.prompt === '把外套换成白色连衣裙，其他保持原样' &&
+        Number.isFinite(Number(enc.inputs.image_01?.[0])) &&
+        save?.inputs?.filename_prefix === 'QWEDIT' &&
+        Object.values(built).some((n) => n?.class_type === 'RandomNoise' && n.inputs.noise_seed === 42),
+      got: JSON.stringify({ prompt: enc?.inputs?.prompt, image_01: enc?.inputs?.image_01, err: built?.err }),
+    })
+  }
+  cases.push({
+    name: '带图说「把外套换成白色连衣裙」→ 编辑（像素级改图），不是重绘',
+    pass:
+      branchFromText('编辑这张图，把外套换成白色连衣裙') === 'edit' &&
+      branchFromText('把外套换成白色连衣裙') === null &&
+      /编辑|修图|改图/.test('编辑这张图'),
+    got: `${branchFromText('编辑这张图，把外套换成白色连衣裙')}/${branchFromText('把外套换成白色连衣裙')}`,
   })
 
   // 质量指令 → 自动补约束词
@@ -2454,10 +2531,12 @@ export function selfTest() {
     const { loadWorkflow } = await import('./draw.js')
     const loaded = {}
     for (const b of Object.keys(BRANCH_FILES)) {
+      // 编辑分支必须带图（要先把原图传上 ComfyUI），单测没有图 → 由下面「编辑分支」两条专测覆盖
+      if (b === 'edit') continue
       loaded[b] = await loadWorkflow({}, { draw: { branch: b } })
     }
     cases.push({
-      name: '五个内置分支的模板都能加载成构造器',
+      name: '内置分支的模板都能加载成构造器（编辑分支单测见下）',
       pass: Object.values(loaded).every((x) => x.ok === true && typeof x.builder === 'function'),
       got: Object.values(loaded).map((x) => x.error ?? 'ok').join(';'),
     })

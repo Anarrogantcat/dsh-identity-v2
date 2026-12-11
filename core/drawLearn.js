@@ -39,8 +39,13 @@ function normRules(raw, max = MAX_RULES) {
       .map((k) => String(k ?? '').replace(/\s+/g, '').trim().slice(0, 8))
       .filter((k) => k.length >= 1)
       .slice(0, 4)
-    const styleWords = String(item?.styleWords ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
-    if (!name || !keywords.length || styleWords.length < 10) continue
+    // 本机模型常只给 desc（一句话写法），不给 styleWords —— 这时候用 desc 当风格句，
+    // 别因为缺一个字段把整条规则丢掉（2026-12-11 真跑：7 条全被丢 → 「没有可用规则」）。
+    const styleWords = String(item?.styleWords ?? item?.style_words ?? item?.desc ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80)
+    if (!name || !keywords.length || styleWords.length < 6) continue
     const key = keywords[0]
     if (seen.has(key)) continue
     seen.add(key)
@@ -50,13 +55,34 @@ function normRules(raw, max = MAX_RULES) {
   return out
 }
 
-/** 从模型输出里取出 JSON 数组（容忍前后夹字/代码块） */
+/** 从模型输出里取出 JSON 数组（容忍前后夹字/代码块/整段是个对象） */
 export function parseRules(text = '') {
   let s = String(text ?? '').trim()
   s = s.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim()
+  // 本机模型（Ollama）常见：整段先吐一个对象 {rules:[...]} 或单个规则对象 → 先试整段 JSON
+  try {
+    const whole = JSON.parse(s)
+    const arr = Array.isArray(whole)
+      ? whole
+      : [whole?.rules, whole?.packs, whole?.items, whole?.data].find((x) => Array.isArray(x))
+    if (arr) {
+      const rules0 = normRules(arr)
+      if (rules0.length) return { ok: true, data: { rules: rules0 } }
+    }
+  } catch { /* 不是整段 JSON，继续按括号切 */ }
   const a = s.indexOf('[')
   const b = s.lastIndexOf(']')
-  if (a < 0 || b <= a) return { ok: false, error: '不是 JSON 数组' }
+  if (a < 0 || b <= a) {
+    // 最后再试一次：整段是单个对象
+    try {
+      const one = JSON.parse(s)
+      if (one && typeof one === 'object') {
+        const rules1 = normRules([one])
+        if (rules1.length) return { ok: true, data: { rules: rules1 } }
+      }
+    } catch { /* ignore */ }
+    return { ok: false, error: '不是 JSON 数组' }
+  }
   let raw
   try {
     raw = JSON.parse(s.slice(a, b + 1))
@@ -87,9 +113,11 @@ export async function authorRules({ experiences = [], negatives = [], gen = gene
     .filter(Boolean)
     .join('\n')
   try {
-    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, timeoutMs })
+    const res = await gen({ system: SYSTEM, user, ev: { scene: 'draw' }, timeoutMs, maxTokens: 2000 })
     if (!res?.ok) return { ok: false, error: String(res?.error ?? res?.code ?? '模型没回') }
-    const parsed = parseRules(res.text ?? '')
+    // llm.generate 返回的是信封 {ok, data:{text}}；老写法只读 res.text，
+    // 于是「模型明明回了」也报「不是 JSON 数组」——本机兜底接上后这条才暴露。
+    const parsed = parseRules(String(res?.text ?? res?.data?.text ?? ''))
     if (!parsed.ok) return { ok: false, error: parsed.error }
     return { ok: true, data: parsed.data }
   } catch (err) {

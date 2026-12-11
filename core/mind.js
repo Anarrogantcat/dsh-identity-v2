@@ -710,18 +710,23 @@ async function runDraw(ev, opts = {}) {
   // 自检没过时同时记反例（问题清单），下次写词会被提示「别重复这种写法」。
   try {
     const { recordExperience, recordFailure } = await import('./drawExperience.js')
+    // 记「最终用的提示词」而不是原始指令：原来记的是 ev.text，带图时只剩「画 [图片]」，
+    // 学不到任何写法（2026-12-11 从 config.draw.experience 的 28 条里实测出来的）。
+    const recText = String(dFinal.prompt ?? ev.text ?? '').replace(/\s+/g, ' ').trim()
     if (checkInfo && checkInfo.ok === false) {
       void recordFailure({
-        text: ev.text,
+        text: recText,
+        prompt: recText,
         issues: Array.isArray(checkInfo.issues) ? checkInfo.issues.slice(0, 4) : [],
       })
     }
     void recordExperience({
-      text: ev.text,
-      style: opts.style ?? '',
+      text: recText,
+      style: String(opts.style ?? dFinal.branch ?? ''),
       seed: dFinal.seed,
       checked: checkInfo ? (checkInfo.ok ? 'pass' : 'fail') : 'skipped',
       scope: ev.scope,
+      raw: String(ev.text ?? '').slice(0, 160),
     })
     // 经验攒够了就提炼一次「经验卡片」（模型调用，后台跑，不阻塞出图）
     const { shouldDistill, distill } = await import('./drawLearn.js')

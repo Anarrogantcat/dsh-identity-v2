@@ -88,21 +88,40 @@ export function createLocalTransport(opts = {}) {
     const ac = typeof AbortController === 'function' ? new AbortController() : null
     const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null
 
-    const body = {
-      model,
-      messages,
-      stream: false,
-      temperature: Number(conf.temperature ?? 0.8),
-      max_tokens: Math.max(64, Number(req.maxTokens) || 800),
-    }
-    // 本机模型能力有限：工具交给它容易绕圈，只有调用方明确要时才给
-    if (Array.isArray(req.tools) && req.tools.length) body.tools = req.tools
-    // 要它吐 JSON 的活（出图导演、扩写）显式开 json 模式：
-    // Ollama 的 OpenAI 兼容口支持 response_format=json_object，比在提示词里吼更稳
-    if (req.jsonMode === true) body.response_format = { type: 'json_object' }
+    // 走哪个口：Ollama 的原生 /api/chat（能关思考、能限 num_predict）还是 OpenAI 兼容 /v1/chat/completions。
+    // 为什么必须分（2026-12-11 实测）：Qwen/Gemma 这类带思考的模型走 OpenAI 兼容口时，
+    // 思考内容不放进 choices.message.content，正文空、finish=length → 上层只能看到「没返回正文」。
+    // 原生口带 think:false 才有正文。默认按端口/地址判断，配置 llm.local.api 可强制。
+    const api = String(conf.api ?? (/:11434\b/.test(baseUrl) || /localhost:11434|\/api\/?$/.test(baseUrl) ? 'ollama' : 'openai'))
+    const ollamaBase = baseUrl.replace(/\/v1\/?$/i, '').replace(/\/api\/?$/i, '')
+    const isOllama = api === 'ollama'
+
+    const body = isOllama
+      ? {
+          model,
+          messages,
+          stream: false,
+          think: conf.think === true,
+          options: {
+            temperature: Number(conf.temperature ?? 0.8),
+            num_predict: Math.max(64, Number(req.maxTokens) || 800),
+          },
+          ...(req.jsonMode === true ? { format: 'json' } : {}),
+        }
+      : {
+          model,
+          messages,
+          stream: false,
+          temperature: Number(conf.temperature ?? 0.8),
+          max_tokens: Math.max(64, Number(req.maxTokens) || 800),
+        }
+    // 本机模型能力有限：工具交给它容易绕圈，只有调用方明确要时才给（仅 OpenAI 兼容口）
+    if (!isOllama && Array.isArray(req.tools) && req.tools.length) body.tools = req.tools
+    // 要它吐 JSON 的活（出图导演、扩写）显式开 json 模式
+    if (!isOllama && req.jsonMode === true) body.response_format = { type: 'json_object' }
 
     try {
-      const res = await fetchImpl(`${baseUrl}/chat/completions`, {
+      const res = await fetchImpl(`${isOllama ? ollamaBase : baseUrl}${isOllama ? '/api/chat' : '/chat/completions'}`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -127,6 +146,31 @@ export function createLocalTransport(opts = {}) {
         json = JSON.parse(raw)
       } catch {
         return { ok: false, code: 'error', error: `本机模型返回的不是 JSON：${raw.slice(0, 120)}`, ms: now() - started }
+      }
+
+      if (isOllama) {
+        const text = typeof json?.message?.content === 'string' ? json.message.content.trim() : ''
+        const reasoning = String(json?.message?.thinking ?? '')
+        if (!text) {
+          return {
+            ok: false,
+            code: 'empty',
+            error: `本机模型没有返回正文（done_reason=${json?.done_reason ?? 'none'}）`,
+            finish: String(json?.done_reason ?? ''),
+            reasoning,
+            ms: now() - started,
+          }
+        }
+        return {
+          ok: true,
+          text,
+          reasoning,
+          toolCalls: [],
+          finish: String(json?.done_reason ?? 'stop'),
+          model,
+          provider: 'local',
+          ms: now() - started,
+        }
       }
 
       const choice = json?.choices?.[0] ?? {}
@@ -193,7 +237,7 @@ function safeJson(s) {
 export async function selfTest(opts = {}) {
   const cases = []
   const c = (name, pass, got) => cases.push({ name, pass, got })
-  const local = { baseUrl: 'http://127.0.0.1:11434/v1', model: 'gemma-test', timeoutMs: 5000 }
+  const local = { baseUrl: 'http://127.0.0.1:11434/v1', model: 'gemma-test', timeoutMs: 5000, api: 'openai' }
 
   // 1) 没配 model：不许假装能用
   {
@@ -297,6 +341,21 @@ export async function selfTest(opts = {}) {
     const t = createLocalTransport({ local, fetchImpl })
     const r = await t.chat({ user: '画猫', tools: [{ type: 'function', function: { name: 'draw_image' } }] })
     c('tool_calls 解析成 {name,input}', r.ok === true && r.toolCalls?.[0]?.name === 'draw_image' && r.toolCalls[0].input.text === '猫', JSON.stringify(r.toolCalls))
+  }
+
+  // 9) Ollama 原生口：关思考、num_predict、解析 message.content（2026-12-11 实测：OpenAI 兼容口拿不到正文）
+  {
+    let seen = null
+    const fetchImpl = async (url, init) => {
+      seen = { url, body: JSON.parse(init.body) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ message: { content: '你好！', thinking: '' }, done: true, done_reason: 'stop' }) }
+    }
+    const t = createLocalTransport({ local: { baseUrl: local.baseUrl, model: 'gemma-test', api: 'ollama' }, fetchImpl })
+    const r = await t.chat({ user: '在吗', maxTokens: 400 })
+    c('原生口打 /api/chat', seen?.url === 'http://127.0.0.1:11434/api/chat', seen?.url)
+    c('原生口默认 think=false', seen?.body?.think === false, JSON.stringify(seen?.body?.think))
+    c('原生口 num_predict 透传', seen?.body?.options?.num_predict === 400, JSON.stringify(seen?.body?.options))
+    c('原生口能拿到正文', r.ok === true && r.text === '你好！', r.text ?? r.error)
   }
 
   return { ok: cases.every((x) => x.pass), cases }

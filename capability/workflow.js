@@ -100,6 +100,8 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   // Qwen-Image 2.1 Turbo（2026-12-11）：文本编码/负向/latent 一体的自定义节点 + 手动 sigmas 9 步
   'TextEncodeQwenImage21GH', 'RandomNoise', 'CFGGuider', 'ManualSigmas', 'SamplerCustomAdvanced',
   'QwenImage21Cache',
+  // Qwen-Image 2.1 原生编辑（2026-12-11）：保原图、按指令只改指定部分
+  'TextEncodeQwenImage21', 'BatchImagesNode',
 ])
 
 /** 反查：class_type → 角色名 */
@@ -949,6 +951,66 @@ export function qwenBuilder(template, defaults = {}) {
 
     return Object.assign(wf, {
       __report: { engine: 'qwen-image-2.1', applied, skipped, problems: skipped.length ? [`未注入：${skipped.join(', ')}`] : [] },
+    })
+  }
+}
+
+export function qwenEditBuilder(template, defaults = {}) {
+  return function builder(ctx = {}) {
+    const wf = clone(template)
+    const applied = []
+    const skipped = []
+    const prompt = ctx.prompt ?? defaults.prompt
+    const negative = ctx.negative ?? defaults.negative
+    const seed = ctx.seed ?? defaults.seed ?? randomSeed()
+    const prefix = ctx.filenamePrefix ?? defaults.filenamePrefix
+
+    const encodeId = Object.keys(wf).find((id) => wf[id]?.class_type === 'TextEncodeQwenImage21GH')
+    if (!encodeId) throw new Error('Qwen 编辑模板里没有 TextEncodeQwenImage21GH')
+    const enc = wf[encodeId].inputs
+    // 参考图必须真的挂到编码器上：GH 节点的图入口是 image_01…image_10（单个 IMAGE socket），
+    // 不是数组。draw() 已经把聊天里那张图传到 ComfyUI/input 并改了 LoadImage；
+    // 这里找不到 LoadImage 或编码器没挂 image_01，就明确报错 —— 不然会静默退化成「纯文字生成」，
+    // 输出一张跟原图无关的新图（2026-12-11 第一次真跑就是这么翻的）。
+    const loadImageId = Object.keys(wf).find((id) => wf[id]?.class_type === 'LoadImage')
+    const imageWired = Number.isFinite(Number(enc.image_01?.[0]))
+    if (!loadImageId || !imageWired) {
+      throw new Error(`编辑工作流没接上参考图（LoadImage ${loadImageId ? '有' : '缺'}，image_01 ${imageWired ? '已接' : '没接'}）`)
+    }
+    applied.push('image_01')
+    if (prompt !== undefined) {
+      enc.prompt = String(prompt)
+      applied.push('prompt')
+    } else skipped.push('prompt')
+    if (negative !== undefined) {
+      enc.negative_prompt = String(negative)
+      applied.push('negative')
+    } else skipped.push('negative')
+
+    const noiseId = Object.keys(wf).find((id) => wf[id]?.class_type === 'RandomNoise')
+    if (noiseId && Number.isFinite(Number(seed))) {
+      wf[noiseId].inputs.noise_seed = Math.floor(Number(seed))
+      applied.push('seed')
+    } else skipped.push('seed')
+
+    let saveHit = 0
+    for (const id of Object.keys(wf)) {
+      if (wf[id]?.class_type === 'SaveImage') {
+        wf[id].inputs.filename_prefix = String(prefix ?? 'QWEDIT')
+        saveHit += 1
+      }
+    }
+    if (saveHit) applied.push('prefix')
+    else skipped.push('prefix')
+
+    const clipId = Object.keys(wf).find((id) => wf[id]?.class_type === 'CLIPLoader')
+    if (clipId && defaults.qwenClip) {
+      wf[clipId].inputs.clip_name = String(defaults.qwenClip)
+      applied.push('clip')
+    }
+
+    return Object.assign(wf, {
+      __report: { engine: 'qwen-image-2.1-edit', applied, skipped, problems: skipped.length ? [`未注入：${skipped.join(', ')}`] : [] },
     })
   }
 }

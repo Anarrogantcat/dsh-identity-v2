@@ -66,12 +66,27 @@ export async function markLastRating(rating, note = '') {
 export async function recordExperience(entry = {}) {
   try {
     const cfg = await loadConfig({ fresh: true })
-    const next = pushEntry(cfg?.draw?.experience, entry)
+    // 老库里有「画 [图片]」「生成 图生图 [图片]」这类占位文本（只记了原始指令、没记最终提示词），
+    // 学不到东西还会挤掉样本：入库前统一清掉。
+    const clean = sanitize(cfg?.draw?.experience)
+    const next = pushEntry(clean, entry)
     await saveConfig({ draw: { experience: next } })
     return { ok: true, size: next.length }
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err).slice(0, 120) }
   }
+}
+
+/** 纯函数：丢掉占位/过短/无意义的历史条目（[图片] 占位、空句） */
+export function sanitize(list, max = MAX_ENTRIES) {
+  const cur = Array.isArray(list) ? list : []
+  const kept = cur.filter((x) => {
+    const t = String(x?.text ?? '').trim()
+    if (t.length < 4) return false
+    if (/\[图片\]|\[视频\]|\[语音\]/.test(t)) return false
+    return true
+  })
+  return kept.slice(0, max)
 }
 
 export const MAX_NEGATIVES = 12
@@ -166,6 +181,15 @@ export function selfTest() {
     let l = []
     for (let i = 0; i < MAX_NEGATIVES + 3; i++) l = pushNegative(l, { text: `坏句${i}` })
     return l.length === MAX_NEGATIVES && l[0].text === `坏句${MAX_NEGATIVES + 2}`
+  })
+  t('清理占位历史（[图片] 那类不学）', () => {
+    const out = sanitize([
+      { text: '画 [图片]' },
+      { text: '生成 图生图 [图片]' },
+      { text: '雨夜便利店，少女回头，霓虹反光' },
+      { text: '短' },
+    ])
+    return out.length === 1 && out[0].text.includes('霓虹反光')
   })
   return { ok: cases.every((c) => c.pass), count: cases.length, cases }
 }
