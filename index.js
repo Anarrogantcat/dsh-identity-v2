@@ -381,7 +381,14 @@ export function mountRoutes(ctx, opts = {}) {
           const getSettings = opts.getSettings ?? (() => loadConfig())
           try {
             const cfg = await getSettings()
-            sendJson(res, 200, { ok: true, data: { groups: grouped(cfg) } })
+            // 顺手把「本机到底有哪几档引擎/底模」一起给界面：主人问过「引擎数量不对」，
+            // 只给 2 个架构枚举（krea2/moss）确实说明不了机器上真有 13 个底模。
+            let models = []
+            try {
+              const mt = await import('./capability/model-table.js')
+              models = typeof mt?.modelRows === 'function' ? mt.modelRows() : []
+            } catch { /* 建模表坏了不拖累设置页 */ }
+            sendJson(res, 200, { ok: true, data: { groups: grouped(cfg), models } })
           } catch (err) {
             sendJson(res, 200, { ok: false, error: `读配置失败：${err?.message ?? err}` })
           }

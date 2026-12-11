@@ -920,6 +920,11 @@ window.__ModuleLoader__.load({
 
     // 设置页分区：52 项画图配置挤成一张表根本找不到。
     // 按 id 前缀切成「MOSS / 动漫 / 成片 / LoRA / 排队 / 约束词…」小卡，每卡带条数。
+    // 两张表：
+    //   SETTING_SECTIONS —— 前缀级（draw.moss.* 全进「MOSS 引擎」）
+    //   SETTING_EXACT    —— 单条级（draw.baseModel 这种不带节前缀的，必须单点名，否则会掉进
+    //                       一个叫「draw」的无名桶里，主人看到的就是「引擎 1 项」+ 27 项的黑洞）
+    // 分区 key 用 label 本身：video.width / video.height 都叫「画布」，要并成一张卡，别再出两张。
     const SETTING_SECTIONS = Object.freeze({
       'draw.moss': 'MOSS 引擎', 'draw.anime': '动漫', 'draw.cinematic': '成片档',
       'draw.loras': 'LoRA', 'draw.lora': 'LoRA', 'draw.queue': '排队',
@@ -927,21 +932,43 @@ window.__ModuleLoader__.load({
       'draw.style': '风格路由', 'draw.twoStage': '二采', 'draw.steps': '出图参数',
       'draw.sampler': '出图参数', 'draw.cfg': '出图参数', 'draw.width': '画布', 'draw.height': '画布',
       'draw.vae': 'VAE / 底模', 'draw.model': '底模', 'draw.engine': '引擎', 'draw.maxTokens': '提示词',
-      'draw.timeout': '超时', 'draw.single': '单人','draw.custom': '自定义',
+      'draw.timeout': '超时', 'draw.single': '单人', 'draw.custom': '自定义',
       'video.models': '底模 / 编码器', 'video.width': '画布', 'video.height': '画布',
       'video.seconds': '时长与帧率', 'video.fps': '时长与帧率', 'video.steps': '采样',
-      'video.cfg': '采样', 'video.timeoutMs': '超时', 'video.outDir': '落盘',
-      prompt: '提示词', memory: '记忆', voice: '语音', persona: '人设', tool: '工具',
-      web: '联网', state: '状态', comfyui: 'ComfyUI', llm: '模型通道', onebot: 'QQ',
-      story: '经历', security: '安全', send: '发送', reasoning: '推理', panel: '面板',
+      'video.cfg': '采样', 'video.timeoutMs': '超时', 'video.outDir': '落盘', 'video': '视频开关',
+      prompt: '提示词', memory: '记忆', mood: '情绪', promise: '承诺', voice: '语音',
+      persona: '人设', traits: '性格', tool: '工具', web: '联网', state: '状态',
+      comfyui: 'ComfyUI', llm: '模型通道', onebot: 'QQ', story: '经历', security: '安全',
+      send: '发送', reasoning: '推理', panel: '面板',
+      scope: '可见范围', transport: '传输', roles: '角色位', priv: '隐私',
+    })
+
+    // 单条级：draw 组里不带节前缀的散项，按功能归类（顺序即面板卡顺序）
+    const SETTING_EXACT = Object.freeze({
+      'draw.enabled': '开关与连接', 'draw.dmEnabled': '开关与连接', 'draw.serviceUrl': '开关与连接',
+      'draw.workflowFile': '开关与连接', 'draw.workflowBranches': '开关与连接', 'draw.timeoutMs': '开关与连接',
+      'draw.engine': '引擎与底模', 'draw.baseModel': '引擎与底模', 'draw.branch': '引擎与底模',
+      'draw.characterLoraKrea2': '引擎与底模', 'draw.characterTrigger': '引擎与底模', 'draw.characterStrength': '引擎与底模',
+      'draw.animeBaseModel': '引擎与底模', 'draw.animeModel': '引擎与底模', 'draw.animeStyleLora': '引擎与底模',
+      'draw.canvasLongEdge': '画布',
+      'draw.styleWords': '提示词与约束', 'draw.negative': '提示词与约束', 'draw.maxTokens': '提示词与约束',
+      'draw.guardWords': '提示词与约束', 'draw.loraRules': '提示词与约束',
+      'draw.autoLoraPick': '提示词与约束', 'draw.autoLoraMax': '提示词与约束',
+      'draw.twoStage': '二采', 'draw.twoStageDenoise': '二采', 'draw.twoStageSteps': '二采',
+      'draw.selfCheck': '自检与学习', 'draw.selfCheckRetry': '自检与学习', 'draw.selfCheckTimeoutMs': '自检与学习',
+      'draw.learnEnabled': '自检与学习', 'draw.distillEvery': '自检与学习',
+      'video.width': '画布', 'video.height': '画布', 'video.seconds': '时长与帧率', 'video.fps': '时长与帧率',
+      'video.steps': '采样', 'video.cfg': '采样', 'video.timeoutMs': '超时', 'video.outDir': '落盘',
     })
 
     function sectionOf(id) {
+      const exact = SETTING_EXACT[id]
+      if (exact) return { key: 'sec/' + exact, label: exact }
       const seg = String(id).split('.')
       const two = seg.slice(0, 2).join('.')
-      if (SETTING_SECTIONS[two]) return { key: two, label: SETTING_SECTIONS[two] }
-      if (SETTING_SECTIONS[seg[0]]) return { key: seg[0], label: SETTING_SECTIONS[seg[0]] }
-      return { key: seg[0], label: seg[0] }
+      const label = SETTING_SECTIONS[two] ?? SETTING_SECTIONS[seg[0]]
+      if (label) return { key: 'sec/' + label, label }
+      return { key: 'raw/' + seg[0], label: seg[0] }
     }
 
     function settingsSections(group) {
@@ -973,6 +1000,7 @@ window.__ModuleLoader__.load({
 
     function SettingsBody() {
       const [groups, setGroups] = React.useState(null)
+      const [models, setModels] = React.useState([])
       const [phase, setPhase] = React.useState('loading')
       const [err, setErr] = React.useState('')
       const [patch, setPatch] = React.useState({})
@@ -982,7 +1010,9 @@ window.__ModuleLoader__.load({
       const load = React.useCallback(async () => {
         setPhase('loading'); setErr('')
         const r = await panelPost('settings')
-        if (r.ok && r.data?.groups) { setGroups(r.data.groups); setPhase('ready') }
+        if (r.ok && r.data?.groups) {
+          setGroups(r.data.groups); setModels(Array.isArray(r.data.models) ? r.data.models : []); setPhase('ready')
+        }
         else { setPhase('error'); setErr(r.error ?? '读取设置失败') }
       }, [])
       React.useEffect(() => { load() }, [load])
@@ -994,6 +1024,7 @@ window.__ModuleLoader__.load({
         const r = await panelPost('settings.save', { patch })
         if (r.ok && r.data?.groups) {
           setGroups(r.data.groups); setPatch({}); setSave({ phase: 'done', msg: '已保存' })
+          if (Array.isArray(r.data.models)) setModels(r.data.models)
         } else {
           const detail = Array.isArray(r.errors) ? r.errors.map((x) => x.error ?? x).join('；') : (r.error ?? '保存失败')
           setSave({ phase: 'err', msg: detail })
@@ -1026,12 +1057,32 @@ window.__ModuleLoader__.load({
         }, c.label, h('span', { className: 'n' }, String(c.n))))),
         h('div', { className: 'idn7-settings-grid' },
           active === 'skills' ? h(SkillsCard) : null,
+          active === 'draw' && models.length ? h(Card, {
+            key: 'draw.models',
+            title: '引擎 / 底模清单',
+            badge: `${models.length} 个`,
+            badgeKind: 'ext',
+            field: '只读 · #底模 表',
+          },
+            h('table', { className: 'idn7-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, '底模'), h('th', null, '定位'), h('th', null, '耗时'), h('th', null, '结论'),
+              )),
+              h('tbody', null, models.map((m) => h('tr', { key: m.key ?? m.name },
+                h('td', null, String(m.name ?? '')),
+                h('td', null, `${m.arch ?? ''} · ${m.role ?? ''}${m.tag ? `（${m.tag}）` : ''}`),
+                h('td', null, String(m.speed ?? '')),
+                h('td', { className: 'idn7-settings-why' }, String(m.verdict ?? '')),
+              ))),
+            ),
+          ) : null,
           shown.map(({ key, g, sec }) => h(Card, {
             key,
             title: sec.key === g.id ? (g.label ?? g.id) : sec.label,
             badge: `${sec.items.length} 项`,
             badgeKind: 'new',
-            field: sec.key,
+            // 单条卡仍显示配置 id（一眼能对上 #help）；多条卡不显示，免得出现 sec/xxx 这种内部 key
+            field: sec.items.length === 1 ? sec.items[0].id : (sec.key.startsWith('raw/') ? sec.key.slice(4) : undefined),
           },
             h('table', { className: 'idn7-table' },
               h('thead', null, h('tr', null,
