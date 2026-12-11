@@ -726,14 +726,15 @@ export const SCHEMA = Object.freeze([
   {
     id: 'video.quality',
     group: 'video',
-    type: 'select',
+    type: 'enum',
     label: '画质档',
     hint: '标清 832×480（16G 最稳）/ 高清 1024×576（慢 1.5–2 倍）/ 超清 1280×720（16G 大概率爆显存）；描述里说「高清/超清」优先于这里',
-    options: [
-      { value: 'std', label: '标清 832×480' },
-      { value: 'hd', label: '高清 1024×576' },
-      { value: 'uhd', label: '超清 1280×720（要 24G+）' },
-    ],
+    options: ['std', 'hd', 'uhd'],
+    optionLabels: {
+      std: 'std · 标清 832×480（默认，16G 最稳）',
+      hd: 'hd · 高清 1024×576（慢 1.5–2 倍）',
+      uhd: 'uhd · 超清 1280×720（要 24G+ 显存）',
+    },
   },
   {
     id: 'video.steps',
@@ -1052,6 +1053,20 @@ export const SCHEMA = Object.freeze([
     min: 100,
     max: 2000,
     int: true,
+  },
+  {
+    id: 'persona.distill.enabled',
+    group: 'persona',
+    type: 'bool',
+    label: '人格蒸馏（只出候选）',
+    hint: '从最近对话蒸出「口头禅/雷区/待人原则」候选；采纳由你发 #人设 采纳 N，模型不会自己改人设。数据在 D:/AI/大肥鱼/状态/persona-learn.json',
+  },
+  {
+    id: 'persona.adopted',
+    group: 'persona',
+    type: 'list',
+    label: '已采纳的说话习惯',
+    hint: '最多 5 条，由 #人设 采纳 写入；清空就回到纯内置人设',
   },
   {
     id: 'traits.minConfidence',

@@ -149,6 +149,14 @@ export const DEFAULTS = Object.freeze({
     traitsTentativeMin: 3,
     traitsTentativeMax: 5,
     scenes: ['group', 'c2c', 'web'],
+    // 人格蒸馏（2026-12-11）：模型只产候选，采纳后写 adopted（≤5 条，可清空）；数据落 D 盘
+    adopted: [],
+    distill: {
+      enabled: true,
+      minLines: 12,
+      intervalMs: 6 * 3600_000,
+      file: 'D:/AI/大肥鱼/状态/persona-learn.json',
+    },
   },
   roles: {
     owners: [], // 主人 id 白名单，只能人填，不许模型猜

@@ -212,6 +212,16 @@ export function buildPersona(opts = {}) {
       .join('\n')
   }
 
+  // 人格蒸馏采纳层（2026-12-11 主人要求「按你的建议」）：只放主人收下的说话习惯，限 3 条。
+  // 不写进内核字面量——内核是「她本来是谁」，收下的是「她学到了什么」，混在一起就分不清来源了。
+  const adopted = (Array.isArray(opts.adoptedLines) ? opts.adoptedLines : [])
+    .map((t) => String(t ?? '').trim())
+    .filter(Boolean)
+    .slice(-3)
+  if (adopted.length) {
+    coreBody = `${coreBody}\n学到的（主人收下的）：${adopted.map((t) => t.slice(0, 30)).join('；')}`
+  }
+
   // 生长段
   const growth = buildGrowth(opts.traits)
 

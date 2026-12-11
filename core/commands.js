@@ -275,9 +275,18 @@ export async function dispatch(req = {}) {
 
     // ---- 人格 / 情绪 / 承诺 ----
     case '人设': {
+      // 人格蒸馏的候选区（2026-12-11 主人要求「按你的建议」做）：
+      //   #人设 候选 / #人设 采纳 2 / #人设 拒绝 2
+      // 采纳/拒绝会真的写配置，所以只认主人。
+      const sub = String(args ?? '').trim()
+      if (/^(候选|待采纳|candidates?|pending)$/i.test(sub)) return runPersonaLearn('候选', '', req)
+      const adoptM = sub.match(/^(?:采纳|通过|adopt)\s*#?(\S+)$/i)
+      if (adoptM?.[1]) return runPersonaLearn('采纳', adoptM[1], req)
+      const rejectM = sub.match(/^(?:拒绝|不要|reject)\s*#?(\S+)$/i)
+      if (rejectM?.[1]) return runPersonaLearn('拒绝', rejectM[1], req)
       // 「#人设 列表 / #人设 list」历史上有群友当 #角色 列表 用（2026-12-11 主人实测：
       // 带参数时 persona 把「列表」吞了，什么也没回）。这类写法转去角色卡列表。
-      if (/^(列表|清单|list|全部|所有)$/i.test(String(args ?? '').trim())) {
+      if (/^(列表|清单|list|全部|所有)$/i.test(sub)) {
         return runCapability('角色', '列表', req)
       }
       return runPersona(p.name, p.args, req)
@@ -787,6 +796,66 @@ async function runLora(args, req) {
     ok: true,
     say: `${append && next.length > 1 ? '再叠上' : '叠上'}「${pickItem.label}」×${strength}${warn}${softNote}，下一张画就带；想撤发「#lora 清空」。`,
   }
+}
+
+/**
+ * 人格蒸馏候选区：查看 / 采纳 / 拒绝。
+ * 采纳会真改配置（persona.adopted），所以只认主人或群管理员。
+ */
+async function runPersonaLearn(action, arg, req) {
+  const ev = req.ev ?? {}
+  const cfg = req.cfg ?? {}
+  const { loadPersona, adoptAndPersist, rejectAndPersist, KINDS } = await import('./personaLearn.js')
+  const { saveConfig } = await import('./infra/config.js')
+
+  const { data } = await loadPersona(cfg)
+  const list = Array.isArray(data.candidates) ? data.candidates : []
+
+  if (action === '候选') {
+    if (!list.length) {
+      return {
+        handled: true,
+        ok: true,
+        say: '人格候选区现在空的。我会从最近的对话里攒经验，攒够了自己蒸一锅——到时候这里会出现 3-5 条带原话证据的候选。',
+      }
+    }
+    const lines = list.slice(0, 8).map((c, i) => (i + 1) + '. [' + (KINDS[c.kind] ?? '习惯') + '] ' + c.text + (c.evidence ? '（原话：' + c.evidence + '）' : ''))
+    return {
+      handled: true,
+      ok: true,
+      say: [
+        ...lines,
+        '',
+        '共 ' + list.length + ' 条候选，我只按证据提的，不编。',
+        '要收下哪条：「#人设 采纳 2」；不要哪条：「#人设 拒绝 2」。采纳会写进人设，下次说话就带。',
+      ].join('\n'),
+    }
+  }
+
+  const isOwner = requireOwner(ev, cfg)
+  const role = String(ev.senderRole ?? '')
+  if (!isOwner && role !== 'owner' && role !== 'admin') {
+    return { handled: true, ok: false, code: 'not-allowed', say: '这条要主人点头：采纳/拒绝会改人设。' }
+  }
+
+  const idx = Number(arg)
+  const byIndex = Number.isInteger(idx) && idx >= 1 && idx <= list.length
+  const target = byIndex ? list[idx - 1] : list.find((c) => c.id === arg)
+  if (!target) return { handled: true, ok: false, code: 'not_found', say: '没有这条候选，发「#人设 候选」看看编号。' }
+
+  if (action === '采纳') {
+    const r = await adoptAndPersist({ cfg, id: target.id, saveConfig })
+    if (!r.ok) return { handled: true, ok: false, code: r.code ?? 'not_saved', say: '没存进去：' + (r.error ?? r.code ?? '未知原因') }
+    return {
+      handled: true,
+      ok: true,
+      say: '收下「' + r.adopted.text + '」（' + (KINDS[r.adopted.kind] ?? '习惯') + '）。已写进人设，说话时会带；不想要了发「#人设 列表」看采纳清单。',
+    }
+  }
+
+  const r = await rejectAndPersist({ cfg, id: target.id })
+  if (!r.ok) return { handled: true, ok: false, code: r.code ?? 'not_saved', say: '没删掉：' + (r.code ?? '未知原因') }
+  return { handled: true, ok: true, say: '不要「' + r.rejected.text + '」，从候选区删了。' }
 }
 
 /** 群管理 / 点赞 / 戳 / 名册：一律要主人或管理员 */

@@ -1341,6 +1341,8 @@ async function handleInner(raw, opts = {}) {
     abilitiesText: abilities.abilitiesText(),
     // 三观层：价值排序 + 红线 + 可被主人改的偏好（config.values.prefer）
     principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }),
+    // 人格蒸馏采纳层（2026-12-11）：主人从候选区收下的口头禅/雷区，限 3 条
+    adoptedLines: Array.isArray(cfg?.persona?.adopted) ? cfg.persona.adopted.slice(-3) : [],
     // 同一人（C2）：对当前说话人的一句印象（不会说给别人听）
     aboutText,
     budget: cfg?.persona?.maxChars ?? 1400,
@@ -1623,6 +1625,14 @@ async function handleInner(raw, opts = {}) {
   try {
     await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
     await impl.experience.record({ scope: ev.scope, who: 'self', text: outText, mine: true, at })
+  } catch {
+    /* ignore */
+  }
+
+  // 8.1) 人格蒸馏（挂机学习）：条件不满足立刻返回；失败不挡回话
+  try {
+    const { maybeDistillBackground } = await import('./personaLearn.js')
+    void maybeDistillBackground(cfg)
   } catch {
     /* ignore */
   }

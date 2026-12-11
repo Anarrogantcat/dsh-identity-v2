@@ -57,6 +57,7 @@
     <div class="sub">设置 → 人设：基础人设<b>留空=内置</b>，写了=顶掉内核但底线强制保留</div>
     <div class="chips">
       <span class="chip hot">#人设</span>
+      <span class="chip">#人设 候选</span>
       <span class="chip">#心情</span>
       <span class="chip">#承诺</span>
     </div>
@@ -79,8 +80,15 @@
       <div class="row"><span class="k">字数上限</span><span class="v"><code>persona.maxChars</code> 默认 1400；超了先砍情绪/生长/举例，底线不砍</span></div>
   </div>
 
+  <div class="card" style="--acc:var(--teal)">
+    <div class="h"><span class="idx">3</span><span class="t">人格蒸馏（候选区）</span><span class="tag">学到的</span></div>
+      <div class="row"><span class="k">#人设 候选</span><span class="v">看模型从聊天里蒸馏的 3–5 条候选（口头禅/原则/雷区/偏好），每条带原话证据</span></div>
+      <div class="row"><span class="k">#人设 采纳 2 / 拒绝 2</span><span class="v">只有主人或管理员能收下；采纳最多 5 条，进人设的「学到的」段，可清空</span></div>
+      <div class="row"><span class="k">数据在哪</span><span class="v"><code>D:\AI\大肥鱼\状态\persona-learn.json</code>；不自动改人设，不覆盖内核</span></div>
+  </div>
+
   <div class="card full" style="--acc:var(--pink)">
-    <div class="h"><span class="idx">3</span><span class="t">她怎么说话</span><span class="tag">说话方式</span></div>
+    <div class="h"><span class="idx">4</span><span class="t">她怎么说话</span><span class="tag">说话方式</span></div>
       <div class="row"><span class="k">短句、接话、有态度</span><span class="v">默认一两句；不写成声明/文档/免责说明</span></div>
       <div class="row"><span class="k">认自己是谁</span><span class="v">知道自己是 AI 鲸鱼娘，但不端着、不装人类、不吹权限</span></div>
       <div class="row"><span class="k">拒的方式</span><span class="v">不想答会直接说不想，不写长篇免责</span></div>
