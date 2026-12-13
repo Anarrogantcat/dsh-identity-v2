@@ -271,6 +271,9 @@ export async function dashboardSummary(opts = {}) {
             name: growthRes.data.name,
             look: growthRes.data.look,
             nextNeed: growthRes.data.nextNeed,
+            // 面板「还差什么」要能把分数摊开（2026-12-14 02:34：「现在 3/0」这种话得看得见）
+            bond: { score: growthRes.data.bond?.score ?? 0, events: growthRes.data.bond?.events ?? 0 },
+            judgments: { count: growthRes.data.judgments?.count ?? 0, doubted: growthRes.data.judgments?.doubted ?? 0 },
           }
         : null,
       values: valuesRes?.data

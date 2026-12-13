@@ -157,7 +157,8 @@ window.__ModuleLoader__.load({
       .idn7-badge.new{color:var(--idle);background:color-mix(in srgb, var(--idle) 10%, transparent)}
       .idn7-sub{color:var(--dim);font-size:11.5px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair)}
       .idn7-sub.warn{color:var(--warn)}
-      .idn7-empty{margin:2px 0;padding:16px 14px;border-radius:var(--radius-sm);border:1px dashed var(--line2);
+      .idn7-note{color:var(--dim);font-size:11.5px;margin:8px 0 0;line-height:1.55}
+.idn7-empty{margin:2px 0;padding:16px 14px;border-radius:var(--radius-sm);border:1px dashed var(--line2);
         background:color-mix(in srgb, var(--surface2) 40%, transparent);color:var(--idle);font-size:12px;text-align:center;font-style:normal}
       .idn7-thoughts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
       .idn7-thoughts li{display:flex;gap:10px;font-size:12px;line-height:1.6;padding:6px 8px;border-radius:8px;background:color-mix(in srgb, var(--surface2) 55%, transparent)}
@@ -744,6 +745,39 @@ window.__ModuleLoader__.load({
     /* ===================================================================
        ③ 认识谁
        =================================================================== */
+
+    function GrowthCard({ sum }) {
+      const g = sum?.layers?.herMind?.growth ?? null
+      if (!g || !g.stage) return h(Card, { title: '成长', field: 'growth' }, h('p', { className: 'idn7-empty' }, '还没有成长数据：等她记得住你，这里才谈得上「到哪一档」。'))
+      const score = Number(g.bond?.score ?? 0)
+      const events = Number(g.bond?.events ?? 0)
+      const views = Number(g.judgments?.count ?? 0)
+      let hint = '先让她记住 5 件关于你的事（具体的人、事、时间，别只说「今天好累」）。'
+      if (g.stage === 'remembering') {
+        const needScore = Math.max(0, 5 - score)
+        const needEvents = Math.max(0, 3 - events)
+        hint = needScore > 0 || needEvents > 0
+          ? `还差 ${needScore} 分好感、${needEvents} 次变动：夸她一次 +2 · 被她惹到道一次歉 +1 · 隔 6 小时再来找她 +1（同一类事限一次，刷屏不涨）`
+          : '好感够了：再让她立住一条关于你的「看法」就进下一档。'
+      } else if (g.stage === 'caring') {
+        hint = views > 0
+          ? '看法有了：保持真实，她会自己判断什么时候该站你这边。'
+          : '还差 1 条「看法」：同一类事再发生一次——再被夸一次→立「爱夸人」，被凶两次→立「爱凶人」。'
+      } else if (g.stage === 'close') {
+        hint = '已经到「亲近」：她会用自己的判断说话；被凶、被敷衍照样会退。'
+      }
+      return h(Card, { title: '成长', field: 'growth', badge: '阶段 4', badgeKind: 'new' },
+        h('table', { className: 'idn7-table' },
+          h('tbody', null,
+            h('tr', null, h('td', null, '现在'), h('td', null, `${g.name || g.stage} · ${g.look || ''}`)),
+            h('tr', null, h('td', null, '好感'), h('td', { className: 'num' }, `${fmtNum(score)} 分 · ${fmtNum(events)} 次变动`)),
+            h('tr', null, h('td', null, '看法'), h('td', { className: 'num' }, `${fmtNum(views)} 条`)),
+            h('tr', null, h('td', null, '还差什么'), h('td', null, hint)),
+          ),
+        ),
+        h('p', { className: 'idn7-note' }, '看能力不看时间；亲密度会退、事实不会退。'),
+      )
+    }
 
     function PeopleCard({ sum }) {
       const others = sum?.layers?.others
@@ -1464,7 +1498,10 @@ window.__ModuleLoader__.load({
             wrap('人格', sum?.persona, h(PersonaCard, { sum })),
           ),
           h('div', { className: 'idn7-grid' },
+            wrap('成长', sum?.growth, h(GrowthCard, { sum })),
             wrap('三观', sum?.values, h(ValuesCard, { sum })),
+          ),
+          h('div', { className: 'idn7-grid' },
             wrap('立场', sum?.stance, h(StanceCard, { sum })),
           ),
         ),
