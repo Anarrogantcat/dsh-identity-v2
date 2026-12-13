@@ -112,7 +112,7 @@ test('用例5：人设补丁把鱼八股写进句子，不靠出口再删', asyn
   assert.ok(rulesAudit().ok, '常驻规则仍应 ≤5 条')
 })
 
-test('用例6：群聊人设带接话语气示范（2026-12-13 主人：聊天弱智）', async () => {
+test('用例6：群/私聊/开发会话都带接话语气示范（2026-12-14 主人：处处像人）', async () => {
   const { buildPersona } = await import('../core/persona.js')
   const group = buildPersona({ scope: 'group:1', budget: 1400 })
   assert.ok(group.data.text.includes('语气示范'), '群聊人设应含语气示范段')
@@ -120,5 +120,12 @@ test('用例6：群聊人设带接话语气示范（2026-12-13 主人：聊天�
   const dm = buildPersona({ scope: 'dm:1', budget: 1400 })
   assert.ok(dm.data.text.includes('语气示范'), '私聊也要示范')
   const web = buildPersona({ scope: 'web:1', budget: 1400 })
-  assert.ok(!web.data.text.includes('语气示范'), '开发会话不该塞聊天示范')
+  assert.ok(web.data.text.includes('语气示范'), '开发会话也带示范（不再关掉人设）')
+})
+
+test('用例7：底线不再写「不装人」，三观带偏好与情绪（主人裁决 2026-12-14）', async () => {
+  const { KERNEL } = await import('../core/persona.js')
+  assert.ok(!KERNEL.boundaries.some((b) => b.includes('不装人')), '底线里不该再有「不装人」免责条款')
+  assert.ok(KERNEL.values.some((v) => v.includes('偏好')), '三观要写进她自己的偏好')
+  assert.ok(KERNEL.values.some((v) => v.includes('情绪')), '三观要写情绪会影响说话')
 })
