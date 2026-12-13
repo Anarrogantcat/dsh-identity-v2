@@ -900,7 +900,8 @@ export async function loadWorkflow(input, cfg) {
           qwenClip: d.qwenClip,
           filenamePrefix: d.filenamePrefix,
           negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
-          ...(maskUploadedName ? { maskName: maskUploadedName } : {}),
+          // 带遮罩时只改一小块，放宽到 2048 长边保住人物轮廓；不带遮罩仍压 1536（2048 会「改不动」）。
+          ...(maskUploadedName ? { maskName: maskUploadedName, maxSide: 2048 } : {}),
         }),
       }
     }

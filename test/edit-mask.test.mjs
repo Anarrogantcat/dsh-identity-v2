@@ -55,8 +55,18 @@ test('遮罩只认这次上传的文件名，不吃默认占位名', () => {
   assert.notEqual(b[bMask].inputs.image, 'edit-mask.png')
 })
 
-test('resolveMediaImages 按顺序取两张本地图，limit 生效', async () => {
-  const dir = path.join(os.tmpdir(), `mask-test-${Date.now()}`)
+test('带遮罩时画布放宽到 2048（不然整张按 1536 重画，人会被画变形）', () => {
+  const canvas = { width: 2048, height: 1152 }
+  const capped = wf.qwenEditBuilder(template)({ prompt: 'x', maskName: 'm.png', canvas })
+  const wide = wf.qwenEditBuilder(template, { maskName: 'm.png', maxSide: 2048 })({ prompt: 'x', canvas })
+  const encOf = (o) => o[Object.keys(o).find((id) => o[id]?.class_type === 'TextEncodeQwenImage21GH')].inputs
+  const a = encOf(capped)
+  const b = encOf(wide)
+  assert.equal(Math.max(a.latent_width, a.latent_height), 1536, '不带 maxSide 时仍按 1536 压')
+  assert.equal(Math.max(b.latent_width, b.latent_height), 2048, 'maxSide=2048 时不再压到 1536')
+})
+
+test('resolveMediaImages 按顺序取两张本地图，limit 生效', async () => {  const dir = path.join(os.tmpdir(), `mask-test-${Date.now()}`)
   await mkdir(dir, { recursive: true })
   const a = path.join(dir, 'a.png')
   const b = path.join(dir, 'b.png')
