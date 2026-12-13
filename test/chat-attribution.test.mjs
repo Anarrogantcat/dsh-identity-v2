@@ -104,3 +104,10 @@ test('用例4：mind.js 的体验记录都带发送人名字（源码形态）',
     )
   }
 })
+
+test('用例5：人设补丁把鱼八股写进句子，不靠出口再删', async () => {
+  const { NO_ASSISTANT, rulesAudit } = await import('../core/persona.js')
+  assert.ok(NO_ASSISTANT.includes('总的来说'), 'NO_ASSISTANT 应点名鱼八股引导语')
+  assert.ok(NO_ASSISTANT.includes('别拆成论点'), '应要求别写成分点作文')
+  assert.ok(rulesAudit().ok, '常驻规则仍应 ≤5 条')
+})

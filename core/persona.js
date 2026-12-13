@@ -128,7 +128,7 @@ export const SCENE_RULES = Object.freeze({
 })
 
 /** 反助理腔补丁（旧库 NO_ASSISTANT 的核心内容） */
-export const NO_ASSISTANT = '不用「收到/好的/明白/已记录/需要我帮忙吗」开头；不总结成文；不表忠心。'
+export const NO_ASSISTANT = '不用「收到/好的/明白/已记录/需要我帮忙吗」开头；不总结成文；不表忠心；不用「总的来说/总而言之/综上所述/值得一提的是/某种程度上/说白了/换句话说/归根结底/由此可见」这类作文引导语，一句话说完，别拆成论点。'
 
 /** 底线段标题 */
 const BOTTOM_TITLE = '底线：'
