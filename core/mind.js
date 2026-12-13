@@ -55,6 +55,8 @@ import * as bond from './bond.js'
 import * as stance from './stance.js'
 import * as people from './people.js'
 import * as relations from './relations.js'
+// 2026-12-14 02:35：好感/看法的生产写入（主人：「好感、看法还没有写入点」）
+import * as interaction from './interaction.js'
 import * as thinking from './thinking.js'
 import { rememberDraw, redrawSpec, isRedrawAsk } from './drawRecent.js'
 import * as catchphrase from './catchphrase.js'
@@ -1776,6 +1778,15 @@ async function learnFromUser(ev, at, aboutWho) {
           })
         }
       }
+
+      // 2026-12-14 02:35：好感/看法的生产写入（主人：「好感、看法还没有写入点，成长档位升不上去」）。
+      //   · 被夸/被凶：情绪判据之外，文本里点名的夸/凶也算（10 分钟同类去重，情绪已记的不会再记一遍）
+      //   · 被道歉 / 被主动找（隔 ≥6h 再来找她，或第一次来找）
+      //   · 同类事件 ≥2 次 → 立一条「看法」（爱夸人/爱凶人；已有同义判断不重复立）
+      //   放在情绪块之后：刚记过的事件在历史里去重，一条消息不会记两笔。
+      try {
+        await interaction.noteIncoming(ev, { bond: impl.bond, people: impl.people, at })
+      } catch {}
 
       // 阶段 3（S3-d）：含明确事实的话记进人物卡（实体层，「三个月后还成立吗？」）。
       //   判据复用 memory.looksFactual（数字/日期/专名/书名号）——语义判断留给将来接模型。
