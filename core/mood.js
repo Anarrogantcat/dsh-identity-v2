@@ -393,6 +393,13 @@ const MOOD_BASE = 0.3
 const MOOD_DELTA = 0.15
 /** 纯函数：七维 → 心情行（测试/人设共用） */
 export function moodText(s = {}) {
+  const parts = moodParts(s)
+  if (!parts.length) return '现在心情：平静。'
+  return `现在心情：${parts.join('、')}（${speechStyle(s)}）。`
+}
+
+/** 情绪只给出名字，不带说话方式 —— 说话方式由 speechStyle 单独决定 */
+function moodParts(s = {}) {
   const v = (k) => (typeof s[k] === 'number' ? s[k] : MOOD_BASE)
   const parts = []
   if (v('joy') >= MOOD_BASE + MOOD_DELTA) parts.push('开心')
@@ -402,11 +409,27 @@ export function moodText(s = {}) {
   if (v('sorrow') >= MOOD_BASE + MOOD_DELTA) parts.push('低落')
   if (v('fear') >= MOOD_BASE + MOOD_DELTA) parts.push('不安')
   if (v('disgust') >= MOOD_BASE + MOOD_DELTA) parts.push('嫌弃')
-  if (!parts.length) return '现在心情：平静。'
-  const DOWN = new Set(['有点气', '低落', '不安', '嫌弃'])
-  const negative = parts.some((p) => DOWN.has(p))
-  const tone = negative ? '别硬撑，话可以短一点' : '语气自然就行'
-  return `现在心情：${parts.join('、')}（${tone}）。`
+  return parts
+}
+
+/**
+ * §7.6：情绪要影响**怎么说话**，不是只贴一个情绪标签。
+ * 只写能看出来的差别（句长/语气词/要不要哄人），别写「保持积极」这种空话。
+ */
+export function speechStyle(s = {}) {
+  const v = (k) => (typeof s[k] === 'number' ? s[k] : MOOD_BASE)
+  const hot = MOOD_BASE + MOOD_DELTA
+  if (v('anger') >= hot || v('disgust') >= hot) {
+    // 生气/嫌弃：话短、不哄、不道歉
+    return '话短一点，直接说，别道歉别哄人'
+  }
+  if (v('sorrow') >= hot || v('fear') >= hot) {
+    return '句子再短些，少用感叹号，别硬撑着说漂亮话'
+  }
+  if (v('joy') >= hot || v('love') >= hot || v('desire') >= hot) {
+    return '可以多说半句，带点语气，别像在念稿'
+  }
+  return '语气正常，别用力'
 }
 
 export async function line(opts = {}) {
@@ -485,6 +508,26 @@ export async function selfTest() {
     name: '偏离 0.15 后出现形容',
     pass: moodText({ ...quiet, joy: 0.5 }).includes('开心') && moodText({ ...quiet, joy: 0.5 }).includes('现在心情：'),
     got: moodText({ ...quiet, joy: 0.5 }),
+  })
+
+  // 10 §7.6：情绪影响说话方式（不是只有一个标签）
+  const hot = { ...quiet, anger: 0.55 }
+  const low = { ...quiet, sorrow: 0.55 }
+  const up = { ...quiet, joy: 0.55 }
+  cases.push({
+    name: '生气时说话变短、不哄人',
+    pass: /短/.test(speechStyle(hot)) && /别道歉|别哄/.test(speechStyle(hot)),
+    got: speechStyle(hot),
+  })
+  cases.push({
+    name: '低落时句子更短、少感叹',
+    pass: /短/.test(speechStyle(low)) && /感叹/.test(speechStyle(low)),
+    got: speechStyle(low),
+  })
+  cases.push({
+    name: '开心时不念稿',
+    pass: /多说|语气/.test(speechStyle(up)) && /念稿/.test(speechStyle(up)),
+    got: speechStyle(up),
   })
 
   return { ok: cases.every((x) => x.pass), cases }
