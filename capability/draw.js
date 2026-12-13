@@ -856,22 +856,6 @@ export async function loadWorkflow(input, cfg) {
     void audit('draw.media.upload', { file: path.basename(input.mediaFile), as: uploaded, eventClass: 'decision' })
   }
 
-  // 遮罩（像素级局部编辑）：同样要真的上传到 ComfyUI/input，模板里的 LoadImageMask 才能读到。
-  // 没传遮罩就不动它，模板里那个节点保持空挂（builder 会记 skipped: mask）。
-  let maskUploadedName = null
-  if (input.maskFile) {
-    maskUploadedName = await uploadImageToComfy(d, String(input.maskFile))
-    if (!maskUploadedName) {
-      return { ok: false, branch, error: `把遮罩上传到 ComfyUI 失败：${input.maskFile}` }
-    }
-    for (const node of Object.values(clean)) {
-      if (node?.class_type === 'LoadImageMask') {
-        node.inputs = { ...(node.inputs ?? {}), image: maskUploadedName, channel: node.inputs?.channel ?? 'red' }
-      }
-    }
-    void audit('draw.media.mask.upload', { file: path.basename(String(input.maskFile)), as: maskUploadedName, eventClass: 'decision' })
-  }
-
   try {
     // Qwen-Image 2.1：latent 与正负都长在 TextEncodeQwenImage21GH 上，analyze() 认不出，
     // 用专用注入器；也不走 Krea2 的底模/VAE 覆盖（模板自带 2.1 的 unet/vae，换错直接崩）。
@@ -900,7 +884,6 @@ export async function loadWorkflow(input, cfg) {
           qwenClip: d.qwenClip,
           filenamePrefix: d.filenamePrefix,
           negative: Array.isArray(d.negative) ? d.negative.join(', ') : d.negative,
-          ...(maskUploadedName ? { maskName: maskUploadedName } : {}),
         }),
       }
     }
@@ -1993,58 +1976,40 @@ function withReferenceBranches(cfg) {
 export async function resolveMediaImage(media = []) {
   const imgs = (Array.isArray(media) ? media : []).filter((m) => m && m.type === 'image')
   for (const m of imgs) {
-    const one = await resolveOneMedia(m)
-    if (one) return one
-  }
-  return null
-}
-
-/** 像素级编辑要两张图（原图 + 黑白遮罩）：按顺序取前 limit 张能落地的。 */
-export async function resolveMediaImages(media = [], limit = 2) {
-  const out = []
-  const imgs = (Array.isArray(media) ? media : []).filter((m) => m && m.type === 'image')
-  for (const m of imgs) {
-    if (out.length >= limit) break
-    const one = await resolveOneMedia(m)
-    if (one) out.push(one)
-  }
-  return out
-}
-
-async function resolveOneMedia(m) {
-  const direct = m.path ?? (m.file && !/^[0-9a-f]{8,}\.(jpe?g|png|gif|webp)$/i.test(String(m.file)) ? m.file : null)
-  if (direct) {
-    try {
-      const st = await stat(String(direct))
-      if (st.isFile()) return String(direct)
-    } catch {
-      /* 不是本地文件，继续试 ref */
-    }
-  }
-  const ref = String(m.ref ?? m.url ?? '')
-  if (/^https?:\/\//i.test(ref)) {
-    try {
-      const res = await fetch(ref, { signal: AbortSignal.timeout(15_000) })
-      if (res.ok) {
-        const buf = Buffer.from(await res.arrayBuffer())
-        if (buf.length > 0) {
-          const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `fetch-${Date.now()}`)
-          await mkdir(dir, { recursive: true })
-          const ext = /\.(png|jpe?g|webp|gif)$/i.exec(new URL(ref).pathname)?.[1] ?? 'png'
-          const dst = path.join(dir, `ref.${ext}`)
-          await writeFile(dst, buf)
-          return dst
-        }
+    const direct = m.path ?? (m.file && !/^[0-9a-f]{8,}\.(jpe?g|png|gif|webp)$/i.test(String(m.file)) ? m.file : null)
+    if (direct) {
+      try {
+        const st = await stat(String(direct))
+        if (st.isFile()) return String(direct)
+      } catch {
+        /* 不是本地文件，继续试 ref */
       }
-    } catch {
-      /* 下载失败：交给调用方报 unresolved */
     }
-  } else if (ref) {
-    try {
-      const st = await stat(ref)
-      if (st.isFile()) return ref
-    } catch {
-      /* 不是路径 */
+    const ref = String(m.ref ?? m.url ?? '')
+    if (/^https?:\/\//i.test(ref)) {
+      try {
+        const res = await fetch(ref, { signal: AbortSignal.timeout(15_000) })
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer())
+          if (buf.length > 0) {
+            const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `fetch-${Date.now()}`)
+            await mkdir(dir, { recursive: true })
+            const ext = /\.(png|jpe?g|webp|gif)$/i.exec(new URL(ref).pathname)?.[1] ?? 'png'
+            const dst = path.join(dir, `ref.${ext}`)
+            await writeFile(dst, buf)
+            return dst
+          }
+        }
+      } catch {
+        /* 下载失败：交给调用方报 unresolved */
+      }
+    } else if (ref) {
+      try {
+        const st = await stat(ref)
+        if (st.isFile()) return ref
+      } catch {
+        /* 不是路径 */
+      }
     }
   }
   return null
@@ -2169,28 +2134,14 @@ export async function draw(input = {}) {
   if (!input.referenceDir && (Array.isArray(input.media) || input.mediaFile)) {
     // 2026-12-11 21:34：老判据只认 media 数组，调用方直接传 mediaFile 时会绕过整个带图路由
     // （说「把外套换成白裙子」却按纯文字画成风景）。媒体文件已经在本地就直接用。
-    const localized = input.mediaFile && existsSync(String(input.mediaFile))
-      ? [String(input.mediaFile)]
-      : await resolveMediaImages(input.media, 2)
-    const img = localized[0]
+    const img = input.mediaFile && existsSync(String(input.mediaFile))
+      ? String(input.mediaFile)
+      : await resolveMediaImage(input.media)
     if (img) {
       const dir = path.join(os.tmpdir(), 'dsh-identity-draw', `media-${Date.now()}`)
       await mkdir(dir, { recursive: true })
       const name = `ref${path.extname(img) || '.png'}`
       await copyFile(img, path.join(dir, name))
-      // 第二张图＝黑白遮罩（白改黑保，像素级局部编辑）：只在明确说「遮罩/局部/只改这块」时收，
-      // 否则两张图只是用户顺手发了两张，硬当遮罩会把原图裁成一张怪图。
-      let maskFile
-      if (localized[1]) {
-        const maskish = /(遮罩|蒙版|mask|白色(?:区域|部分)|黑色(?:区域|部分)|只改(?:这块|这里|这处)|局部(?:改|重绘)|涂(?:抹|了))/.test(String(input.text ?? ''))
-        if (maskish || input.mask === true) {
-          maskFile = path.join(dir, `mask${path.extname(localized[1]) || '.png'}`)
-          await copyFile(localized[1], maskFile)
-          void audit('draw.media.mask', { src: localized[1], eventClass: 'decision' })
-        } else {
-          void audit('draw.media.mask.skip', { reason: 'no-mask-intent', eventClass: 'decision' })
-        }
-      }
       // 带图默认走参考图；说「改成…画风 / 图生图 / 转风格」这类要求保留构图的重画走 img2img。
       // 2026-12-11 20:22 主人：「图生图指令和触发词/关键词再优化下」。
     // 旧写法把「画风/风格/改成/换成」也算图生图 —— 她写「动漫风格，一个女孩」时
@@ -2204,14 +2155,7 @@ export async function draw(input = {}) {
       // 保原图、只改指定处 —— 这是主人要的「完美参考原图再画一遍」，跟重绘型 img2img 是两回事。
       const wantsEdit = /(编辑|修图|改图|p\s*图|ps\s*图|局部改|只改|(把|给).{0,14}(换成|改成|改为|变成|换成个|去掉|删掉|加上|加个|调成)|(去掉|删掉|加上|加个|换掉).{0,14}(背景|衣服|外套|头发|脸|帽子|眼镜|shirt|dress|background|hair|face))/i.test(String(input.text ?? ''))
       const want = input.branch ?? (wantsPose ? 'pose' : wantsDepth ? 'depth' : wantsEdit ? 'edit' : wantsImg2Img ? 'img2img' : 'reference')
-      input = {
-        ...input,
-        cfg: withReferenceBranches(input.cfg),
-        referenceDir: dir,
-        mediaFile: path.join(dir, name),
-        ...(maskFile ? { maskFile } : {}),
-        branch: want,
-      }
+      input = { ...input, cfg: withReferenceBranches(input.cfg), referenceDir: dir, mediaFile: path.join(dir, name), branch: want }
       void audit('draw.media.use', { kind: want, src: img, eventClass: 'decision' })
     } else if (input.media.some((m) => m && m.type === 'image')) {
       // 有图但拿不到像素：说出来，别装作没收到

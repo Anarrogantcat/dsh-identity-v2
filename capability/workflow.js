@@ -102,8 +102,6 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'QwenImage21Cache',
   // Qwen-Image 2.1 原生编辑（2026-12-11）：保原图、按指令只改指定部分
   'TextEncodeQwenImage21', 'BatchImagesNode',
-  // 像素级局部编辑（2026-12-13）：黑白遮罩挂到 GH 节点的 mask 口（白改黑保）
-  'LoadImageMask',
 ])
 
 /** 反查：class_type → 角色名 */
@@ -1015,17 +1013,6 @@ export function qwenEditBuilder(template, defaults = {}) {
     }
     if (saveHit) applied.push('prefix')
     else skipped.push('prefix')
-
-    // 像素级局部编辑（2026-12-13 主人要「只改这一块、别的地方别动」）：
-    // 模板里有一个 LoadImageMask（默认不接、图像文件名随便），只有这次真带了遮罩才挂上去。
-    // 遮罩节点自己的 image 由 draw() 上传后改好；这里只负责把它的 MASK 输出接到 enc.mask。
-    const maskId = Object.keys(wf).find((id) => wf[id]?.class_type === 'LoadImageMask')
-    const maskName = ctx.maskName ?? defaults.maskName
-    if (maskId && maskName) {
-      wf[maskId].inputs = { ...(wf[maskId].inputs ?? {}), image: String(maskName), channel: wf[maskId].inputs?.channel ?? 'red' }
-      enc.mask = [maskId, 0]
-      applied.push('mask')
-    } else if (maskId) skipped.push('mask')
 
     const clipId = Object.keys(wf).find((id) => wf[id]?.class_type === 'CLIPLoader')
     if (clipId && defaults.qwenClip) {
