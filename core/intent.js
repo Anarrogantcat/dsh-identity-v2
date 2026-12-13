@@ -290,10 +290,17 @@ export function decide(ev = {}, opts = {}) {
     return { ok: true, data: { respond: false, reason: '没有信号', hard: false } }
   }
 
-  // 冷却：刚插过就不插
+  // 冷却：刚插过就不再「插话」。
+  // 2026-12-14 02:38 真事故：她刚回完「在呢，啥事」，紧接着主人问「你在干啥」，
+  // 被这条冷却当成「插话」吞掉（audit: reply.silent reason=插话冷却中）。
+  // 冷却只该压「还没轮到你说话时硬搭腔」，不该压「对话里被追问」：
+  // 窗口最后一条就是她说的 → 对方是在接她的话，不冷却。
+  const winTurns = Array.isArray(win?.turns) ? win.turns : []
+  const lastTurn = winTurns.length ? winTurns[winTurns.length - 1] : null
+  const justSpoke = Boolean(lastTurn && lastTurn.mine)
   const now = Number(opts.now) || Date.now()
   const lastAt = Number(opts.lastInsertAt) || 0
-  if (lastAt && now - lastAt < INTENT.cooldownMs) {
+  if (lastAt && now - lastAt < INTENT.cooldownMs && !justSpoke) {
     return {
       ok: true,
       data: { respond: false, reason: '插话冷却中', hard: false, cooldownLeftMs: INTENT.cooldownMs - (now - lastAt) },
@@ -359,6 +366,9 @@ export function selfTest() {
   // 冷却：刚插过就不插
   const rCool = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, now: 1e12, lastInsertAt: 1e12 - 10_000, rng: () => 0 })
   cases.push({ name: '插话冷却内不再插', pass: rCool.data.respond === false && rCool.data.reason.includes('冷却'), got: rCool.data.reason })
+  const winAfterHer = { turns: [...coldTurns.slice(1), { who: 'me', text: '在呢，啥事', mine: true }] }
+  const rFollow = decide({ scope: 'group:1', text: '你在干啥' }, { window: winAfterHer, now: 1e12, lastInsertAt: 1e12 - 8_000, relation: 'owner', rng: () => 0 })
+  cases.push({ name: '刚说完就被追问 → 不吞', pass: rFollow.data.respond === true, got: rFollow.data.reason })
   // 概率上限
   cases.push({ name: '软信号概率 ≤ softCap', pass: rCold.data.p <= 0.25 + 1e-9 })
 
