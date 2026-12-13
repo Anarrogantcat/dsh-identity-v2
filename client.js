@@ -596,7 +596,7 @@ window.__ModuleLoader__.load({
             state: videoOn ? 'on' : 'off',
             name: '视频',
             why: videoOn
-              ? `可用 · ${video?.seconds ?? 5} 秒 ${video?.width ?? 832}×${video?.height ?? 480} · ${video?.steps ?? 4} 步${video?.unetHigh ? '' : '（底模名没填）'}`
+              ? `可用 · ${video?.seconds ?? 5} 秒 ${video?.width ?? 832}×${video?.height ?? 480} · ${video?.steps ?? 4} 步 · 档 ${video?.quality || '标准'}${video?.template ? ` · 模板 ${video.template}` : ''}`
               : (video ? `关 · 设置→视频 里打开` : '检查中 · 取不到视频配置'),
           }),
           h(Light, {
@@ -615,7 +615,7 @@ window.__ModuleLoader__.load({
             state: llm?.local?.enabled ? 'on' : 'warn',
             name: '本机模型',
             why: llm?.local?.enabled
-              ? `兜底开 · ${String(llm.local.model ?? '').split(':').pop() || '未选模型'}`
+              ? `兜底开 · ${String(llm.local.model ?? '').split(':').pop() || '未选模型'} · 用途：聊天/蒸馏/提示词`
               : '备着 · 云端没余额/超时才接（设置→对话→本机模型）',
           }),
           h(Light, {

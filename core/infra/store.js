@@ -9,18 +9,44 @@
  *
  * 这一层不认识任何业务概念。它只知道「路径 → 内容」。
  */
-import { promises as fsp } from 'node:fs'
+import { promises as fsp, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 
 /** 当前存储格式版本。改结构时 +1 并写迁移。 */
 export const STORE_VERSION = 1
 
-/** 根目录：优先环境变量，否则 ~/.dsh/storages/dsh-identity-v2 */
+/** 旧位置：~/.dsh/storages/dsh-identity-v2（C 盘）。只作为默认与迁移来源。 */
+export function legacyDataRoot(home = homedir()) {
+  return join(home, '.dsh', 'storages', 'dsh-identity-v2')
+}
+
+/**
+ * 根目录解析（纯函数，便于测试）：
+ *   env(IDENTITY_V2_DATA) > 旧目录里的 data-root.txt 指针 > 旧目录
+ * 指针是迁移脚本写的：把数据搬到 D 盘后，插件按指针读，不用改任何业务代码。
+ */
+export function resolveDataRoot({ env = process.env.IDENTITY_V2_DATA, pointer = '', home = homedir() } = {}) {
+  if (env && String(env).trim()) return resolve(String(env).trim())
+  if (pointer && String(pointer).trim()) return resolve(String(pointer).trim())
+  return legacyDataRoot(home)
+}
+
+let cachedPointer = undefined
+/** 读旧目录里的指针（同步一次，缓存在进程里；指针变了要重启） */
+export function dataRootPointer(home = homedir()) {
+  if (cachedPointer !== undefined) return cachedPointer
+  try {
+    cachedPointer = readFileSync(join(legacyDataRoot(home), 'data-root.txt'), 'utf8').trim()
+  } catch {
+    cachedPointer = ''
+  }
+  return cachedPointer
+}
+
+/** 根目录：环境变量 > 指针 > 旧位置 */
 export function dataRoot() {
-  const env = process.env.IDENTITY_V2_DATA
-  if (env && env.trim()) return resolve(env.trim())
-  return join(homedir(), '.dsh', 'storages', 'dsh-identity-v2')
+  return resolveDataRoot({ pointer: dataRootPointer() })
 }
 
 /** 子路径解析。所有业务模块都用它，不许自己拼 join(dataRoot(), ...) */

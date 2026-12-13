@@ -475,6 +475,10 @@ function videoCard({ cfg }) {
     width: Number.isFinite(Number(v.width)) ? Number(v.width) : null,
     height: Number.isFinite(Number(v.height)) ? Number(v.height) : null,
     outDir: v.outDir ? String(v.outDir) : null,
+    quality: String(v.quality ?? ''),
+    fps: Number.isFinite(Number(v.fps)) ? Number(v.fps) : null,
+    template: String(v.workflowPath ?? '').split(/[\\\\/]/).pop(),
+    loras: { enabled: v.loraEnabled !== false, max: Number.isFinite(Number(v.loraMax)) ? Number(v.loraMax) : null },
     ok: true,
   }
 }
@@ -512,6 +516,9 @@ async function llmCard({ cfg }) {
       enabled: l.local?.enabled === true,
       model: String(l.local?.model ?? ''),
       baseUrl: String(l.local?.baseUrl ?? ''),
+      // 用途是全流程共享的（2026-12-12：面板要把「它到底管什么」写出来）
+      uses: ['聊天兜底', '人格蒸馏', '画图提示词扩写', '画风判定'],
+      note: '云端没余额/超时才接；画图或学习忙时跳过（GPU 错峰）',
     },
     ok: true,
   }
