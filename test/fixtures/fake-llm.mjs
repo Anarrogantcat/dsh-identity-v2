@@ -29,6 +29,7 @@ export async function fakeGenerate(req = {}) {
       // 阶段 8：工具调用与结束原因也进了真返回，假模型同步带空数组/空串。
       toolCalls: [],
       finish: '',
+      localSkipped: false,
     },
   }
 }
@@ -67,4 +68,4 @@ export function fakeRawLlm() {
 
 /** G4 用的字段清单（两边都从各自实现里读，这里只声明该有的集合） */
 export const GENERATE_RESULT_FIELDS = ['ok']
-export const GENERATE_DATA_FIELDS = ['text', 'reasoning', 'model', 'effort', 'ms', 'toolCalls', 'finish']
+export const GENERATE_DATA_FIELDS = ['localSkipped', 'text', 'reasoning', 'model', 'effort', 'ms', 'toolCalls', 'finish']

@@ -118,10 +118,6 @@ export function leftoverSubject(text = '') {
  * 只说了张数/尺寸/风格（「画两张」「画一张赛博朋克」「画一张2K」）都算没有主体：
  * 这种就交给她自己想。宁可多想一个画面，也别再反问尺寸让主人烦。
  */
-export function hasSubject(text = '') {
-  return leftoverSubject(text).length >= 1
-}
-
 /**
  * 自己挑一个画面。
  *
@@ -162,11 +158,6 @@ export function selfTest() {
     return () => seq[Math.min(i++, seq.length - 1)]
   }
 
-  cases.push({ name: '「画两张」没有主体', pass: hasSubject('画两张') === false })
-  cases.push({ name: '「画一张2K」没有主体', pass: hasSubject('画一张2K') === false })
-  cases.push({ name: '「画一张赛博朋克」只有风格', pass: hasSubject('画一张赛博朋克') === false })
-  cases.push({ name: '「画个猫」有主体', pass: hasSubject('画个猫') === true })
-  cases.push({ name: '「画一张赛博朋克少女」有主体', pass: hasSubject('画一张赛博朋克少女') === true })
   cases.push({ name: '认风格：动漫', pass: detectStyle('画一张日系动漫风') === 'anime' })
   cases.push({ name: '认不出风格回 null', pass: detectStyle('画个猫') === null })
 

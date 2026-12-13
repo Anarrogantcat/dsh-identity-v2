@@ -104,34 +104,47 @@ function checkG3() {
 // 第一个 } 会在插值处提前截断，字段被误读成只剩 text（首跑踩过）。
 function dataBlockFields(src) {
   const s = String(src)
-  const m = s.search(/data:\s*\{/)
-  if (m < 0) return []
-  let i = s.indexOf('{', m)
-  let depth = 0
-  let start = i + 1
-  const parts = []
-  let quote = ''
-  for (let k = i; k < s.length; k++) {
-    const c = s[k]
-    if (quote) {
-      if (c === '\\') { k++; continue }
-      if (c === quote) quote = ''
-      continue
+  const out = new Set()
+  const re = /data:\s*\{/g
+  let mm
+  while ((mm = re.exec(s))) {
+    const i = s.indexOf('{', mm.index)
+    if (i < 0) break
+    let depth = 0
+    let quote = ''
+    let end = -1
+    for (let k = i; k < s.length; k++) {
+      const c = s[k]
+      if (quote) {
+        if (c === '\\') { k++; continue }
+        if (c === quote) quote = ''
+        continue
+      }
+      if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+      if (c === '{') depth++
+      else if (c === '}') { depth--; if (depth === 0) { end = k; break } }
     }
-    if (c === '"' || c === "'" || c === '`') { quote = c; continue }
-    if (c === '{') depth++
-    else if (c === '}') {
-      depth--
-      if (depth === 0) { parts.push(s.slice(start, k)); break }
-    } else if (c === ',' && depth === 1) {
-      parts.push(s.slice(start, k))
-      start = k + 1
+    if (end < 0) break
+    const body = s.slice(i + 1, end)
+    let d2 = 0
+    let q2 = ''
+    let fStart = 0
+    const push = (seg) => {
+      const name = String(seg).split(':')[0].trim()
+      if (/^[A-Za-z_$][\w$]*$/.test(name)) out.add(name)
     }
+    for (let k = 0; k <= body.length; k++) {
+      const c = body[k]
+      if (k === body.length) { push(body.slice(fStart)); break }
+      if (q2) { if (c === '\\') { k++; continue } if (c === q2) q2 = ''; continue }
+      if (c === '"' || c === "'" || c === '`') { q2 = c; continue }
+      if (c === '{' || c === '[' || c === '(') d2++
+      else if (c === '}' || c === ']' || c === ')') d2--
+      else if (c === ',' && d2 === 0) { push(body.slice(fStart, k)); fStart = k + 1 }
+    }
+    re.lastIndex = end + 1
   }
-  return parts
-    .map((p) => p.split(':')[0].trim())
-    .filter((x) => /^[A-Za-z_$][\w$]*$/.test(x))
-}
+  return [...out]}
 
 // ---------- G4: 假模型与真实签名 ----------
 function checkG4() {

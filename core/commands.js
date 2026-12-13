@@ -9,7 +9,6 @@
  * 这一层不认识 QQ：只吃 Event，吐一句回复文本。通道层负责发出去。
  */
 import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.js'
-import { viewPacks } from '../capability/promptPacks.js'
 import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
 import { sceneOf } from './event.js'
 import { recallDraw } from './drawRecent.js'
@@ -376,6 +375,7 @@ export async function dispatch(req = {}) {
 
     // ---- 画风/风格清单（#画风）：不判断命中，只列「能说什么」 ----
     case '画风': {
+      const { viewPacks } = await import('../capability/promptPacks.js')
       const packs = viewPacks(cfg?.draw?.promptPacks ?? []).filter((x) => x.enabled !== false)
       const GROUP = { comp: '构图', light: '光线', lens: '镜头', mat: '材质', style: '画风', theme: '题材', yusu: '整套画风' }
       const by = new Map()
@@ -812,6 +812,18 @@ async function runPersonaLearn(action, arg, req) {
 
   const { data } = await loadPersona(cfg)
   const list = Array.isArray(data.candidates) ? data.candidates : []
+
+  if (action === '蒸馏') {
+    const { distillPersona } = await import('./personaLearn.js')
+    const r = await distillPersona({ cfg })
+    if (!r.ok) return { handled: true, ok: false, say: '蒸馏没成：' + (r.reason ?? r.code ?? '未知原因') }
+    const added = r.candidates ?? 0
+    return {
+      handled: true,
+      ok: true,
+      say: '蒸了一锅：从 ' + (r.lines ?? 0) + ' 句真话里提了 ' + added + ' 条候选，已写进候选区。要收哪条：「#人设 采纳 1」。',
+    }
+  }
 
   if (action === '候选') {
     if (!list.length) {

@@ -961,11 +961,15 @@ export async function apply(ctx, config = {}) {
           // createLlm 内部调的就是这个闭包（读模块级 hostTransport），
           // 所以卸载时只要 clearHostLlm()，这个对象自然就取不到通道了，不用额外清 impl.llm
           // —— 保留了「想单独替换 impl.llm」的余地。
+          const ab = await import('./capability/abilities.js')
+          const pp = await import('./capability/promptPacks.js')
           mind.install({
     llm: createLlm(),
     web: () => softGet(ctx, 'web'),
     // 官方服务端联网要账号凭证：挂一个惰性取 deepseekAccount 的函数（没登录时返回 null）
     account: () => softGet(ctx, 'deepseekAccount'),
+    abilities: ab,
+    promptPacks: pp,
   })
           started.push('llm')
         } catch (err) {

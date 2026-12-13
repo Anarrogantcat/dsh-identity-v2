@@ -32,7 +32,7 @@ const STRANGER_NOTICE_LINES = [
 
 function strangerNoticeFor(ev, cfg, now) {
   if (cfg?.scope?.strangerNotice === false) return ''
-  if (!String(ev?.scope ?? '').startsWith('dm:')) return ''
+  if (sceneOf(ev?.scope) !== 'c2c') return ''
   const who = String(ev?.who ?? '')
   if (!who) return ''
   const last = strangerNoticeShown.get(who) ?? 0
@@ -45,7 +45,6 @@ function strangerNoticeFor(ev, cfg, now) {
 }
 import { buildPersona } from './persona.js'
 import { createNativeWeb } from './websearch-native.js'
-import * as abilities from '../capability/abilities.js'
 import * as principles from './principles.js'
 import { redactOutbound } from './infra/redact.js'
 import * as mood from './mood.js'
@@ -87,7 +86,7 @@ function personForScope(ev, cfg) {
   if (cfg?.memory?.personLayer === false) return null
   const scope = String(ev?.scope ?? '')
   const devPerson = String(cfg?.identity?.devPerson ?? '').trim()
-  if (devPerson && !scope.startsWith('group:') && !scope.startsWith('dm:')) return devPerson
+  if (devPerson && sceneOf(scope) === 'web') return devPerson
   return String(ev?.who ?? '').trim() || null
 }
 
@@ -262,7 +261,7 @@ function askKeyOf(ev) {
  */
 export function allowNaturalDraw(ev) {
   const scope = String(ev?.scope ?? '')
-  if (!scope.startsWith('group:')) return true
+  if (sceneOf(scope) !== 'group') return true
   return ev?.mentionsMe === true || ev?.toMe === true || ev?.proactive === true || ev?.selfDraw === true
 }
 
@@ -476,7 +475,8 @@ function toolRunnerFor(cfg) {
     // 宿主没装联网服务时 runTool 会明确回「这次没法上网」，不假装。
     // webNative 同理：官方服务端联网（core/websearch-native.js）需要账号凭证，
     // 每次按当前模型名现造一个实例——宿主 web 没有 search provider 时走这条线。
-    return abilities.runTool(name, args ?? {}, {
+    if (!impl.abilities) throw new Error('能力表没装配（abilities 未注入）')
+    return impl.abilities.runTool(name, args ?? {}, {
       cfg,
       ev: ctx.ev,
       web: impl.web,
@@ -486,10 +486,27 @@ function toolRunnerFor(cfg) {
 }
 
 /** 给她看的工具清单（ToolSchema 形状，v12 §8.3）。默认空 = 不给工具。 */
-function toolsFor(cfg) {
-  const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === 'string' && x) : []
+/** 能力表是注入的（index.js 塞 impl.abilities），没注入时按需动态加载一次——core 不静态依赖 capability（v12 §12.1 G7）。 */
+async function abilitiesMod() {
+  if (impl.abilities) return impl.abilities
+  try {
+    impl.abilities = await import('../capability/abilities.js')
+  } catch {
+    impl.abilities = null
+  }
+  return impl.abilities
+}
+
+function abilitiesTextSync() {
+  return impl.abilities?.abilitiesText?.() ?? ''
+}
+
+/** 给她看的工具清单（ToolSchema 形状，v12 §8.3）。默认空 = 不给工具。 */
+async function toolsFor(cfg) {
+  const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === "string" && x) : []
   if (!allowed.length) return null
-  return abilities.toolsFor(allowed)
+  const ab = await abilitiesMod()
+  return ab ? ab.toolsFor(allowed) : null
 }
 
 async function runDraw(ev, opts = {}) {
@@ -986,7 +1003,7 @@ async function handleInner(raw, opts = {}) {
   // 只做加成系数，不改任何硬条件（被 @ 依然是硬信号，冷却照样管）。
   let stanceHit = false
   try {
-    if (typeof impl.stance?.all === 'function' && String(ev.scope ?? '').startsWith('group:')) {
+    if (typeof impl.stance?.all === 'function' && sceneOf(ev.scope) === 'group') {
       const sa = await Promise.resolve(impl.stance.all())
       const topics = (sa?.data?.items ?? [])
         .map((x) => String(x?.topic ?? '').trim())
@@ -1338,7 +1355,7 @@ async function handleInner(raw, opts = {}) {
     recentLine,
     // 「她得知道自己会什么」（用户 m11462 第二点）：能力段由 capability/abilities.js 生成，
     // 白名单里有哪几个工具，就只说哪几个 —— 说了却调不动，比不说更糟。
-    abilitiesText: abilities.abilitiesText(),
+    abilitiesText: abilitiesTextSync(),
     // 三观层：价值排序 + 红线 + 可被主人改的偏好（config.values.prefer）
     principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }),
     // 人格蒸馏采纳层（2026-12-11）：主人从候选区收下的口头禅/雷区，限 3 条
@@ -1404,7 +1421,7 @@ async function handleInner(raw, opts = {}) {
         .filter((t) => !(t.at === at && String(t.text ?? '') === String(ev.text ?? '')))
         .slice(-10),
       // v12 §8.3/§8.4：工具清单 + 单次模型时限（不超总预算余量）
-      tools: opts.tools ?? toolsFor(cfg),
+      tools: opts.tools ?? (await toolsFor(cfg)),
       proactive: ev.proactive === true,
       toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
       timeoutMs: modelTimeout(),
@@ -1511,7 +1528,7 @@ async function handleInner(raw, opts = {}) {
           impl,
           retryHint,
           // 重生成一样受总预算约束，不额外给满额
-          tools: opts.tools ?? toolsFor(cfg),
+          tools: opts.tools ?? (await toolsFor(cfg)),
           toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
           timeoutMs: modelTimeout(),
         })

@@ -410,14 +410,11 @@ export async function maybeDistillBackground(cfg = {}) {
       audit('persona.distill', { ok: false, code: r.code ?? 'fail', phase: 'background' })
       return r
     }
-    const next = normalizePersona({
-      ...data,
-      candidates: mergeCandidates(data.candidates, r.data.fresh, data.adopted),
-      lastDistillAt: now,
-    })
+    const fresh = Array.isArray(r.candidates) ? r.candidates : []
+    const next = normalizePersona(data)
     await savePersona(cfg, next)
-    audit('persona.distill', { ok: true, added: next.candidates.length, phase: 'background' })
-    return { ok: true, data: { added: r.data.fresh.length, candidates: next.candidates.length } }
+    audit('persona.distill', { ok: true, added: r.added ?? fresh.length, total: r.total ?? next.candidates.length, phase: 'background' })
+    return { ok: true, data: { added: r.added ?? fresh.length, candidates: next.candidates.length } }
   } catch (err) {
     audit('persona.distill', { ok: false, code: 'error', message: String(err?.message ?? err).slice(0, 160) })
     return { ok: false, code: 'error' }
