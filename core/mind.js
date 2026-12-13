@@ -54,6 +54,7 @@ import * as promise from './promise.js'
 import * as bond from './bond.js'
 import * as stance from './stance.js'
 import * as people from './people.js'
+import * as relations from './relations.js'
 import * as thinking from './thinking.js'
 import { rememberDraw, redrawSpec, isRedrawAsk } from './drawRecent.js'
 import * as catchphrase from './catchphrase.js'
@@ -173,6 +174,8 @@ const impl = {
   bond,
   stance,
   people,
+  // 关系层（G-5）：谁和谁常一起出现 —— 只从「接话 + 点名」长，不给数字口径。
+  relations,
   // 思考链（阶段 3.5）：回话的 reasoning 落盘。和 experience 一样，
   // 以前 impl 里没有它，接线时忘掉就静默断掉 —— 单元自检拦不住，stage42 拦。
   thinking,
@@ -1296,17 +1299,39 @@ async function handleInner(raw, opts = {}) {
   // 认识的人（阶段 3.6 / v12 §7.7.3）：只在当前消息提到名字时出现——
   // 「说到小明才提小明」，不说别人（T3：不复读名单）。
   let peopleLine = ''
+  let rosterList = []
   try {
     if (typeof impl.people?.roster === 'function' && typeof impl.people?.lineFor === 'function') {
       const ro = await Promise.resolve(impl.people.roster({ limit: 8 }))
       const list = ro?.ok ? ro.data?.items : ro
-      const mentioned = (Array.isArray(list) ? list : []).filter(
-        (it) => it?.who && String(ev.text ?? '').includes(String(it.who)),
-      )
+      rosterList = Array.isArray(list) ? list : []
+      const mentioned = rosterList.filter((it) => it?.who && String(ev.text ?? '').includes(String(it.who)))
       peopleLine = impl.people.lineFor(mentioned)
     }
   } catch {
     peopleLine = ''
+  }
+
+  // 关系层（G-5）：每条群聊留一次「接话/点名」证据；人设里只说 0~2 句谁和谁熟。
+  // 失败一律静默 —— 关系层坏了不能拖垮回复。
+  let relationsLine = ''
+  try {
+    if (ev.scope && ev.text && typeof impl.relations?.observe === 'function') {
+      void Promise.resolve(
+        impl.relations.observe({
+          scope: ev.scope,
+          from: { who: ev.who, name: ev.senderName ?? ev.name ?? null },
+          text: ev.text,
+          roster: rosterList,
+          at,
+        }),
+      ).catch(() => {})
+    }
+    if (ev.scope && typeof impl.relations?.lines === 'function') {
+      relationsLine = String(await Promise.resolve(impl.relations.lines({ scope: ev.scope, who: ev.who, limit: 2 })) || '')
+    }
+  } catch {
+    relationsLine = ''
   }
 
   // 关于「正在说话的人」的印象（同一人 C2）：只给这个人，不说给别人听。
@@ -1351,6 +1376,7 @@ async function handleInner(raw, opts = {}) {
     stanceLine,
     ownerLine,
     peopleLine,
+    relationsText: relationsLine,
     promiseLine,
     recentLine,
     // 「她得知道自己会什么」（用户 m11462 第二点）：能力段由 capability/abilities.js 生成，

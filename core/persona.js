@@ -250,6 +250,8 @@ export function buildPersona(opts = {}) {
   const peopleLine = [String(opts.peopleLine ?? '').trim(), String(opts.aboutText ?? '').trim()]
     .filter(Boolean)
     .join('\n')
+  // 关系层（G-5）：谁和谁常一起出现，0~2 句；没证据就是空串
+  const relationsText = String(opts.relationsText ?? '').trim()
   // 承诺段与刚才的对话（都在情绪之后被砍；承诺优先于对话）
   const promiseLine = String(opts.promiseLine ?? '').trim()
   const recentLine = String(opts.recentLine ?? '').trim()
@@ -351,10 +353,36 @@ export function buildPersona(opts = {}) {
     else dropped.push('people')
   }
 
+  // 6.15) 关系层（G-5）：别人之间的关系，只在她真看到过证据时才出现
+  let relationsOut = ''
+  if (relationsText) {
+    const left =
+      budget -
+      (coreText.length +
+        sceneOut.length +
+        growthOut.length +
+        moodOut.length +
+        bondOut.length +
+        stanceOut.length +
+        ownerOut.length +
+        peopleOut.length +
+        reserve +
+        6)
+    if (left > 10) relationsOut = fit(relationsText, left).text
+    else dropped.push('relations')
+  }
+
   // 6.2) 自我认知段合计 ≤120 字（v12 §7.7.5）：超出先砍情绪、再砍 people、最后 owner
   const SELF_CAP = 120
-  let over = moodOut.length + ownerOut.length + peopleOut.length - SELF_CAP
+  let over = moodOut.length + ownerOut.length + peopleOut.length + relationsOut.length - SELF_CAP
   while (over > 0) {
+    if (relationsOut) {
+      const cut = Math.min(over, relationsOut.length)
+      relationsOut = relationsOut.slice(0, Math.max(0, relationsOut.length - cut)).trim()
+      over -= cut
+      dropped.push('relations:部分')
+      continue
+    }
     if (moodOut) {
       const cut = Math.min(over, moodOut.length)
       moodOut = moodOut.slice(0, moodOut.length - cut)
@@ -427,6 +455,7 @@ export function buildPersona(opts = {}) {
   if (stanceOut) { parts.push(stanceOut); kept.push('stance') }
   if (ownerOut) { parts.push(ownerOut); kept.push('owner') }
   if (peopleOut) { parts.push(peopleOut); kept.push('people') }
+  if (relationsOut) { parts.push(relationsOut); kept.push('relations') }
   if (promiseOut) { parts.push(promiseOut); kept.push('promise') }
   if (recentOut) { parts.push(recentOut); kept.push('recent') }
   parts.push(values)

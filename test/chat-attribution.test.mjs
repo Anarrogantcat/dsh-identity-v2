@@ -129,3 +129,16 @@ test('用例7：底线不再写「不装人」，三观带偏好与情绪（主�
   assert.ok(KERNEL.values.some((v) => v.includes('偏好')), '三观要写进她自己的偏好')
   assert.ok(KERNEL.values.some((v) => v.includes('情绪')), '三观要写情绪会影响说话')
 })
+
+test('用例8：关系层句子只在有证据时进人设（G-5）', async () => {
+  const { buildPersona } = await import('../core/persona.js')
+  const withRel = buildPersona({
+    scope: 'group:1',
+    budget: 1400,
+    relationsText: '你记得这些关系：「阿杰」和「小鱼」最近总一块儿出现。',
+  })
+  assert.ok(withRel.data.text.includes('阿杰') && withRel.data.text.includes('小鱼'), '有证据时应进人设')
+  assert.ok(withRel.data.kept.includes('relations'), 'kept 应记 relations')
+  const noRel = buildPersona({ scope: 'group:1', budget: 1400 })
+  assert.ok(!noRel.data.text.includes('阿杰'), '没证据时不该出现关系句')
+})
