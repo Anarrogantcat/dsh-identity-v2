@@ -254,6 +254,29 @@ function normalizeToolArgs(raw) {
 }
 
 /**
+ * 当前这条消息拼成给模型看的一行。
+ *
+ * 历史消息一直是带名字的（compose 里 history.map 拼 `${h.name || h.who || '对方'}：`），
+ * 但当前这条以前只喂 ev.text —— 群里她分不清这句是谁说的，
+ * 只能靠猜，于是经常答成「你们」或者接错人。
+ *
+ * 规则：群场景 + 有名字才加「名字：」前缀；私聊不加（就两个人，前缀是噪音）；
+ * 名字为空就原样返回，绝不留一个「null：」或「：」在提示词里。
+ *
+ * @param {{scope?:string, senderName?:string|null, name?:string|null, text?:any}} ev
+ * @returns {string}
+ */
+export function asUserLine(ev = {}) {
+  const text = String(ev?.text ?? '')
+  const name = ev?.senderName ?? ev?.name ?? null
+  const scope = String(ev?.scope ?? '')
+  if (scope.startsWith('group') && name != null && String(name).trim()) {
+    return `${String(name).trim()}：${text}`
+  }
+  return text
+}
+
+/**
  * 拼一条 Reply。
  *
  * 这一层**不生成内容** —— 说话的是模型（阶段 7 的 llm）。
@@ -284,7 +307,7 @@ export async function compose(opts = {}) {
     : ''
   // 多轮上下文：由调用方给（mind 从体验窗口拼），没给就退化成单句
   const history = Array.isArray(opts.history) ? opts.history.filter((h) => h && String(h.text ?? '').trim()) : []
-  const userText = [memoryLines.join('\n'), mediaNote, String(ev.text ?? '')]
+  const userText = [memoryLines.join('\n'), mediaNote, asUserLine(ev)]
     .filter((s) => typeof s === 'string' && s.trim())
     .join('\n\n')
 

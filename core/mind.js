@@ -1563,7 +1563,7 @@ async function handleInner(raw, opts = {}) {
       /* 记忆坏了不影响沉默 */
     }
     try {
-      await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
+      await impl.experience.record({ scope: ev.scope, who: ev.who, name: ev.senderName ?? ev.name ?? null, text: ev.text, mine: false, at })
     } catch {
       /* ignore */
     }
@@ -1640,7 +1640,7 @@ async function handleInner(raw, opts = {}) {
 
   // 8) 体验记账：两边都记，回与不回都算「刚才发生过」
   try {
-    await impl.experience.record({ scope: ev.scope, who: ev.who, text: ev.text, mine: false, at })
+    await impl.experience.record({ scope: ev.scope, who: ev.who, name: ev.senderName ?? ev.name ?? null, text: ev.text, mine: false, at })
     await impl.experience.record({ scope: ev.scope, who: 'self', text: outText, mine: true, at })
   } catch {
     /* ignore */

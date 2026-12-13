@@ -5,8 +5,8 @@
  * 所以按 v12 的描述重写，不追求和旧版逐字节一致：职责是「形态卫生」，不是替她生成内容。
  *
  * 三层：
- *   check(text)  → 报告命中了什么（黑名单/分点作文/markdown/结尾套话）
- *   rewrite(text) → 做一次机械重写（去黑名单句、去排版、收句号），不改意思
+ *   check(text)  → 报告命中了什么（黑名单/分点作文/markdown/结尾套话/鱼八股）
+ *   rewrite(text) → 做一次机械重写（去黑名单句、去排版、剔鱼八股引导语、收句号），不改意思
  *   degrade(text) → 还脏就取前两句（≤80 字），宁短不念稿
  *   guard(text)  → 上面三步串起来，返回 {text, mode: 'clean'|'rewritten'|'degraded', hits}
  *
@@ -48,6 +48,35 @@ const RE_INLINE_CODE = /`([^`]+)`/g
 // 分点作文的连接词：≥2 个不同连接词 + ≥3 个句子才判「申论体」
 const ESSAY_CONNECTORS = ['首先', '其次', '再次', '然后', '最后', '第一', '第二', '第三', '总之', '综上', '此外', '另外']
 
+/**
+ * 鱼八股：AI 论文腔的引导语（v13 出口卫生补的一类）。
+ *
+ * 和申论体不一样：申论体是「首先/其次」的骨架，这些是句子里插的一段腔调，
+ * 删掉引导语、后面的话照样成立（「值得一提的是成本更低」→「成本更低」）。
+ *
+ * 只匹配明确的整段引导语，不按「总」「说」「本质」这种单字判 ——
+ * 单字误伤会把正常口语（「她总说随便」）改烂，那是另一种八股。
+ */
+const FISH = [
+  /总的来说[，,：:、]?/,
+  /总而言之[，,：:、]?/,
+  /综上所述[，,：:、]?/,
+  /值得一提的是[，,：:、]?/,
+  /某种程度上[，,：:、]?/,
+  /说白了[，,：:、]?/,
+  /换句话说[，,：:、]?/,
+  /归根结底[，,：:、]?/,
+  /不难看出[，,：:、]?/,
+  /由此可见[，,：:、]?/,
+  /一言以蔽之[，,：:、]?/,
+  /从某种意义上(?:来说|来讲|看)?[，,：:、]?/,
+  /换个角度看[，,：:、]?/,
+  /本质上来说[，,：:、]?/,
+]
+
+/** rewrite 用：把上面这些引导语一起当全局替换源（不另外维护一份短语表）。 */
+const FISH_REMOVE = new RegExp(FISH.map((re) => re.source).join('|'), 'g')
+
 /** 命中报告：不为空就说明不该原样出街 */
 export function check(text) {
   const s = String(text ?? '')
@@ -67,6 +96,8 @@ export function check(text) {
   const connectors = ESSAY_CONNECTORS.filter((c) => s.includes(c))
   const sentences = s.split(/[。！？!?\n]+/).filter((x) => x.trim())
   if (connectors.length >= 2 && sentences.length >= 3) hits.push('essay')
+  // 鱼八股：命中任一条论文腔引导语就记 yubagu（rewrite 会把这些引导语剔掉）
+  if (FISH.some((re) => re.test(s))) hits.push('yubagu')
   return { clean: hits.length === 0, hits }
 }
 
@@ -93,6 +124,12 @@ export function rewrite(text) {
     })
     .join('')
   s = cut
+  // 2.5) 鱼八股：剔除论文腔引导语，保留它后面的话（「值得一提的是成本更低」→「成本更低」）。
+  //      只在真的命中时才清句首的孤儿标点，没命中的文本一个字节都不动。
+  //      「不是……而是」这种可能真是口语的句式一律不拆：这里只删引导语本身。
+  const beforeFish = s
+  s = s.replace(FISH_REMOVE, '')
+  if (s !== beforeFish) s = s.replace(/(^|[。！？!?\n])\s*[，,、：:]\s*/g, '$1')
   // 3) 去「首先/其次」这类申论连接词（去掉后就不是分点作文了；句首或行首才去）
   const connRe = new RegExp('(^|[。！？!?\\n])\\s*(' + ESSAY_CONNECTORS.join('|') + ')[，,、：:]?\\s*', 'g')
   s = s.replace(connRe, '$1')
