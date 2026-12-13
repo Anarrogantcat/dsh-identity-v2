@@ -111,3 +111,14 @@ test('用例5：人设补丁把鱼八股写进句子，不靠出口再删', asyn
   assert.ok(NO_ASSISTANT.includes('别拆成论点'), '应要求别写成分点作文')
   assert.ok(rulesAudit().ok, '常驻规则仍应 ≤5 条')
 })
+
+test('用例6：群聊人设带接话语气示范（2026-12-13 主人：聊天弱智）', async () => {
+  const { buildPersona } = await import('../core/persona.js')
+  const group = buildPersona({ scope: 'group:1', budget: 1400 })
+  assert.ok(group.data.text.includes('语气示范'), '群聊人设应含语气示范段')
+  assert.ok(group.data.text.includes('这多少钱'), '示范应覆盖「被问价」这类接话')
+  const dm = buildPersona({ scope: 'dm:1', budget: 1400 })
+  assert.ok(dm.data.text.includes('语气示范'), '私聊也要示范')
+  const web = buildPersona({ scope: 'web:1', budget: 1400 })
+  assert.ok(!web.data.text.includes('语气示范'), '开发会话不该塞聊天示范')
+})

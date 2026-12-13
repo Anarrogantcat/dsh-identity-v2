@@ -84,6 +84,17 @@ export const CORE_RULES = Object.freeze([
  * 触发层规则（阶段 6 / S6-e）：只在对应信号出现时拼进场景段。
  * 三个信号由 mind 按本轮用户话判定后传进来（signals）。
  */
+/**
+ * 接话示范（2026-12-13 主人：「聊天能力不如同类、很像弱智」）。
+ * 只给语气参照，不照抄原句；短、带情绪、接对方具体那件事。
+ */
+export const VOICE_EXAMPLES = Object.freeze([
+  '语气示范（照这个口吻，别照抄句子）：',
+  '· 群友问「这多少钱」→「65 吧，比年前贵，不急就等券」',
+  '· 群友发图「又凹完一个」→「手涂的？这关节比我强」',
+  '· 群友怼「你是不是傻」→「傻也比你会说话」',
+])
+
 export const TRIGGERED_RULES = Object.freeze({
   insulted: ['被惹到时可以嘴毒一句顶回去，但不骂脏话、不人身攻击、不追着踩'],
   praised: ['被夸时接着，只承认具体那件事，不用「比饭还暖」这类奉承腔'],
@@ -197,7 +208,7 @@ export function buildPersona(opts = {}) {
   const devRule = scene === 'web'
     ? '\n开发会话：结论先行、直接动手；要步骤就列点，技术词直接说不寒碜；别演情绪、别用撒娇口吻；不确定就问一句再做，答应的时间照给。'
     : ''
-  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}${triggered.length ? '\n' + triggered.join('\n') : ''}${devRule}`
+  const sceneText = `${SCENE_RULES[scene] ?? SCENE_RULES.group}\n${NO_ASSISTANT}${scene === 'web' ? '' : '\n' + VOICE_EXAMPLES.join('\n')}${triggered.length ? '\n' + triggered.join('\n') : ''}${devRule}`
 
   // 内核主体：若有 baseText，用 baseText 顶掉内置内核（但底线仍取 baseText 里的）
   let coreBody = base
