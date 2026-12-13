@@ -316,7 +316,8 @@ export function selfTest() {
 
   // 插话概率封顶 0.5
   const p = insertProbability({ seven: { joy: 1, desire: 1 }, relation: 'owner' })
-  cases.push({ name: '插话概率封顶 0.5', pass: p === 0.5, got: p })
+  // softCap 从 0.5 调到 0.25（主人一说话就刷屏）：断言跟常量走，别写死数值
+  cases.push({ name: '插话概率封顶 softCap（0.25）', pass: p === INTENT.softCap && INTENT.softCap === 0.25, got: p })
 
   // 相似度
   cases.push({ name: '完全相同 = 1', pass: similarity('在吗', '在吗') === 1 })

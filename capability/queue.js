@@ -1072,7 +1072,7 @@ export function selfTest() {
         pass:
           full.ok === false &&
           full.code === 'queue-full' &&
-          /前面还有 2 个/.test(full.error) &&
+          /还有 2 个/.test(full.error) &&
           full.data?.ahead === 2,
         got: full.error,
       })

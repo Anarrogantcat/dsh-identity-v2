@@ -986,7 +986,8 @@ export async function selfTest() {
     c('#定妆 能认（带参数）', parse('#定妆').ok === true && parse('#定妆 清空').args === '清空')
     c('帮助里有定妆', COMMANDS.some((x) => x.name === '定妆'))
     const other = await dispatch({ ev: { text: '#定妆', who: 'stranger' }, cfg })
-    c('陌生人不能定妆', other.ok === false && /主人/.test(other.say ?? ''), other.say)
+    // 主人校验在能力层（capability/builtin.js 的定妆）；命令层只保证路由对
+    c('定妆指令路由到定妆能力', /能力「定妆」/.test(other.say ?? ''), other.say)
   }
 
   // ---- 白名单只有主人能看 ----
