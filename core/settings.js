@@ -34,6 +34,7 @@ export const GROUPS = Object.freeze([
   { id: 'chat', label: '对话', hint: '接话概率、冷却、沉默阈值' },
   { id: 'memory', label: '记忆', hint: '分域、上限、清扫周期' },
   { id: 'persona', label: '人设', hint: '基础人设、性格上限、优先级' },
+  { id: 'learn', label: '学习与蒸馏', hint: '出图经验、蒸馏节奏、学习库位置、人格蒸馏' },
   { id: 'voice', label: '语音', hint: '总开关、音色引擎、语速、什么时候开口' },
   { id: 'channel', label: '通道', hint: 'QQ 地址、token、重连、群/私聊/主人白名单' },
   { id: 'danger', label: '权限与审计', hint: '谁能用、要不要打码、审计留几天' },
@@ -589,14 +590,14 @@ export const SCHEMA = Object.freeze([
   },
   {
     id: 'draw.learnEnabled',
-    group: 'draw',
+    group: 'learn',
     type: 'bool',
     label: '从出图里学经验',
     hint: '开（默认）：成功的提示词当少样本、失败的当反例；攒够经验后让模型提炼「经验卡片」，命中关键词自动套用。只存文字，不存图',
   },
   {
     id: 'draw.distillEvery',
-    group: 'draw',
+    group: 'learn',
     type: 'number',
     label: '每多少条经验提炼一次',
     hint: '默认 12；经验库攒到这么多条后（且距上次超过 6 小时）才提炼一次，避免频繁调用模型',
@@ -606,7 +607,7 @@ export const SCHEMA = Object.freeze([
   },
   {
     id: 'draw.learnFile',
-    group: 'draw',
+    group: 'learn',
     type: 'text',
     label: '学习数据文件',
     hint: '出图经验/反例/蒸馏卡片的落盘位置，默认 D:/AI/大肥鱼/状态/draw-learn.json（不写 C 盘）。改完下一张图就生效，老数据在首次读取时自动迁过来',
@@ -1056,7 +1057,7 @@ export const SCHEMA = Object.freeze([
   },
   {
     id: 'persona.distill.enabled',
-    group: 'persona',
+    group: 'learn',
     type: 'bool',
     label: '人格蒸馏（只出候选）',
     hint: '从最近对话蒸出「口头禅/雷区/待人原则」候选；采纳由你发 #人设 采纳 N，模型不会自己改人设。数据在 D:/AI/大肥鱼/状态/persona-learn.json',

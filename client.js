@@ -328,6 +328,17 @@ window.__ModuleLoader__.load({
         .idn7-pills{margin-left:0;width:100%}
         .idn7-refresh{margin-left:auto}
       }
+      /* 2026-12-14 面板整改：可点卡片外壳只负责点击，撑满格子让卡片等高对齐 */
+      .idn7-clickwrap{display:flex;flex-direction:column;min-width:0}
+      .idn7-clickwrap>.idn7-card{flex:1}
+      .idn7-clickwrap:focus-visible{outline:2px solid var(--accent,#7c6cff);outline-offset:2px;border-radius:var(--radius)}
+      .idn7-clickwrap:hover>.idn7-card{box-shadow:0 0 0 1px var(--accent,#7c6cff)}
+      .idn7-learnrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line,#2c2d33);font-size:12px}
+      .idn7-learnrow:first-of-type{border-top:none;padding-top:2px}
+      .idn7-learnrow>span{opacity:.7;flex:0 0 auto}
+      .idn7-learnrow>b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;word-break:break-word}
+      .idn7-drawer-mask{animation:idn7-fade-in .12s ease-out}
+      @keyframes idn7-fade-in{from{opacity:0}to{opacity:1}}
       @media (prefers-reduced-motion: reduce){
         .idn7-card,.idn7-btn,.idn7-input,.idn7-switch input{transition:none}
         .idn7-light.warn .led{animation:none}
@@ -749,6 +760,43 @@ window.__ModuleLoader__.load({
             )
           : h('p', { className: 'idn7-empty' }, '还没有人物卡。记忆现在存的是「发生过事」，不是「这个人」。'),
         h('div', { className: 'idn7-sub' }, '这一档不是「她能做什么」，是「她记得住谁」。'),
+      )
+    }
+
+    /** 学习行：左名右值（2026-12-14 主人在面板找不到蒸馏） */
+    function LearnRow({ k, v }) {
+      return h('div', { className: 'idn7-learnrow' }, h('span', null, k), h('b', null, v))
+    }
+
+    /** 出图学习卡：经验/反例/蒸馏卡片/最近一次蒸馏 */
+    function LearnDrawCard({ sum }) {
+      const d = sum?.learning?.draw
+      if (!d) return h(Empty, null, '取不到学习库（文件坏了或在别的盘）')
+      const file = String(d.file ?? '')
+      const short = file.split(/[\\/]/).slice(-1)[0] || file
+      return h('div', null,
+        h(LearnRow, { k: '学习库', v: file ? h('span', { title: file }, short) : '—' }),
+        h(LearnRow, { k: '出图经验', v: (d.experience ?? 0) + ' 条' }),
+        h(LearnRow, { k: '反例', v: (d.negatives ?? 0) + ' 条' }),
+        h(LearnRow, { k: '蒸馏卡片', v: (d.learned ?? 0) + ' 条' }),
+        h(LearnRow, { k: '每多少条一蒸', v: (d.every ?? 12) + ' 条' }),
+        h(LearnRow, { k: '最近蒸馏', v: fmtClock(d.lastDistillAt) }),
+        h(LearnRow, { k: '开关', v: d.enabled ? '开' : '关（设置→学习与蒸馏）' }),
+        h('div', { className: 'idn7-sub' }, d.exists ? '经验与卡片都存在上面那个文件里；设置页「学习与蒸馏」能改开关与路径。' : '学习库文件还没建：画几张图后会自动攒经验。'),
+      )
+    }
+
+    /** 人格蒸馏卡：候选/已采纳/最近一次蒸馏 */
+    function LearnPersonaCard({ sum }) {
+      const p = sum?.learning?.persona
+      if (!p) return h(Empty, null, '取不到人格蒸馏库')
+      return h('div', null,
+        h(LearnRow, { k: '候选', v: (p.candidates ?? 0) + ' 条' }),
+        h(LearnRow, { k: '已采纳', v: (p.adopted ?? 0) + ' 条' }),
+        h(LearnRow, { k: '最近蒸馏', v: fmtClock(p.lastDistillAt) }),
+        h(LearnRow, { k: '开关', v: p.enabled ? '开' : '关' }),
+        h(LearnRow, { k: '数据文件', v: p.file ? h('span', { title: p.file }, String(p.file).split(/[\\/]/).slice(-1)[0]) : '—' }),
+        h('div', { className: 'idn7-sub' }, '候选只是候选：采纳要在群里发「#人设 采纳 N」，模型不会自己改人设。'),
       )
     }
 
@@ -1369,14 +1417,14 @@ window.__ModuleLoader__.load({
 
     function Overview({ sum, onDetail }) {
       // 2026-12-14 主人：「总览要么看不出变动要么不详细，无法点击获取详细信息」。
-      // 每张卡都能点开看原始数据（只加壳，不改卡片本身）；今日变动条放在最上面。
+      // 每张卡都能点开看人话详情（只加壳，不改卡片本身）；今日变动条放在最上面。
       const t = sum?.today ?? {}
       const wrap = (title, data, node) => h('div', {
         className: 'idn7-clickwrap',
         role: 'button',
         tabIndex: 0,
-        title: '点开看原始数据',
-        style: { minWidth: 0, borderRadius: 14, cursor: 'pointer' },
+        title: '点开看详情',
+        style: { cursor: 'pointer' },
         onClick: () => onDetail?.({ title, data }),
         onKeyDown: (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDetail?.({ title, data }) }
@@ -1426,6 +1474,12 @@ window.__ModuleLoader__.load({
             wrap('记忆', sum?.memory, h(MemoryCard, { sum })),
           ),
         ),
+        h(Section, { idx: '⑤', title: '学习与蒸馏', cite: '面板以前看不到她在学什么（主人 2026-12-14）' },
+          h('div', { className: 'idn7-grid' },
+            wrap('出图学习', sum?.learning?.draw, h(LearnDrawCard, { sum })),
+            wrap('人格蒸馏', sum?.learning?.persona, h(LearnPersonaCard, { sum })),
+          ),
+        ),
         h(Section, { idx: '系统', title: '正常吗', cite: '给维护者看' },
           h('div', { className: 'idn7-grid' },
             wrap('通道', sum?.registry, h(ChannelCard, { sum })),
@@ -1440,7 +1494,62 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 总览卡片点开的原始数据（2026-12-14）。点空白/按 Esc 关闭。 */
+    // 2026-12-14 主人：「我要的不是看原始数据」——抽屉先给人话（中文字段名），再看细节。
+    const DETAIL_LABELS = {
+      at: '快照时间', scope: '作用域', status: '运行状态', today: '今日', risks: '风险',
+      memory: '记忆', relation: '关系', vital: '在不在', persona: '人格', growth: '成长',
+      moodSeven: '情绪七维', mood: '情绪', layers: '层', lights: '四灯', logs: '日志',
+      registry: '通道注册表', scheduler: '定时任务', draw: '画图', video: '视频', voice: '语音',
+      channel: '通道', people: '人卡', learning: '学习与蒸馏', stance: '立场', values: '三观',
+      needs: '需求', thoughts: '思考', traits: '性格', bond: '好感',
+      draws: '出图', videos: '视频', edits: '改图', replies: '开口', silents: '沉默', openPromises: '待办',
+      count: '条数', events: '事件', event: '事件', eventClass: '类别', stage: '阶段', primary: '主档',
+      candidate: '候选', dropped: '已淘汰', items: '条目', topic: '话题', weight: '权重', seven: '七维',
+      valence: '效价', intensity: '强度', need: '需求', level: '程度', enabled: '开关',
+      file: '文件', exists: '文件在', experience: '经验', negatives: '反例', learned: '蒸馏卡片',
+      lastDistillAt: '最近蒸馏', every: '每多少条一蒸', candidates: '候选', adopted: '已采纳',
+      ok: '正常', error: '错误', errors: '错误', reason: '原因', title: '标题', text: '内容',
+      name: '名字', who: '谁', role: '角色', time: '时间', ts: '时间', why: '为什么',
+      quota: '额度', used: '已用', concurrency: '并发', maxPending: '排队上限', loras: 'LoRA 上限',
+      line: '话', lastLine: '上一句', raw: '原始', degraded: '降级', reply: '回复', sent: '已发',
+      bytes: '字节', lines: '行数', oldestAt: '最早', newestAt: '最新', byClass: '按类别', byEvent: '按事件',
+      limits: '上限', over: '超限', recent: '最近', owner: '主人', other: '其他人', strangers: '陌生人',
+      self: '她自己', trust: '信任', days: '天数', ms: '毫秒', latency: '耗时',
+    }
+    const labelOf = (k) => DETAIL_LABELS[k] ?? k
+    const fmtCell = (v) => {
+      if (v === null || v === undefined) return '—'
+      if (typeof v === 'boolean') return v ? '开' : '关'
+      if (typeof v === 'number') return Number.isFinite(v) ? (Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)) : '—'
+      if (typeof v === 'string') return v.length > 160 ? v.slice(0, 160) + '…' : v
+      if (Array.isArray(v)) return '共 ' + v.length + ' 条'
+      return '（展开）'
+    }
+    const fmtClock = (ms) => {
+      const n = Number(ms)
+      if (!Number.isFinite(n) || n <= 0) return '还没有'
+      try { return new Date(n).toLocaleString('zh-CN', { hour12: false }) } catch { return String(ms) }
+    }
+    function DetailRows({ data, depth = 0 }) {
+      if (data === null || data === undefined) return h('div', { style: { opacity: 0.55, fontSize: 12 } }, '没有数据')
+      const rows = Array.isArray(data)
+        ? data.slice(0, 30).map((v, i) => [String(i + 1), v])
+        : Object.entries(data)
+      if (!rows.length) return h('div', { style: { opacity: 0.55, fontSize: 12 } }, '（空）')
+      return h('div', null, rows.map(([k, v]) => {
+        const isObj = v !== null && typeof v === 'object'
+        return h('div', { key: k, style: { borderTop: depth === 0 ? '1px solid var(--line,#2c2d33)' : '1px dashed var(--line,#2c2d33)', padding: '6px 0' } },
+          h('div', { style: { display: 'flex', gap: 10, fontSize: 12, alignItems: 'baseline' } },
+            h('span', { style: { flex: '0 0 118px', opacity: 0.7 } }, labelOf(k)),
+            h('span', { style: { minWidth: 0, wordBreak: 'break-word' } }, fmtCell(v)),
+          ),
+          isObj ? h('div', { style: { marginTop: 5, marginLeft: 10, borderLeft: '2px solid var(--line,#33343a)', paddingLeft: 10 } },
+            h(DetailRows, { data: Array.isArray(v) ? v.slice(0, 8) : v, depth: depth + 1 })) : null,
+        )
+      }))
+    }
+
+    /** 总览卡片点开的人话详情（2026-12-14 主人：「我要的不是看原始数据」）。点空白/按 Esc 关闭。 */
     function DetailDrawer({ detail, onClose }) {
       React.useEffect(() => {
         if (!detail) return undefined
@@ -1449,8 +1558,6 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('keydown', onKey)
       }, [detail, onClose])
       if (!detail) return null
-      let text = ''
-      try { text = JSON.stringify(detail.data ?? null, null, 2) } catch { text = String(detail.data) }
       return h('div', {
         className: 'idn7-drawer-mask',
         style: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9999, display: 'flex', justifyContent: 'flex-end' },
@@ -1464,10 +1571,10 @@ window.__ModuleLoader__.load({
       },
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
         h('b', null, detail.title),
-        h('span', { style: { opacity: 0.6, fontSize: 12 } }, '原始数据 · Esc/点空白关闭'),
+        h('span', { style: { opacity: 0.6, fontSize: 12 } }, '点空白或 Esc 关闭'),
         h('button', { className: 'idn7-btn', style: { marginLeft: 'auto' }, onClick: onClose }, '关闭'),
       ),
-      h('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12, lineHeight: 1.5, margin: 0 } }, text),
+      h('div', { style: { marginTop: 4 } }, h(DetailRows, { data: detail.data })),
       ))
     }
 

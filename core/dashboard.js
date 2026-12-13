@@ -17,6 +17,7 @@
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import { dataPath } from './infra/store.js'
+import { readFile } from 'node:fs/promises'
 import * as thinking from './thinking.js'
 
 /** 关系好不好，用词不用分（G42：面板也不报数字） */
@@ -69,7 +70,7 @@ export async function dashboardSummary(opts = {}) {
   const auditMod = await import('./infra/audit.js').catch(() => null)
   const schedMod = await import('./infra/scheduler.js').catch(() => null)
 
-  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, video, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think] = await Promise.all([
+  const [m, tr, mem, pr, health, logs, recent, draw, voice, channel, video, learning, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think] = await Promise.all([
     safe('mood', () => mood?.snapshot?.({ now: at }), null),
     safe('traits', () => traits?.all?.(), null),
     // 不带 scope 时 stats() 返回全库聚合（scopes/total/active）——面板记忆卡要一直有数，
@@ -89,6 +90,8 @@ export async function dashboardSummary(opts = {}) {
     safe('channel', () => channelCard({ cfg, auditMod }), null),
     // 视频：只报配置面（开没开、用的哪套底模、落哪），不主动去 ping ComfyUI
     safe('video', () => videoCard({ cfg }), null),
+    // 学习与蒸馏：面板看得见「她在学什么」（出图经验/蒸馏卡片/人格候选）
+    safe('learning', () => learningCard({ cfg }), null),
     // tick 表：面板要看清「哪几个定时任务真的挂着、上次几点跑的」
     safe('ticks', () => {
       const t = schedMod?.listTicks?.()
@@ -294,6 +297,8 @@ export async function dashboardSummary(opts = {}) {
     today,
     risks,
     memory: memCard,
+    // 学习与蒸馏（2026-12-14 主人在面板找不到蒸馏）：只报计数与时间，不把整库搬进面板
+    learning,
     // 关系四档（阶段 9，v7 ① relation）：认得/记得/在意/亲近。
     relation,
     // 她活着吗四格（阶段 9，v7 ① vital）
@@ -426,6 +431,47 @@ function pick(record) {
 }
 
 /** 出图额度卡：只读频率文件，不做任何记账 */
+/**
+ * 学习与蒸馏卡：只读两个 JSON，报计数与「最近一次蒸馏」。
+ * 主人 2026-12-14：「面板和设置还看不到蒸馏相关的」——面板要能直接看到学了多少、最后一蒸是什么时候。
+ */
+async function learningCard({ cfg }) {
+  const readJson = async (p) => {
+    try {
+      return JSON.parse(await readFile(p, 'utf8'))
+    } catch {
+      return null
+    }
+  }
+  const drawFile = String(cfg?.draw?.learnFile ?? '').trim() || 'D:/AI/大肥鱼/状态/draw-learn.json'
+  const personaFile = 'D:/AI/大肥鱼/状态/persona-learn.json'
+  const d = await readJson(drawFile)
+  const p = await readJson(personaFile)
+  const cnt = (a) => (Array.isArray(a) ? a.length : 0)
+  const ts = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0)
+  return {
+    draw: {
+      file: drawFile,
+      exists: Boolean(d),
+      enabled: cfg?.draw?.learnEnabled !== false,
+      every: Number(cfg?.draw?.distillEvery) || 12,
+      experience: cnt(d?.experience),
+      negatives: cnt(d?.negatives),
+      learned: cnt(d?.learned),
+      lastDistillAt: ts(d?.lastDistillAt),
+    },
+    persona: {
+      file: personaFile,
+      exists: Boolean(p),
+      enabled: cfg?.persona?.distill?.enabled !== false,
+      candidates: cnt(p?.candidates),
+      adopted: cnt(p?.adopted),
+      lastDistillAt: ts(p?.lastDistillAt),
+    },
+    ok: true,
+  }
+}
+
 async function drawCard({ cfg, at }) {
   const q = await import('../capability/queue.js').catch(() => null)
   if (!q?.loadQuota || !q?.quotaToObject) return null
