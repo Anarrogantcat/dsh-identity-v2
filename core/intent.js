@@ -297,12 +297,19 @@ export function decide(ev = {}, opts = {}) {
   // 窗口最后一条就是她说的 → 对方是在接她的话，不冷却。
   const winTurns = Array.isArray(win?.turns) ? win.turns : []
   const lastTurn = winTurns.length ? winTurns[winTurns.length - 1] : null
-  const justSpoke = Boolean(lastTurn && lastTurn.mine)
+  // 「正在和她聊」的两种形态都不该冷却：
+  //  ① 窗口最后一条就是她说的 → 对方在接她（追问）；
+  //  ② 窗口最后一条是对方、倒数第二条是她 → 对方在回她（连续对话）。
+  // 2026-12-14 02:47 主人：「别人和她连续对话聊天呢，跟个傻逼一样不回话？」——
+  // 冷却只该压「别人在聊、她没参与时硬搭腔」，压连续对话毫无意义。
+  const lastMine = Boolean(lastTurn && lastTurn.mine)
+  const prevMine = winTurns.length >= 2 && Boolean(winTurns[winTurns.length - 2]?.mine)
+  const inDialogue = lastMine || prevMine
   const now = Number(opts.now) || Date.now()
   const lastAt = Number(opts.lastInsertAt) || 0
-  // 主人不受冷却约束：冷却的初衷是防「群里话痨」，主人找她说话不属于「插话」。
+  // 主人不受冷却约束：主人找她不属于「插话」。
   // 2026-12-14 02:43 真日志：silent 里「插话冷却中」699 次，是最大的一条静音来源。
-  if (lastAt && now - lastAt < INTENT.cooldownMs && !justSpoke && relation !== 'owner') {
+  if (lastAt && now - lastAt < INTENT.cooldownMs && !inDialogue && relation !== 'owner') {
     return {
       ok: true,
       data: { respond: false, reason: '插话冷却中', hard: false, cooldownLeftMs: INTENT.cooldownMs - (now - lastAt) },
@@ -371,6 +378,10 @@ export function selfTest() {
   const winAfterHer = { turns: [...coldTurns.slice(1), { who: 'me', text: '在呢，啥事', mine: true }] }
   const rFollow = decide({ scope: 'group:1', text: '你在干啥' }, { window: winAfterHer, now: 1e12, lastInsertAt: 1e12 - 8_000, relation: 'owner', rng: () => 0 })
   cases.push({ name: '刚说完就被追问 → 不吞', pass: rFollow.data.respond === true, got: rFollow.data.reason })
+
+  // 连续对话：对方回她的话（倒数第二条是她）也不冷却
+  const rReplyToHer = decide({ scope: 'group:1', text: '那你吃了吗' }, { window: { turns: [{ mine: true, text: '刚下班' }, { mine: false, text: '那你吃了吗' }] }, lastInsertAt: Date.now() - 5_000, relation: 'stranger', now: Date.now(), rng: () => 0 })
+  cases.push({ name: '对方回她的话 → 连续对话不吞', pass: rReplyToHer.data.reason !== '插话冷却中', got: rReplyToHer.data.reason })
 
   // 主人不受冷却约束（冷却只防「群里话痨」）
   const rOwnerCool = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, now: 1e12, lastInsertAt: 1e12 - 5_000, relation: 'owner', rng: () => 0 })
