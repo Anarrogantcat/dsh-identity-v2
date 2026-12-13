@@ -1367,51 +1367,108 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Overview({ sum }) {
+    function Overview({ sum, onDetail }) {
+      // 2026-12-14 主人：「总览要么看不出变动要么不详细，无法点击获取详细信息」。
+      // 每张卡都能点开看原始数据（只加壳，不改卡片本身）；今日变动条放在最上面。
+      const t = sum?.today ?? {}
+      const wrap = (title, data, node) => h('div', {
+        className: 'idn7-clickwrap',
+        role: 'button',
+        tabIndex: 0,
+        title: '点开看原始数据',
+        style: { minWidth: 0, borderRadius: 14, cursor: 'pointer' },
+        onClick: () => onDetail?.({ title, data }),
+        onKeyDown: (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDetail?.({ title, data }) }
+        },
+      }, node)
+      const delta = (label, v, hint) => h('span', { className: 'idn7-pill', style: { marginRight: 6, marginBottom: 6 } },
+        h('span', null, h('b', null, label), ' ', fmtNum(v)),
+        hint ? h('span', { style: { opacity: 0.6, marginLeft: 4, fontSize: 11 } }, hint) : null,
+      )
       return h(React.Fragment, null,
         h(Degraded, { list: sum?.degraded }),
+        h('div', { className: 'idn7-deltas', style: { display: 'flex', flexWrap: 'wrap', marginTop: 10 } },
+          delta('今日出图', t.draws, 'draw.ok'),
+          delta('视频', t.videos, t.videoSeconds ? `共 ${Number(t.videoSeconds).toFixed(1)} 秒` : 'video.ok'),
+          delta('改图', t.edits, 'draw.edit'),
+          delta('开口', t.replies, 'reply.out'),
+          delta('不说', t.silents, 'reply.silent'),
+          delta('待办', t.openPromises, 'promise'),
+        ),
         h(Section, { idx: '①', title: '她怎么样', cite: 'requirements §5.7.5 面板顺序第 1、2 档' },
           h('div', { className: 'idn7-grid' },
-            h(RelationCard, { sum }),
-            h(VitalCard, { sum }),
+            wrap('你和她', sum?.relation, h(RelationCard, { sum })),
+            wrap('她活着吗', sum?.vital, h(VitalCard, { sum })),
           ),
           h('div', { className: 'idn7-grid' },
-            h(TodayCard, { sum }),
-            h(FeaturesCard, { sum }),
+            wrap('今天', sum?.today, h(TodayCard, { sum })),
+            wrap('功能状态', sum?.features, h(FeaturesCard, { sum })),
           ),
           h('div', { className: 'idn7-grid' },
-            h(MoodCard, { sum }),
-            h(NeedsCard, { sum }),
+            wrap('七情', sum?.mood, h(MoodCard, { sum })),
+            wrap('需求', sum?.needs ?? sum?.weights, h(NeedsCard, { sum })),
           ),
         ),
         h(Section, { idx: '④', title: '她怎么想', cite: 'N11 思考链 / N12 我知道谁是谁 / N13 / N14' },
           h('div', { className: 'idn7-grid' },
-            h(ThoughtsCard, { sum }),
-            h(PersonaCard, { sum }),
+            wrap('最近三次', sum?.thoughts, h(ThoughtsCard, { sum })),
+            wrap('人格', sum?.persona, h(PersonaCard, { sum })),
           ),
           h('div', { className: 'idn7-grid' },
-            h(ValuesCard, { sum }),
-            h(StanceCard, { sum }),
+            wrap('三观', sum?.values, h(ValuesCard, { sum })),
+            wrap('立场', sum?.stance, h(StanceCard, { sum })),
           ),
         ),
         h(Section, { idx: '③', title: '认识谁', cite: 'requirements §5.7.5 第 3 档「其他人」' },
           h('div', { className: 'idn7-grid' },
-            h(PeopleCard, { sum }),
-            h(MemoryCard, { sum }),
+            wrap('人卡', sum?.people, h(PeopleCard, { sum })),
+            wrap('记忆', sum?.memory, h(MemoryCard, { sum })),
           ),
         ),
         h(Section, { idx: '系统', title: '正常吗', cite: '给维护者看' },
           h('div', { className: 'idn7-grid' },
-            h(ChannelCard, { sum }),
-            h(TelegramCard, { sum }),
+            wrap('通道', sum?.registry, h(ChannelCard, { sum })),
+            wrap('Telegram', sum?.channel?.telegram ?? sum?.channel, h(TelegramCard, { sum })),
           ),
           h('div', { className: 'idn7-grid' },
-            h(CronCard, { sum }),
-            h(AuditCard, { sum }),
-            h(RisksCard, { sum }),
+            wrap('定时任务', sum?.scheduler, h(CronCard, { sum })),
+            wrap('日志', sum?.logs, h(AuditCard, { sum })),
+            wrap('风险', sum?.risks, h(RisksCard, { sum })),
           ),
         ),
       )
+    }
+
+    /** 总览卡片点开的原始数据（2026-12-14）。点空白/按 Esc 关闭。 */
+    function DetailDrawer({ detail, onClose }) {
+      React.useEffect(() => {
+        if (!detail) return undefined
+        const onKey = (e) => { if (e.key === 'Escape') onClose() }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [detail, onClose])
+      if (!detail) return null
+      let text = ''
+      try { text = JSON.stringify(detail.data ?? null, null, 2) } catch { text = String(detail.data) }
+      return h('div', {
+        className: 'idn7-drawer-mask',
+        style: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9999, display: 'flex', justifyContent: 'flex-end' },
+        onClick: onClose,
+      },
+      h('div', {
+        role: 'dialog',
+        'aria-label': `${detail.title} 原始数据`,
+        style: { width: 'min(560px, 92vw)', height: '100%', overflow: 'auto', background: 'var(--surface, #17181c)', borderLeft: '1px solid var(--line, #33343a)', padding: '16px 18px', boxSizing: 'border-box' },
+        onClick: (e) => e.stopPropagation(),
+      },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
+        h('b', null, detail.title),
+        h('span', { style: { opacity: 0.6, fontSize: 12 } }, '原始数据 · Esc/点空白关闭'),
+        h('button', { className: 'idn7-btn', style: { marginLeft: 'auto' }, onClick: onClose }, '关闭'),
+      ),
+      h('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12, lineHeight: 1.5, margin: 0 } }, text),
+      ))
     }
 
     function IdentityPanel() {
@@ -1420,6 +1477,7 @@ window.__ModuleLoader__.load({
       const [sum, setSum] = React.useState(null)
       const [err, setErr] = React.useState('')
       const [nonce, setNonce] = React.useState(0)
+      const [detail, setDetail] = React.useState(null)
 
       const load = React.useCallback(async () => {
         setPhase('loading'); setErr('')
@@ -1445,7 +1503,7 @@ window.__ModuleLoader__.load({
       } else if (tab === 'settings') {
         body = h(SettingsBody, { key: `s${nonce}` })
       } else {
-        body = h(Overview, { sum })
+        body = h(Overview, { sum, onDetail: setDetail })
       }
 
       return h('div', { className: 'idn7-root' },
@@ -1453,6 +1511,7 @@ window.__ModuleLoader__.load({
         h(Hero, { sum, phase, onRefresh: refresh }),
         h(Tabs, { tab, setTab }),
         body,
+        h(DetailDrawer, { detail, onClose: () => setDetail(null) }),
       )
     }
 

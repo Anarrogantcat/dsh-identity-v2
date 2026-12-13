@@ -769,8 +769,16 @@ async function handleOne(ev) {
     }
     if (r.data == null) return
 
+    // 回复对消息（2026-12-14 主人：群里多人说话时要回得对得上人/消息）：
+    // 群聊里回她「正在接的那条」；私聊不 quote（就两个人，引用是噪音）。
+    // 通道不支持引用时 degrade 会把它摘掉并记 reply.degraded，不会发坏消息。
+    const out = { ...r.data }
+    if (!out.replyTo && ev.scope?.startsWith('group:') && ev.messageId) {
+      out.replyTo = ev.messageId
+    }
+
     // 发回去。通道层负责组消息段（图/语音/文字）。
-    await sendOut(ev, r.data)
+    await sendOut(ev, out)
   } catch (err) {
     // 处理一条消息炸了，不许把 WS 连接带崩 —— 下一条还得收
     logger?.error?.('[identity] 处理消息抛错：', String(err?.message ?? err))
