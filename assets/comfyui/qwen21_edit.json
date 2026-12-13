@@ -1,1 +1,143 @@
-{"1":{"inputs":{"unet_name":"qwen_image_2.1_turbo_int8_convrot.safetensors","weight_dtype":"default"},"class_type":"UNETLoader"},"2":{"inputs":{"clip_name":"qwen3vl_8b_w4a8.safetensors","type":"qwen_image","device":"default"},"class_type":"CLIPLoader"},"3":{"inputs":{"vae_name":"qwen_image_2.1_vae_bf16.safetensors"},"class_type":"VAELoader"},"4":{"inputs":{"image":"edit-src.png"},"class_type":"LoadImage"},"5":{"inputs":{"clip":["2",0],"vae":["3",0],"prompt":"把外套换成白色连衣裙，其他保持原样","negative_prompt":"","latent_width":1024,"latent_height":1024,"mode":"填充","ref_image_size":"自动","image_01":["4",0]},"class_type":"TextEncodeQwenImage21GH"},"6":{"inputs":{"noise_seed":0},"class_type":"RandomNoise"},"7":{"inputs":{"model":["1",0],"positive":["5",0],"negative":["5",1],"cfg":1},"class_type":"CFGGuider"},"8":{"inputs":{"sampler_name":"euler"},"class_type":"KSamplerSelect"},"9":{"inputs":{"sigmas":"1.0, 0.978453, 0.954180, 0.926626, 0.895080, 0.845148, 0.704534, 0.414568, 0.150000, 0"},"class_type":"ManualSigmas"},"10":{"inputs":{"noise":["6",0],"guider":["7",0],"sampler":["8",0],"sigmas":["9",0],"latent_image":["5",2]},"class_type":"SamplerCustomAdvanced"},"11":{"inputs":{"samples":["10",0],"vae":["3",0]},"class_type":"VAEDecode"},"12":{"inputs":{"images":["11",0],"filename_prefix":"QWEDIT"},"class_type":"SaveImage"}}
+{
+  "1": {
+    "inputs": {
+      "unet_name": "qwen_image_2.1_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader"
+  },
+  "2": {
+    "inputs": {
+      "clip_name": "qwen3vl_8b_w4a8.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader"
+  },
+  "3": {
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    },
+    "class_type": "VAELoader"
+  },
+  "4": {
+    "inputs": {
+      "image": "edit-src.png"
+    },
+    "class_type": "LoadImage"
+  },
+  "5": {
+    "inputs": {
+      "clip": [
+        "2",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ],
+      "prompt": "把外套换成白色连衣裙，其他保持原样",
+      "negative_prompt": "",
+      "latent_width": 1024,
+      "latent_height": 1024,
+      "mode": "填充",
+      "ref_image_size": "自动",
+      "image_01": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "TextEncodeQwenImage21GH"
+  },
+  "6": {
+    "inputs": {
+      "noise_seed": 0
+    },
+    "class_type": "RandomNoise"
+  },
+  "7": {
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "positive": [
+        "5",
+        0
+      ],
+      "negative": [
+        "5",
+        1
+      ],
+      "cfg": 1
+    },
+    "class_type": "CFGGuider"
+  },
+  "8": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect"
+  },
+  "9": {
+    "inputs": {
+      "sigmas": "1.0, 0.978453, 0.954180, 0.926626, 0.895080, 0.845148, 0.704534, 0.414568, 0.150000, 0"
+    },
+    "class_type": "ManualSigmas"
+  },
+  "10": {
+    "inputs": {
+      "noise": [
+        "6",
+        0
+      ],
+      "guider": [
+        "7",
+        0
+      ],
+      "sampler": [
+        "8",
+        0
+      ],
+      "sigmas": [
+        "9",
+        0
+      ],
+      "latent_image": [
+        "5",
+        2
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced"
+  },
+  "11": {
+    "inputs": {
+      "samples": [
+        "10",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "VAEDecode"
+  },
+  "12": {
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "QWEDIT"
+    },
+    "class_type": "SaveImage"
+  },
+  "13": {
+    "class_type": "LoadImageMask",
+    "inputs": {
+      "image": "edit-mask.png",
+      "channel": "red"
+    }
+  }
+}
