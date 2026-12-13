@@ -139,6 +139,26 @@ export const DEFAULTS = Object.freeze({
     minRate: 0.2,
     minSample: 10,
   },
+  // 意图层可调参数（设置→对话→插话冷却）
+  intent: {
+    // 同一 peer 软插话后的冷却秒数；0 = 关掉这条冷却（主人 2026-12-14 要的旋钮）。
+    // 主人，以及「窗口里最后两句里有一句是她说的」的连续对话，都不吃这条冷却（见 core/intent.js）。
+    cooldownSec: 120,
+  },
+  // 像人一样（会下线/走开/睡着）：按钮与状态机在 core/presence.js；这里只给默认值，
+  // 否则面板「读取值 → 存回去」的回归（settings-roundtrip）会因为 undefined 挂掉。
+  presence: {
+    enabled: false,
+    napFrom: 4,
+    napTo: 8,
+    wanderMinMs: 45 * 60_000,
+    wanderMaxMs: 90 * 60_000,
+    awayMinMs: 5 * 60_000,
+    awayMaxMs: 25 * 60_000,
+    demoUntil: 0,
+    awayUntil: 0,
+    nextAt: 0,
+  },
   persona: {
     // 基础人设底稿：留空 = 内置「大肥鱼」KERNEL 底座；非空则顶掉内置内核（底线段仍强制）
     base: '',

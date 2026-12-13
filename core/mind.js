@@ -13,6 +13,7 @@ import { makeEvent, makeReply, validateEvent, validateReply, sceneOf } from './e
 import { loadConfig, saveConfig } from './infra/config.js'
 import { auditSync, audit } from './infra/audit.js'
 import { check as gateCheck, claimOwner } from './gate.js'
+import { quietNow, maybeWander } from './presence.js'
 
 /** 陌生人私聊提示的去重表（谁在什么时候被提示过）。24h 一次，避免一开口就刷屏。 */
 const strangerNoticeShown = new Map()
@@ -989,6 +990,29 @@ async function handleInner(raw, opts = {}) {
     }
   }
 
+  // 2.9) 像人一样：演示/睡着/走开时，非 @ 的自然搭话先不接（主人 2026-12-14 03:0x 要的按钮）。
+  //   口径：只压自然搭话，@/点名照回 —— 她只是下线，不是坏了。
+  try {
+    const pr = quietNow(cfg)
+    const addressed = ev?.mentionsMe === true || ev?.toMe === true
+    if (pr.quiet && !addressed) {
+      void audit('presence.quiet', { reason: pr.reason, until: pr.until, eventClass: 'decision' })
+      try {
+        await impl.experience.record({ scope: ev.scope, who: ev.who, name: ev.senderName ?? ev.name ?? null, text: ev.text, mine: false, at })
+      } catch {
+        /* 记不进窗口也不挡她下线 */
+      }
+      return { ok: true, data: null }
+    }
+    const w = maybeWander(cfg)
+    if (w.wandered) {
+      await saveConfig({ presence: cfg.presence })
+      void audit('presence.away', { until: w.until, eventClass: 'decision' })
+    }
+  } catch (err) {
+    /* presence 坏了不许影响回话 */
+    void audit('presence.error', { error: String(err?.message ?? err), eventClass: 'error' })
+  }
   // 3) 意图：要不要回。
   // stub 返回 {reply:boolean}，真实模块返回 {ok,data:{respond,reason,hard}} —— 两种都认，
   // 免得「模块换了但调用点还按旧形状读」这种静默失效（踩过一次）。
@@ -1021,6 +1045,12 @@ async function handleInner(raw, opts = {}) {
   }
   try {
     const decideFn = impl.intent.decideWithScope ?? impl.intent.decide
+    // 冷却时长来自设置（设置→对话→插话冷却秒数）；空/非法回落到权重表里的默认 120s。
+    // 2026-12-14 02:49 主人：「冷却的意义在哪？」——让它可调、可关，而不是写死。
+    const cooldownSecRaw = Number(cfg?.intent?.cooldownSec)
+    const cooldownMs = Number.isFinite(cooldownSecRaw) && cooldownSecRaw >= 0
+      ? cooldownSecRaw * 1000
+      : undefined
     const d = await Promise.resolve(
       decideFn(ev, {
         cfg,
@@ -1028,6 +1058,7 @@ async function handleInner(raw, opts = {}) {
         relation: ev.relation,
         lastInsertAt,
         stanceHit,
+        cooldownMs,
         seven: opts.seven ?? {},
         groupBanterP: cfg?.intent?.groupBanterP,
         ...(impl.intent.decideWithScope ? {} : { window: recentWin }),

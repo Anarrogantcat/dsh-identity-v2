@@ -849,6 +849,23 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'presence.enabled',
+    group: 'chat',
+    type: 'bool',
+    label: '像人一样（会下线/走开/睡着）',
+    hint: '开：夜里 4–8 点睡着，白天每隔 45–90 分钟随机走开 5–25 分钟；只压自然搭话，@ 她/点名照样回。想立刻看一眼效果，去面板点「像人一样」按钮（演示 30 秒）',
+  },
+  {
+    id: 'intent.cooldownSec',
+    group: 'chat',
+    type: 'number',
+    label: '插话冷却（秒）',
+    hint: '同一个人说完话后，多久内不再主动插话；0=关掉这条冷却。主人和正在跟她连续对话的人已豁免，它只压「别人在聊、她还没参与」时的硬搭话',
+    min: 0,
+    max: 600,
+    int: true,
+  },
+  {
     id: 'llm.local.chatEnabled',
     group: 'chat',
     type: 'bool',

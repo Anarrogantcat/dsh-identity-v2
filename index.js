@@ -26,6 +26,7 @@ import { audit } from './core/infra/audit.js'
 import { dataPath } from './core/infra/store.js'
 import { putJson } from './core/infra/writequeue.js'
 import { capsOf, degrade } from './core/outbound.js'
+import { demo as presenceDemo, clearDemo as presenceClear, line as presenceLine } from './core/presence.js'
 
 /**
  * 描述一个 webServer 实例，给诊断用。
@@ -337,6 +338,21 @@ export function mountRoutes(ctx, opts = {}) {
           } catch (err) {
             // 面板挂了不能 500 到底：返回一句能看的，前端走错误态
             sendJson(res, 200, { ok: false, error: `面板取数失败：${err?.message ?? err}` })
+          }
+          return
+        }
+        if (action === 'presence.demo' || action === 'presence.clear') {
+          // 像人一样：面板按钮点一下 → 现在先安静 / 立刻回来（主人 2026-12-14 03:0x）
+          try {
+            const cfg = await loadConfig({ force: true })
+            const r = action === 'presence.demo'
+              ? presenceDemo(cfg, Number(body?.sec) > 0 ? Number(body.sec) : 30)
+              : presenceClear(cfg)
+            await saveConfig({ presence: cfg.presence })
+            void audit('presence.button', { action: action === 'presence.demo' ? 'demo' : 'clear', until: r?.until ?? 0, eventClass: 'decision' })
+            sendJson(res, 200, { ok: true, data: { ...r, line: presenceLine(cfg) } })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, code: 'presence_failed', error: `像人开关没办成：${err?.message ?? err}` })
           }
           return
         }

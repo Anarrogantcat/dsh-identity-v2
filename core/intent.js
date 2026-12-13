@@ -307,12 +307,18 @@ export function decide(ev = {}, opts = {}) {
   const inDialogue = lastMine || prevMine
   const now = Number(opts.now) || Date.now()
   const lastAt = Number(opts.lastInsertAt) || 0
+  // 冷却时长可配（设置→对话→插话冷却秒数）：0 = 关掉这条冷却。
+  // 主人 2026-12-14 02:5x 明确：「冷却的意义在哪？」——留一个旋钮，让「别人在聊、她硬插」的
+  // 抑制强度可调，而不是写死 120 秒。
+  const cdMs = opts.cooldownMs == null
+    ? INTENT.cooldownMs
+    : Math.max(0, Number(opts.cooldownMs) || 0)
   // 主人不受冷却约束：主人找她不属于「插话」。
   // 2026-12-14 02:43 真日志：silent 里「插话冷却中」699 次，是最大的一条静音来源。
-  if (lastAt && now - lastAt < INTENT.cooldownMs && !inDialogue && relation !== 'owner') {
+  if (cdMs > 0 && lastAt && now - lastAt < cdMs && !inDialogue && relation !== 'owner') {
     return {
       ok: true,
-      data: { respond: false, reason: '插话冷却中', hard: false, cooldownLeftMs: INTENT.cooldownMs - (now - lastAt) },
+      data: { respond: false, reason: '插话冷却中', hard: false, cooldownLeftMs: cdMs - (now - lastAt) },
     }
   }
 
@@ -386,6 +392,9 @@ export function selfTest() {
   // 主人不受冷却约束（冷却只防「群里话痨」）
   const rOwnerCool = decide({ scope: 'group:1', text: '今天好热' }, { window: winCold, now: 1e12, lastInsertAt: 1e12 - 5_000, relation: 'owner', rng: () => 0 })
   cases.push({ name: '主人在冷却期内照常判', pass: rOwnerCool.data.reason !== '插话冷却中', got: rOwnerCool.data.reason })
+  // 冷却秒数可配：0 = 关掉，不再吞任何软信号
+  const rCoolOff = decide({ scope: 'group:1', text: '今天好热怎么办' }, { window: winCold, now: 1e12, lastInsertAt: 1e12 - 5_000, relation: 'stranger', cooldownMs: 0, rng: () => 0 })
+  cases.push({ name: '冷却秒数=0 → 关掉冷却', pass: rCoolOff.data.reason !== '插话冷却中', got: rCoolOff.data.reason })
   // 概率上限
   cases.push({ name: '软信号概率 ≤ softCap', pass: rCold.data.p <= 0.25 + 1e-9 })
 

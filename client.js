@@ -1425,11 +1425,48 @@ window.__ModuleLoader__.load({
             onClick: () => onRefresh(),
           },
           h('span', { className: phase === 'loading' ? 'spin' : undefined }, '⟳'), '刷新'),
+          h(PresenceButtons, { onRefresh }),
         ),
       )
     }
 
-    function Tabs({ tab, setTab }) {
+      /**
+   * 像人一样：面板上的按钮（主人 2026-12-14 03:0x 要的「按钮/标」）。
+   * 点「像人一样」→ 接下来 30 秒她不接自然搭话（@ 她照回），之后自动回来。
+   */
+  function PresenceButtons({ onRefresh }) {
+    const [busy, setBusy] = React.useState(false)
+    const [line, setLine] = React.useState('')
+    const act = async (kind) => {
+      setBusy(true)
+      try {
+        const r = await panelPost(kind, kind === 'presence.demo' ? { sec: 30 } : {})
+        setLine(r.ok ? (r.data?.line ?? '') : (r.error ?? '没办成'))
+        if (r.ok) onRefresh()
+      } catch (e) {
+        setLine(String(e?.message ?? e))
+      } finally {
+        setBusy(false)
+      }
+    }
+    return h('span', { className: 'idn7-pills', style: { gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+      h('button', {
+        className: 'idn7-btn',
+        disabled: busy,
+        title: '像人一样：接下来 30 秒先不接自然搭话（@ 她照回），之后自动回来',
+        onClick: () => act('presence.demo'),
+      }, busy ? '…' : '像人一样'),
+      h('button', {
+        className: 'idn7-btn',
+        disabled: busy,
+        title: '立刻恢复回话',
+        onClick: () => act('presence.clear'),
+      }, '关掉像人'),
+      line ? h('span', { style: { fontSize: 12, opacity: 0.75 } }, line) : null,
+    )
+  }
+
+  function Tabs({ tab, setTab }) {
       return h('nav', { className: 'idn7-tabs', role: 'tablist' },
         h('button', {
           className: `idn7-tab${tab === 'overview' ? ' on' : ''}`,
