@@ -16,8 +16,8 @@
  *
  * 关键：**超期不许悄悄消失**。要么做，要么认。
  */
-import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { dataPath, readJson, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import * as bond from './bond.js'
@@ -28,6 +28,10 @@ export const STATUS = Object.freeze(['open', 'doing', 'overdue', 'done', 'failed
 
 /** doing 占位超时：2× 这个值没回来 → 退回 open 重试一次（S5-b） */
 export const DOING_TIMEOUT_MS = 5 * 60 * 1000
+
+/** due tick 每 5 分钟一次；在这个宽限内完成算按时，避免正常 tick 永远拿不到 +2。 */
+export const DUE_INTERVAL_MS = 5 * 60 * 1000
+export const ON_TIME_GRACE_MS = DUE_INTERVAL_MS
 
 /** 允许的 when 解析结果上限：一年。超过一律当「没说清」 */
 const MAX_HORIZON_MS = 366 * 24 * 3600_000
@@ -53,7 +57,8 @@ async function load() {
 }
 
 async function save(state) {
-  return putJson(promisePath(), { ...state, version: 1 })
+  // 调用方都在 withFileLock(promisePath()) 内；直接原子写避免再次入队自锁。
+  return writeJsonNow(promisePath(), { ...state, version: 1 })
 }
 
 /* ---------------- 时间解析 ---------------- */
@@ -265,8 +270,15 @@ export function setExecutor(fn) {
 }
 
 function defaultExecutor(item) {
-  // 占位：本阶段只保证链路口径。真能力（查/提醒/发图）在阶段 7/7.5 接。
-  return { ok: true, text: `办好了：${item.what}` }
+  // 只做默认链路真的能兑现的那一种：到点提醒（真正的动作就是把提醒发出去）。
+  // 其余动作没有接上真实执行器时必须诚实失败，绝不能返回假成功。
+  if (String(item?.action ?? '') === 'remind') {
+    return { ok: true, text: `到点提醒你：${item.what}` }
+  }
+  return {
+    ok: false,
+    error: `还没接上能真正办这件事的执行器（${String(item?.action ?? 'unknown')}）`,
+  }
 }
 
 /* ---------------- 写入 ---------------- */
@@ -277,6 +289,7 @@ function defaultExecutor(item) {
  * @param {{scope:string, who?:string, what:string, when?:number, at?:number, sourceText?:string}} p
  */
 export async function make(p = {}) {
+  return withFileLock(promisePath(), async () => {
   const scope = String(p.scope ?? '')
   if (!scope) return { ok: false, code: 'not_allowed', error: '承诺必须带 scope' }
 
@@ -301,10 +314,14 @@ export async function make(p = {}) {
   )
   if (dup) {
     dup.when = Math.min(dup.when, when)
+    if (p.owner === true) dup.owner = true
     await save(state)
     return { ok: true, data: { duplicate: true, item: dup } }
   }
 
+  const sourceText = String(p.sourceText ?? what).slice(0, 200)
+  const important = p.important === true || /(重要|务必|必须|千万|一定|不能忘|别忘|答应我)/.test(sourceText)
+  const costLevel = ['light', 'medium', 'severe'].includes(p.costLevel) ? p.costLevel : null
   const item = {
     id: nextId(),
     scope,
@@ -313,15 +330,21 @@ export async function make(p = {}) {
     when,
     at,
     status: 'open',
+    owner: p.owner === true,
+    important,
+    costLevel,
+    discovered: false,
+    costSettledAt: null,
+    overdueAt: null,
     // 阶段 5（S5-a）：结构补齐 —— 到点什么去办、谁要的、原请求、是否带条件
     requester: who,
     action: String(p.action ?? '').trim() || inferAction(what),
-    asked: String(p.sourceText ?? what).slice(0, 200),
+    asked: sourceText,
     condition: Boolean(p.condition),
     result: null,
     claimedAt: null,
     retry: 0,
-    sourceText: String(p.sourceText ?? '').slice(0, 200),
+    sourceText,
     doneAt: null,
     failReason: null,
   }
@@ -330,41 +353,39 @@ export async function make(p = {}) {
 
   void audit('promise.make', { id: item.id, scope, who, what, when, eventClass: 'state-change' })
   return { ok: true, data: { duplicate: false, item } }
+  })
 }
 
 /* ---------------- 代价记账（S1-f） ---------------- */
 
-const DAY = 86400000
-
 /**
  * 承诺落定时的代价：做错要疼，做对也有正分（v12 §六 代价系统 / TQ-3 三档）。
  *
- * 这一步是「自己疼」，不是「被告知后果」：
- *   · 没做到/超期 → bond 按拖多久分三档：当天 -3（medium）、跨天 -5（severe）；
- *   · 做过期之后才补上 → -1（light，丢面子但不是没做到）；
- *   · 准时做到 → +2（v12 §5.1 兑现 +2；对称：做对也有正分）；
- *   · 记账失败绝不许挡承诺流转 —— 外面 try/catch 吞掉。
+ * 2026-12-15 整改：
+ *   · 只在终态（done/failed）结一次账；overdue 只是状态，不再立即扣分，避免 sweep 与 due 双扣。
+ *   · 档位按 N10 的语义（重要 + 被发现）而不是拖了多少天；默认 medium（-3）。
+ *   · due tick 每 5 分钟一次，5 分钟宽限内完成仍算按时，否则 +2 在正常调度下几乎不可达。
+ *   · 主人使用统一账本键 owner，真实 QQ 号不再另开一份好感曲线。
  */
 async function settleCost(item, to, at) {
   try {
     const when = Number(item.when) || 0
-    const lateMs = Math.max(0, at - when)
-
+    const who = item.owner === true ? 'owner' : item.who
+    const owner = item.owner === true
     if (to === 'done') {
-      if (at <= when) {
-        // 阶段 2 口径（v12 §5.1）：兑现 +2，不是 +1
-        await bond.change({ who: item.who, kind: 'fulfilled', reason: `准时做到：${item.what}`, at })
+      if (at <= when + ON_TIME_GRACE_MS) {
+        await bond.change({ who, owner, kind: 'fulfilled', reason: `准时做到：${item.what}`, at })
       } else {
-        await bond.penalty({ who: item.who, level: 'light', reason: `拖到超时才算做到：${item.what}`, at })
+        await bond.penalty({ who, owner, level: 'light', reason: `拖到超时才算做到：${item.what}`, at })
       }
       return
     }
 
-    if (to !== 'failed' && to !== 'overdue') return
+    if (to !== 'failed') return
 
-    // 三档按拖了多久，不按心情（TQ-3）；食言特例允许到 -5（v12 §5.1 按 N10 分档）
-    const level = lateMs >= DAY ? 'severe' : 'medium'
-    await bond.penalty({ who: item.who, level, reason: `答应的事没做到：${item.what}`, at })
+    const explicit = ['light', 'medium', 'severe'].includes(item.costLevel) ? item.costLevel : null
+    const level = explicit ?? (item.important === true && item.discovered === true ? 'severe' : 'medium')
+    await bond.penalty({ who, owner, level, reason: `答应的事没做到：${item.what}`, at })
     // 自我印象：她自己记一笔「我又没做到」，下次回放时看得见（§六 ②）
     await experience.record({
       scope: item.scope,
@@ -381,18 +402,25 @@ async function settleCost(item, to, at) {
 /* ---------------- 状态流转 ---------------- */
 
 async function transition(scope, id, to, patch = {}) {
+  return withFileLock(promisePath(), async () => {
   const state = await load()
   const item = state.items.find((x) => x.id === id && x.scope === scope)
   if (!item) return { ok: false, code: 'not_found', error: '没有这条承诺' }
-  if (item.status === 'done' || item.status === 'cancelled') {
+  if (item.status === 'done' || item.status === 'failed' || item.status === 'cancelled') {
     return { ok: false, code: 'not_allowed', error: `已经 ${item.status}，不能再改` }
+  }
+  const terminal = to === 'done' || to === 'failed' || to === 'cancelled'
+  if (terminal && item.costSettledAt) {
+    return { ok: false, code: 'not_allowed', error: '这笔承诺的代价已经结过，不能重复结算' }
   }
   item.status = to
   Object.assign(item, patch)
+  if (terminal && to !== 'cancelled') item.costSettledAt = Number(item.doneAt) || Date.now()
   await save(state)
   void audit('promise.settle', { id, scope, status: to, eventClass: 'state-change', ...patch })
-  await settleCost(item, to, Number(item.doneAt) || Date.now())
+  if (terminal && to !== 'cancelled') await settleCost(item, to, Number(item.doneAt) || Date.now())
   return { ok: true, data: item }
+  })
 }
 
 /** 做完了。opts.result = 办完的交代（主动回话说的就是它） */
@@ -408,6 +436,7 @@ export function fail(scope, id, reason, opts = {}) {
   return transition(scope, id, 'failed', {
     doneAt: Number(opts.at) || Date.now(),
     failReason: String(reason ?? '没做到').slice(0, 120),
+    discovered: opts.discovered === true,
   })
 }
 
@@ -424,12 +453,14 @@ export function cancel(scope, id, opts = {}) {
  * 这一步必须跑，否则承诺会无声无息地烂在表里。
  */
 export async function sweep(opts = {}) {
+  return withFileLock(promisePath(), async () => {
   const now = Number(opts.now) || Date.now()
   const state = await load()
   const overdue = []
   for (const item of state.items) {
     if (item.status === 'open' && item.when <= now) {
       item.status = 'overdue'
+      item.overdueAt = item.overdueAt ?? now
       overdue.push(item)
       void audit('promise.settle', {
         id: item.id,
@@ -441,9 +472,10 @@ export async function sweep(opts = {}) {
     }
   }
   await save(state)
-  // 每一条新超期的都要疼一次：她把事拖黄了，好感掉档、自己记一笔
-  for (const item of overdue) await settleCost(item, 'overdue', now)
+  // overdue 只改状态。真正的代价在 due 走完成/失败终态时只结一次，
+  // 不在这里提前扣，否则随后 done/failed 会双扣。
   return { ok: true, data: { overdue: overdue.length, items: overdue } }
+  })
 }
 
 /* ---------------- 执行链（阶段 5 / S5-b，v12 §6.4） ---------------- */
@@ -462,38 +494,44 @@ export async function due(opts = {}) {
   const now = Number(opts.now) || Date.now()
   const scopeFilter = opts.scope ? String(opts.scope) : ''
   const exec = typeof opts.executor === 'function' ? opts.executor : (executorFn ?? defaultExecutor)
-  const state = await load()
+  // 领取阶段必须原子：两个并发 due 不能同时把同一条从 open 领成 doing 后各执行一次。
+  // 执行器与 done/fail 在锁外运行，避免外部慢调用把整个承诺账本卡住。
+  const batch = await withFileLock(promisePath(), async () => {
+    const state = await load()
+    const claimed = []
+    const timeouts = []
+    let retried = 0
 
-  const claimed = []
-  const timeouts = []
-  let retried = 0
-
-  for (const item of state.items) {
-    // 1) 执行中超时：2×超时没回来 → 退 open 重试一次；再超时 → 判失败
-    if (item.status === 'doing') {
-      const claimedAt = Number(item.claimedAt) || Number(item.when) || now
-      if (now - claimedAt <= 2 * DOING_TIMEOUT_MS) continue
-      if ((Number(item.retry) || 0) < 1) {
-        item.status = 'open'
-        item.retry = (Number(item.retry) || 0) + 1
-        retried += 1
-        void audit('promise.retry', { id: item.id, scope: item.scope, eventClass: 'state-change' })
-      } else {
-        timeouts.push(item)
+    for (const item of state.items) {
+      // 1) 执行中超时：2×超时没回来 → 退 open 重试一次；再超时 → 判失败
+      if (item.status === 'doing') {
+        const claimedAt = Number(item.claimedAt) || Number(item.when) || now
+        if (now - claimedAt <= 2 * DOING_TIMEOUT_MS) continue
+        if ((Number(item.retry) || 0) < 1) {
+          item.status = 'open'
+          item.retry = (Number(item.retry) || 0) + 1
+          retried += 1
+          void audit('promise.retry', { id: item.id, scope: item.scope, eventClass: 'state-change' })
+        } else {
+          timeouts.push(item)
+        }
+        continue
       }
-      continue
+
+      // 2) 到点：先占位，再真做
+      if ((item.status === 'open' || item.status === 'overdue') && Number(item.when) <= now) {
+        if (scopeFilter && item.scope !== scopeFilter) continue
+        item.status = 'doing'
+        item.claimedAt = now
+        claimed.push(item)
+      }
     }
 
-    // 2) 到点：先占位，再真做
-    if ((item.status === 'open' || item.status === 'overdue') && Number(item.when) <= now) {
-      if (scopeFilter && item.scope !== scopeFilter) continue
-      item.status = 'doing'
-      item.claimedAt = now
-      claimed.push(item)
-    }
-  }
+    await save(state)
+    return { claimed, timeouts, retried }
+  })
+  const { claimed, timeouts, retried } = batch
 
-  await save(state)
   for (const item of claimed) {
     void audit('promise.claim', { id: item.id, scope: item.scope, action: item.action, eventClass: 'state-change' })
   }

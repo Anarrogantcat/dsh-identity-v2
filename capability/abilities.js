@@ -13,6 +13,18 @@ import * as memory from '../core/memory.js'
 import * as video from './video.js'
 import { audit } from '../core/infra/audit.js'
 
+/** 内网/本机地址判定（read_url 的兜底 fetch 不能变成 SSRF）。 */
+function isPrivateHostname(hostname) {
+  const host = String(hostname ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!host) return true
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
+  if (host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1') return true
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return true
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true
+  if (/^(fc|fd|fe80:)/.test(host)) return true
+  return false
+}
+
 /** 人设里那段「我会什么」。只写会不会，不写实现与权限。 */
 export const ABILITY_LINES = Object.freeze([
   '我会画图：说「画个…」就行，要 2K/横图/竖图说清楚；也可以说「画你」「画我」「抽卡」',
@@ -229,9 +241,12 @@ export async function runTool(name, args, ctx = {}) {
   const ms = Date.now() - started
   let brief = ''
   try {
-    brief = JSON.stringify(args ?? {}).replace(/\s+/g, ' ').slice(0, 160)
+    const argObj = args && typeof args === 'object' ? args : {}
+    // 审计只记参数形状，不落原始参数（私聊里的 remember 文本、画图提示词
+    // 都可能含隐私原话；以前 args 字符串会绕过私聊摘要化）。
+    brief = `keys=${Object.keys(argObj).slice(0, 12).join(',')} bytes=${JSON.stringify(args ?? {}).length}`
   } catch {
-    brief = ''
+    brief = 'keys=?'
   }
   void audit(
     'tool.call',
@@ -323,6 +338,13 @@ async function runToolInner(name, args, ctx = {}) {
   if (name === 'read_url') {
     const url = String(args?.url ?? '').trim()
     if (!/^https?:\/\//i.test(url)) return { ok: false, error: '要 http(s) 开头的链接' }
+    try {
+      if (isPrivateHostname(new URL(url).hostname)) {
+        return { ok: false, error: '不能读取本机或内网地址（只读公网页面）' }
+      }
+    } catch {
+      return { ok: false, error: '链接格式不对' }
+    }
     const tries = []
     const native = nativeOf(ctx)
     if (native) {

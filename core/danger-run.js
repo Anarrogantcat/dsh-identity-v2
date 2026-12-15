@@ -47,13 +47,15 @@ export const RUNNERS = Object.freeze({
     let done = 0
     const failed = []
     for (const f of list) {
-      const p = dataPath('memory', f.name ?? f)
+      const name = f.name ?? f
+      const p = dataPath('memory', name)
       try {
         const r = await removeFile(p)
-        if (r?.ok === false) failed.push({ name: f.name, error: r.error })
+        // store.removeFile 返回 boolean：false 才表示没删掉。
+        if (r === false) failed.push({ name, error: '删除失败' })
         else done += 1
       } catch (err) {
-        failed.push({ name: f.name, error: String(err?.message ?? err) })
+        failed.push({ name, error: String(err?.message ?? err) })
       }
     }
 
@@ -110,7 +112,7 @@ export const RUNNERS = Object.freeze({
     // 先落定写链再删，否则删完还有一条在队列里，落盘后又冒出来
     await drainAudit()
     const r = await removeFile(p)
-    if (r?.ok === false) return { ok: false, done: 0, error: r.error }
+    if (r === false) return { ok: false, done: 0, error: '审计日志没删掉（可能被占用或没有权限）' }
     return { ok: true, done: 1, detail: '审计日志已清空' }
   },
 
@@ -139,9 +141,9 @@ export const RUNNERS = Object.freeze({
   /** 暂停主动开口：写开关 */
   'autonomy.pause': async () => {
     const cfg = await loadConfig({ force: true })
-    const cur = cfg?.autonomy?.enabled
+    const cur = cfg?.proactive?.enabled
     // 记住原值，才能「再打开」时回到原样，而不是一律改成 true
-    const r = await saveConfig({ autonomy: { enabled: false } })
+    const r = await saveConfig({ proactive: { enabled: false } })
     if (r?.ok === false) return { ok: false, done: 0, error: r.error ?? '写配置失败' }
     return { ok: true, done: 1, detail: `主动开口已暂停（原来是 ${cur === false ? '关' : '开'}）` }
   },

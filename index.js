@@ -932,11 +932,15 @@ export async function apply(ctx, config = {}) {
     }
 
     // 同上：effect 只收一个回调
-    ctx?.effect?.(() => () => {
+    ctx?.effect?.(() => async () => {
       activeLink = null
       activeTgLink = null
       proactive?.stop?.()
-      b.stop?.()
+      try {
+        await b.stop?.()
+      } catch {
+        /* 停止失败不能阻塞卸载 */
+      }
     })
   } catch (err) {
     problems.push(`boot 失败：${err?.message ?? err}`)

@@ -13,8 +13,8 @@
  * 既不可验证也不可衰减。这里只存「源 + 计数 + 权重」，
  * 形容词由别人看数据自己得出来。
  */
-import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { dataPath, readJson, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import * as weights from './weights.js'
@@ -48,7 +48,8 @@ export async function load() {
 }
 
 async function save(state) {
-  return putJson(traitsPath(), { ...state, version: 1 })
+  // 调用方都在 withFileLock(traitsPath()) 内；这里直接原子写，避免再次入队自锁。
+  return writeJsonNow(traitsPath(), { ...state, version: 1 })
 }
 
 /** 去重键：同一个源 + 同一个话题 + 同一个人（S2-c：aboutWho 只有 owner 才带值） */
@@ -77,6 +78,7 @@ function noteDay(days, at) {
  *          aboutWho?:string}} obs
  */
 export async function observe(obs = {}) {
+  return withFileLock(traitsPath(), async () => {
   const source = String(obs.source ?? '')
   if (!SOURCES.includes(source)) {
     return { ok: false, code: 'not_allowed', error: `未知的行为源：${source}` }
@@ -196,6 +198,7 @@ export async function observe(obs = {}) {
     eventClass: 'decision',
   })
   return { ok: true, data: { dropped: false, action, weight: w, raw, item } }
+  })
 }
 
 /** 一条特征→人设里的一句话（显示串放这里，persona 保持通用）
@@ -327,6 +330,7 @@ export const SOURCE_LABEL = Object.freeze({
  *      opts.seven / opts.relation 显式传入时优先（测试与人工重算用）。
  */
 export async function review(opts = {}) {
+  return withFileLock(traitsPath(), async () => {
   const at = Number(opts.now) || Date.now()
   const state = await load()
   const report = { reviewed: 0, promoted: 0, demoted: 0, dropped: 0 }
@@ -361,6 +365,14 @@ export async function review(opts = {}) {
       }
     } else if (item.status === 'primary' && w < DEMOTE_AT) {
       item.status = 'candidate'
+      item.reviews = Array.isArray(item.reviews) ? item.reviews : []
+      item.reviews.push({
+        at,
+        verdict: 'disagree',
+        by: 'review',
+        note: `weight ${Number(w).toFixed(2)} < ${DEMOTE_AT}，旧结论不再成立`,
+      })
+      if (item.reviews.length > 20) item.reviews = item.reviews.slice(-20)
       report.demoted++
     }
   }
@@ -369,6 +381,7 @@ export async function review(opts = {}) {
   await save(state)
   void audit('traits.update', { action: 'review', ...report, eventClass: 'decision' })
   return { ok: true, data: report }
+  })
 }
 
 /** 手动钉住 / 撤销（面板用） */
@@ -377,13 +390,15 @@ export async function setStatus(source, topic, status) {
   if (!['candidate', 'primary', 'dropped'].includes(status)) {
     return { ok: false, code: 'not_allowed', error: '状态只能是 candidate/primary/dropped' }
   }
-  const state = await load()
-  const k = keyOf(source, topic)
-  const item = state.items.find((t) => keyOf(t.source, t.topic) === k)
-  if (!item) return { ok: false, code: 'not_found', error: '没有这个特征' }
-  item.status = status
-  await save(state)
-  return { ok: true, data: item }
+  return withFileLock(traitsPath(), async () => {
+    const state = await load()
+    const k = keyOf(source, topic)
+    const item = state.items.find((t) => keyOf(t.source, t.topic) === k)
+    if (!item) return { ok: false, code: 'not_found', error: '没有这个特征' }
+    item.status = status
+    await save(state)
+    return { ok: true, data: item }
+  })
 }
 
 /** 注册 tick */

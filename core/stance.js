@@ -11,8 +11,8 @@
  *
  * 存储：data/stance.json（scope 无关，跟人设一起走）
  */
-import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { dataPath, readJson, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { sceneOf } from './event.js'
 
@@ -58,7 +58,7 @@ async function load() {
 }
 
 async function save(state) {
-  return putJson(stancePath(), { ...state, version: 1 })
+  return writeJsonNow(stancePath(), { ...state, version: 1 })
 }
 
 function findItem(state, topic) {
@@ -82,6 +82,7 @@ export function deltaValence(delta = {}) {
 export async function learn(opts = {}) {
   const topic = String(opts.topic ?? '').trim()
   if (!topic) return { ok: false, code: 'incomplete', error: '要写清是对什么事（topic）' }
+  return withFileLock(stancePath(), async () => {
   const delta = Number(opts.delta) || 0
   const at = Number(opts.at) || Date.now()
   const state = await load()
@@ -127,6 +128,7 @@ export async function learn(opts = {}) {
   }
 
   return { ok: true, data: { action: 'ignore', topic } }
+  })
 }
 
 /**
@@ -136,6 +138,7 @@ export async function learn(opts = {}) {
 export async function correct(opts = {}) {
   const topic = String(opts.topic ?? '').trim()
   if (!topic) return { ok: false, code: 'incomplete', error: '要写清是对什么事（topic）' }
+  return withFileLock(stancePath(), async () => {
   const at = Number(opts.at) || Date.now()
   const state = await load()
   const item = findItem(state, topic)
@@ -157,6 +160,7 @@ export async function correct(opts = {}) {
   await save(state)
   void audit('stance.update', { action: 'correct', topic, phrase: String(opts.phrase ?? '').slice(0, 40), eventClass: 'decision' })
   return { ok: true, data: { action: 'correct', topic } }
+  })
 }
 
 /**
@@ -164,11 +168,23 @@ export async function correct(opts = {}) {
  * c2c/web 由 sceneOf 判，这里只管 group。
  * @param {string} scope
  */
-export async function isPrivateGroup(scope) {
-  const groups = await privateGroups()
+export async function isPrivateGroup(scope, cfg = null) {
   const s = String(scope ?? '')
   if (sceneOf(s) !== 'group') return false
+  // requirements §三冲突 11：config.stance.privateGroups 是正式入口；
+  // data/stance.json 的旧字段仅作为未配置时的兼容回退。
+  const fromCfg = cfg?.stance?.privateGroups
+  const groups = Array.isArray(fromCfg)
+    ? fromCfg.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 50)
+    : await privateGroups()
   return groups.includes(s.slice('group:'.length))
+}
+
+/** 哪些 scene 算私聊（默认 c2c / web；配置可覆盖）。 */
+export function privateScenesOf(cfg = null) {
+  const v = cfg?.stance?.privateScenes
+  const list = Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : []
+  return list.length ? list : ['c2c', 'web']
 }
 
 async function privateGroups() {
@@ -182,6 +198,7 @@ async function privateGroups() {
  */
 // gate:deferred: 设置入口在阶段 9 的面板；接线前只有测试会调
 export async function setPrivateGroups(groups) {
+  return withFileLock(stancePath(), async () => {
   const state = await load()
   state.privateGroups = (Array.isArray(groups) ? groups : [])
     .map((x) => String(x ?? '').trim())
@@ -189,6 +206,7 @@ export async function setPrivateGroups(groups) {
     .slice(0, 50)
   await save(state)
   return { ok: true, data: { privateGroups: state.privateGroups } }
+  })
 }
 
 /** 三类不可逆（花钱/删东西/对外发言）的固定缓兵句（v12 §5.4） */

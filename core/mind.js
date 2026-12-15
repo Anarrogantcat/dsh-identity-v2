@@ -12,7 +12,7 @@
 import { makeEvent, makeReply, validateEvent, validateReply, sceneOf } from './event.js'
 import { loadConfig, saveConfig } from './infra/config.js'
 import { auditSync, audit } from './infra/audit.js'
-import { check as gateCheck, claimOwner } from './gate.js'
+import { check as gateCheck, claimOwner, isOwnerEvent } from './gate.js'
 import { quietNow, maybeWander } from './presence.js'
 
 /** 陌生人私聊提示的去重表（谁在什么时候被提示过）。24h 一次，避免一开口就刷屏。 */
@@ -20,6 +20,7 @@ const strangerNoticeShown = new Map()
 const STRANGER_NOTICE_TTL = 24 * 3600 * 1000
 
 /** 测试用：清掉去重记忆。 */
+// gate:test-only
 export function resetStrangerNotices() {
   strangerNoticeShown.clear()
 }
@@ -221,10 +222,9 @@ export function currentImpl() {
  *
  * 用 `memory.knows` 而不是 `memory.query`：后者会 hits+1 并重置半衰，判关系不该改记忆。
  */
-export async function relationOf({ who, scope, cfg, memory } = {}) {
+export async function relationOf({ who, scope, channel, cfg, memory } = {}) {
   if (who == null || String(who) === '') return 'stranger'
-  const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners : []
-  if (owners.some((o) => String(o) === String(who))) return 'owner'
+  if (isOwnerEvent({ who, channel }, cfg)) return 'owner'
   try {
     const k = await memory?.knows?.(scope, who)
     if (k?.ok && k.data) return 'familiar'
@@ -888,13 +888,53 @@ async function handleInner(raw, opts = {}) {
   //      以前这里恒为 'stranger'，所以 memory 的 pinned / importance 的 owner 加分
   //      永远拿不到，面板「谁对她好」也永远「没有人物卡」（阶段 0 §5.1）。
   if (raw?.relation == null) {
-    ev.relation = await relationOf({ who: ev.who, scope: ev.scope, cfg, memory: impl.memory })
+    ev.relation = await relationOf({ who: ev.who, scope: ev.scope, channel: ev.channel, cfg, memory: impl.memory })
   }
 
-  // 1.4) 指令层必须**排在白名单之前**。
-  //      理由很实在：一个人还没绑定时，白名单会把他拦掉；
-  //      而 #绑定 正是他摆脱被拦的唯一途径。把指令放后面 = 永远绑不上。
-  //      指令是确定的，不走模型、不写记忆、不改情绪。
+  // 1.4) 白名单先于除 #绑定 外的全部指令。
+  //
+  // 2026-12-15 审查整改：以前整个指令层都在白名单之前执行，陌生群员可以
+  // #记得 写记忆、#引擎/#lora 改全局配置、#画 触发 GPU。现在只有 #绑定
+  // 可以绕过白名单（否则新用户永远绑不上），其余指令必须先过 gate。
+  let preGate = null
+  const preCmd = commands.parse(ev.text)
+  const bindBypass = preCmd.ok && preCmd.name === '绑定'
+  if (!bindBypass) {
+    try {
+      const g = gateCheck({ ev, cfg })
+      if (!g.ok) {
+        void audit('gate.blocked', {
+          scope: ev.scope,
+          code: g.code,
+          reason: g.reason,
+          eventClass: 'decision',
+        })
+        // 群：静默。不在名单的群不该知道她在这儿，回一句等于告诉她被打中了。
+        // 私聊：给一次能感知的提示（24h 一次）—— 陌生人不是「被打中」，
+        //       而是需要一句「怎么才能聊上」，否则默认行为看起来就是坏了。
+        const notice = strangerNoticeFor(ev, cfg, at)
+        if (notice) {
+          const said = makeReply({ text: notice })
+          void audit('gate.notice', { scope: ev.scope, who: ev.who, eventClass: 'decision' })
+          return { ok: true, data: said.ok ? said.data : null }
+        }
+        return { ok: true, data: null }
+      }
+      if (g.claim) {
+        // 首次认主：owners 还是空的，第一个私聊的人当主人。
+        await claimOwner({ ev, cfg, save: saveConfig })
+      }
+      preGate = g
+    } catch (err) {
+      // 白名单自己坏了：**拦住**并大声记一笔。
+      // 放行是更舒服的选择，但那意味着「守卫崩了 = 全开放」，是最坏的一种失败。
+      void audit('gate.blocked', { reason: `白名单异常：${err?.message ?? err}`, eventClass: 'decision' })
+      return { ok: true, data: null }
+    }
+  }
+
+  // 1.45) 通过白名单（或 #绑定）后才有资格派发指令。
+  //       指令是确定的，不走模型、不写记忆、不改情绪。
   try {
     // actor = 连接层对象。命令里要用（撤回/禁言/名册这些必须真调 OneBot）。
     // 由上层通过 opts.actor 注入 —— core 不 import channels，只收一个长得像连接的接口。
@@ -915,38 +955,32 @@ async function handleInner(raw, opts = {}) {
     void audit('reply.blocked', { reason: `指令层异常：${err?.message ?? err}`, eventClass: 'decision' })
   }
 
-  // 1.5) 白名单。放在这儿是因为它是**谁能让她说话**的规则，
-  //      必须早于一切副作用（情绪写入、记忆写入、模型调用、画图排队）。
-  //      放在后面的话，没被允许的人光是说句话就已经改了她的状态。
-  try {
-    const g = gateCheck({ ev, cfg })
-    if (!g.ok) {
-      void audit('gate.blocked', {
-        scope: ev.scope,
-        code: g.code,
-        reason: g.reason,
-        eventClass: 'decision',
-      })
-      // 群：静默。不在名单的群不该知道她在这儿，回一句等于告诉她被打中了。
-      // 私聊：给一次能感知的提示（24h 一次）—— 陌生人不是「被打中」，
-      //       而是需要一句「怎么才能聊上」，否则默认行为看起来就是坏了。
-      const notice = strangerNoticeFor(ev, cfg, at)
-      if (notice) {
-        const said = makeReply({ text: notice })
-        void audit('gate.notice', { scope: ev.scope, who: ev.who, eventClass: 'decision' })
-        return { ok: true, data: said.ok ? said.data : null }
+  // 1.5) 兼容兜底：#绑定 没被指令层接管时再走一次门禁。
+  if (!preGate) {
+    try {
+      const g = gateCheck({ ev, cfg })
+      if (!g.ok) {
+        void audit('gate.blocked', {
+          scope: ev.scope,
+          code: g.code,
+          reason: g.reason,
+          eventClass: 'decision',
+        })
+        const notice = strangerNoticeFor(ev, cfg, at)
+        if (notice) {
+          const said = makeReply({ text: notice })
+          void audit('gate.notice', { scope: ev.scope, who: ev.who, eventClass: 'decision' })
+          return { ok: true, data: said.ok ? said.data : null }
+        }
+        return { ok: true, data: null }
       }
+      if (g.claim) {
+        await claimOwner({ ev, cfg, save: saveConfig })
+      }
+    } catch (err) {
+      void audit('gate.blocked', { reason: `白名单异常：${err?.message ?? err}`, eventClass: 'decision' })
       return { ok: true, data: null }
     }
-    if (g.claim) {
-      // 首次认主：owners 还是空的，第一个私聊的人当主人。
-      await claimOwner({ ev, cfg, save: saveConfig })
-    }
-  } catch (err) {
-    // 白名单自己坏了：**拦住**并大声记一笔。
-    // 放行是更舒服的选择，但那意味着「守卫崩了 = 全开放」，是最坏的一种失败。
-    void audit('gate.blocked', { reason: `白名单异常：${err?.message ?? err}`, eventClass: 'decision' })
-    return { ok: true, data: null }
   }
 
   // 1.6) R1 记账：**过了白名单**才算「她被叫了」。
@@ -1051,6 +1085,15 @@ async function handleInner(raw, opts = {}) {
     const cooldownMs = Number.isFinite(cooldownSecRaw) && cooldownSecRaw >= 0
       ? cooldownSecRaw * 1000
       : undefined
+    // 情绪下游：intent 用的必须是 decay + fromText 之后的真实七维。
+    // 以前只读 opts.seven（只有测试传），生产永远拿到 {}，情绪对插话概率失效。
+    let liveSeven = {}
+    try {
+      const snap = await impl.mood.snapshot?.({ now: at })
+      liveSeven = snap?.data?.seven ?? snap?.seven ?? {}
+    } catch {
+      liveSeven = {}
+    }
     const d = await Promise.resolve(
       decideFn(ev, {
         cfg,
@@ -1059,7 +1102,7 @@ async function handleInner(raw, opts = {}) {
         lastInsertAt,
         stanceHit,
         cooldownMs,
-        seven: opts.seven ?? {},
+        seven: opts.seven ?? liveSeven,
         groupBanterP: cfg?.intent?.groupBanterP,
         ...(impl.intent.decideWithScope ? {} : { window: recentWin }),
       }),
@@ -1299,12 +1342,14 @@ async function handleInner(raw, opts = {}) {
   let bondLine = ''
   try {
     if (ev.who && typeof impl.bond?.score === 'function') {
-      const bs = await Promise.resolve(impl.bond.score(ev.who, { owner: ev.relation === 'owner' }))
+      const owner = ev.relation === 'owner'
+      const bondWho = owner ? 'owner' : ev.who
+      const bs = await Promise.resolve(impl.bond.score(bondWho, { owner }))
       const sc = bs?.ok ? bs.data?.score : null
       if (typeof sc === 'number' && sc < 0) {
         let why = ''
         try {
-          const h = await Promise.resolve(impl.bond.history?.(ev.who, { limit: 1 }))
+          const h = await Promise.resolve(impl.bond.history?.(bondWho, { limit: 1, owner }))
           const last = (h?.ok ? h.data?.items : h)?.[0] ?? null
           if (last?.reason) why = `：${String(last.reason).slice(0, 40)}`
         } catch {
@@ -1371,7 +1416,9 @@ async function handleInner(raw, opts = {}) {
   // 旧行为（2026-12-09 撤掉的 peopleLine 版）会把对 X 的印象错说给 Y，这里按说话人取。
   let aboutText = ''
   try {
-    const target = String(ev.who ?? '').trim() || (sceneOf(ev.scope) === 'web' ? String(cfg?.identity?.devPerson ?? '').trim() : '')
+    const target = ev.relation === 'owner'
+      ? 'owner'
+      : (String(ev.who ?? '').trim() || (sceneOf(ev.scope) === 'web' ? String(cfg?.identity?.devPerson ?? '').trim() : ''))
     if (cfg?.identity?.aboutLine !== false && target && typeof impl.people?.about === 'function') {
       const a = await Promise.resolve(impl.people.about(target))
       aboutText = a?.ok ? String(a.data?.text ?? '').trim() : ''
@@ -1399,6 +1446,20 @@ async function handleInner(raw, opts = {}) {
     praised: (dRules.joy ?? 0) + (dRules.love ?? 0) >= 0.2,
     unsure: /不知道|不确定|是不是|可能|也许|大概|猜/.test(ev.text),
   }
+  // 三观取舍回灌：最近一次两难选择带理由进入人设；没有记录就空着，不编。
+  let choiceLine = ''
+  try {
+    const allChoices = await impl.values?.readAll?.()
+    const choices = Array.isArray(allChoices?.data?.choices) ? allChoices.data.choices : []
+    const last = choices[choices.length - 1]
+    if (last?.reason) {
+      const c = values.CONFLICTS?.[last.conflict]
+      const picked = last.chose === 'a' ? c?.a : c?.b
+      choiceLine = `上次遇到两难${picked ? `（${c?.a} / ${c?.b}）` : ''}，我选了「${picked ?? last.chose}」：${String(last.reason).slice(0, 40)}。`
+    }
+  } catch {
+    choiceLine = ''
+  }
   const persona = buildPersona({
     signals,
     scope: ev.scope,
@@ -1416,7 +1477,7 @@ async function handleInner(raw, opts = {}) {
     // 白名单里有哪几个工具，就只说哪几个 —— 说了却调不动，比不说更糟。
     abilitiesText: abilitiesTextSync(),
     // 三观层：价值排序 + 红线 + 可被主人改的偏好（config.values.prefer）
-    principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }),
+    principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }) + (choiceLine ? `\n${choiceLine}` : ''),
     // 人格蒸馏采纳层（2026-12-11）：主人从候选区收下的口头禅/雷区，限 3 条
     adoptedLines: Array.isArray(cfg?.persona?.adopted) ? cfg.persona.adopted.slice(-3) : [],
     // 同一人（C2）：对当前说话人的一句印象（不会说给别人听）
@@ -1478,7 +1539,7 @@ async function handleInner(raw, opts = {}) {
       // 多轮：最近几轮原样给模型（当前这条已在 ev 里，剔掉避免重复）
       history: (recentWin?.turns ?? [])
         .filter((t) => !(t.at === at && String(t.text ?? '') === String(ev.text ?? '')))
-        .slice(-10),
+        .slice(-24),
       // v12 §8.3/§8.4：工具清单 + 单次模型时限（不超总预算余量）
       tools: opts.tools ?? (await toolsFor(cfg)),
       proactive: ev.proactive === true,
@@ -1586,6 +1647,11 @@ async function handleInner(raw, opts = {}) {
           memoryLines,
           impl,
           retryHint,
+          // 重生成也要带同一份多轮历史与主动开口标记，不能第二轮突然失忆。
+          history: (recentWin?.turns ?? [])
+            .filter((t) => !(t.at === at && String(t.text ?? '') === String(ev.text ?? '')))
+            .slice(-24),
+          proactive: ev.proactive === true,
           // 重生成一样受总预算约束，不额外给满额
           tools: opts.tools ?? (await toolsFor(cfg)),
           toolRunner: opts.toolRunner ?? toolRunnerFor(cfg),
@@ -1628,7 +1694,7 @@ async function handleInner(raw, opts = {}) {
     }
     // 沉默≠没看见：观测/代价/立场/三观/承诺入口照跑（S6 收口修的第二处早退）。
     // 以前这里直接 return，用户说三遍「我排位掉了」她没回话，性格/好感/承诺全没记账。
-    await learnFromUser(ev, at, aboutWho)
+    await learnFromUser(ev, at, aboutWho, '', cfg)
     return { ok: true, data: null }
   }
 
@@ -1723,7 +1789,7 @@ async function handleInner(raw, opts = {}) {
 
   // 8.5–8.7) 用户这一条带来的学习（观测/代价/立场/三观/承诺）。
   //   沉默时也要跑 —— 她没回话，不代表没看见（S6 收口修的那条：以前早退把这段整个跳掉）。
-  await learnFromUser(ev, at, aboutWho)
+  await learnFromUser(ev, at, aboutWho, outText, cfg)
 
   void audit('reply.out', {
     scope: ev.scope,
@@ -1745,7 +1811,14 @@ async function handleInner(raw, opts = {}) {
  * 以前早退把整段一起跳掉 —— 用户说了三遍「我排位掉了」，她没回话，
  * 结果性格、好感、承诺全没记账，「会学习」就断了。沉默时也必须跑。
  */
-async function learnFromUser(ev, at, aboutWho) {
+async function learnFromUser(ev, at, aboutWho, replyText = '', cfg = null) {
+  // 判据一：她自己说出的第一人称判断（来自她的回复，不是用户转述）。
+  const ownJudgment = (() => {
+    const s = String(replyText ?? '').trim()
+    if (!s) return ''
+    const hit = s.split(/(?<=[。！？!?])/).map((x) => x.trim()).find((x) => /^(我觉得|我认为|我发现|我好像|我看)/.test(x))
+    return hit ? hit.slice(0, 200) : ''
+  })()
   // 8.5) 人格观测：这是 traits.observe 唯一的**生产**入口（S1-a）。
   //      以前只写体验、不写特征 —— traits.json 永远是空的，所以「会学习」是假的。
   //      三条口径：
@@ -1837,6 +1910,8 @@ async function learnFromUser(ev, at, aboutWho) {
           topic: cand.topic,
           quote: cand.quote,
           text: ev.text, // 原文：observe 用它验证「quote 必须是原文字串」
+          // 只有她自己的话命中第一人称判断时才标 judgment；否则保持 fact。
+          ...(ownJudgment ? { judgment: ownJudgment, confidence: 0.7 } : {}),
           relation: ev.relation,
           seven,
           at,
@@ -1850,7 +1925,8 @@ async function learnFromUser(ev, at, aboutWho) {
         const valence = stance.deltaValence(emo.delta)
         if (valence !== 0) await impl.stance.learn?.({ topic: cand.topic, delta: valence, at })
         const scene4 = sceneOf(ev.scope)
-        const allowCorrect = scene4 === 'c2c' || scene4 === 'web' || (await impl.stance?.isPrivateGroup?.(ev.scope))
+        const allowCorrect = stance.privateScenesOf(cfg).includes(scene4)
+          || (await impl.stance?.isPrivateGroup?.(ev.scope, cfg))
         if (/不要这样|别这样|别总这样/.test(ev.text)) {
           if (allowCorrect) {
             await impl.stance.correct?.({ topic: cand.topic, at, phrase: ev.text.slice(0, 40) })
@@ -1869,13 +1945,19 @@ async function learnFromUser(ev, at, aboutWho) {
   //   判据四 两难取舍 —— 命中场景就按当时情绪选一边，并记下理由（理由从数据来）。
   //   values 坏了不影响回话（和上面观测同一个纪律）。
   try {
-    const emo4 = mood.appraise(ev.text, { role: ev.relation })
-    const d4 = emo4?.delta ?? {}
-    const aggressive = (d4.anger ?? 0) + (d4.disgust ?? 0) >= 0.2 || /凶|烦|气|滚/.test(String(ev.text ?? ''))
+    // 判据三量的是「她的行为」：看她的回复是否带攻击性，不是把用户来话的情绪
+    // 算成她凶了（以前用户骂人她只回“嗯”，也会被记 aggressive:true）。
+    const emoReply = mood.appraise(String(replyText ?? ''), { role: 'self' })
+    const d4 = emoReply?.delta ?? {}
+    const aggressive = (d4.anger ?? 0) + (d4.disgust ?? 0) >= 0.2 || /凶死|烦死|气死|滚|闭嘴|傻|蠢/.test(String(replyText ?? ''))
     await impl.values?.noteBehavior?.({ at, aggressive })
     const hit = values.detectConflict(ev.text)
     if (hit) {
-      const pick = values.pickChoice(hit.conflict, { emo: emo4, aggressive })
+      // 两难取舍按「当时这段对话的刺激」选边；aggressive 仍只量她自己的回复。
+      const emoUser = mood.appraise(ev.text, { role: ev.relation })
+      const userDistress = (emoUser.delta?.anger ?? 0) + (emoUser.delta?.disgust ?? 0) >= 0.2
+        || /滚|烦死|气死|闭嘴|傻|蠢|凶/.test(String(ev.text ?? ''))
+      const pick = values.pickChoice(hit.conflict, { emo: emoUser, aggressive: aggressive || userDistress })
       await impl.values?.recordChoice?.({ conflict: hit.conflict, chose: pick.chose, reason: pick.reason, at })
     }
   } catch {
@@ -1887,7 +1969,10 @@ async function learnFromUser(ev, at, aboutWho) {
   //   只对熟人/主人记（陌生人的请求不进承诺；v12 N3 也没要求对陌生人承诺）。
   //   入口坏了不影响回话（和观测同一个纪律）。
   try {
-    if (ev.text && ev.relation !== 'stranger' && ev.who) {
+    // PR1'：可以拒绝答应；只有她真的开口且没有明确拒绝，才把请求记成承诺。
+    // 以前只看用户文本，模型回“我才不干”也会被记成 open（审查实测）。
+    const refusal = /(不答应|不想答应|不干|办不了|做不到|不接这|拒绝|不行[，,。!！]|不帮)/.test(String(replyText ?? ''))
+    if (ev.text && ev.relation !== 'stranger' && ev.who && String(replyText ?? '').trim() && !refusal) {
       // 群聊里的消息带「大肥鱼 」前缀（@/叫到她的形式），先剥掉再判断请求，
       // 否则 extractWhat 会把整句当成「要办的事」。
       const ptext = ev.text.replace(/^大肥鱼[\s:：,，]*/, '')
@@ -1897,6 +1982,7 @@ async function learnFromUser(ev, at, aboutWho) {
         await impl.promise?.make?.({
           scope: ev.scope,
           who: ev.who,
+          owner: ev.relation === 'owner',
           what: d.what,
           action: d.action,
           when: d.when,
@@ -1936,13 +2022,3 @@ export async function health() {
     },
   }
 }
-
-
-
-
-
-
-
-
-
-

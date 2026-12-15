@@ -9,14 +9,14 @@
  *
  * 注意：热加载归这里，version 归 store。两件事不要混。
  */
-import { dataPath, readJson, mtimeOf, writeJsonNow } from './store.js'
-import { putJson } from './writequeue.js'
+import { dataPath, readJson, mtimeOf } from './store.js'
+import { updateJson } from './writequeue.js'
 
 /** 内置默认。改这里等于改文档。 */
 export const DEFAULTS = Object.freeze({
   llm: {
     // 给模型的工具白名单（空 = 不给工具）。名字见 capability/abilities.js
-    allowedTools: ['draw_image', 'speak', 'draw_status', 'draw_history', 'cancel_draw', 'remember', 'recall', 'make_video'],
+    allowedTools: ['draw_image', 'speak', 'draw_status', 'draw_history', 'cancel_draw', 'remember', 'recall', 'web_search', 'read_url', 'make_video'],
     /**
      * 宿主 llm 服务的提供方 id。改过两次名字，这里跟着宿主实际注册的走：
      *   - 旧库/我们早期默认写的是 'workbuddy'（旧插件自己的 provider，宿主没注册过），
@@ -86,6 +86,11 @@ export const DEFAULTS = Object.freeze({
     // 另存一份 person:<uid> 人物层——同一个人换群/换私聊/进开发会话，她读到的还是同一份「记得这个人」。
     // 想退回纯 scope 记忆：设成 false。
     personLayer: true,
+  },
+  // N4 / requirements 冲突 11：私聊 / 群里按 scene 判，主人可把某些群按私聊走。
+  stance: {
+    privateScenes: ['c2c', 'web'],
+    privateGroups: [],
   },
   traits: {
     durableCap: 12, // UI 进度条 durable/12 的上限
@@ -804,7 +809,20 @@ export async function loadConfig(opts = {}) {
   // 画出来还是单条 photoreal）。修过的形态写回一次，之后读到的就是同一份。
   if (repaired) {
     try {
-      writeJsonNow(file, cached)
+      // 修复写回必须进同一配置队列，并重新读取当前文件后再修，
+      // 不能拿旧快照覆盖并发 saveConfig（审查实测丢配置 / 未处理 rejection）。
+      let latest = null
+      await updateJson(file, (raw) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+        const fresh = deepMerge(structuredClone(DEFAULTS), raw)
+        if (!repairLegacy(fresh)) {
+          latest = fresh
+          return undefined
+        }
+        latest = fresh
+        return fresh
+      }, null)
+      if (latest) cached = latest
       cachedMtime = await mtimeOf(file)
     } catch {
       // 写回失败不影响本次使用，下次启动再试
@@ -822,13 +840,20 @@ export function peekConfig() {
 /** 写配置（局部合并）。走写队列保证原子。 */
 export async function saveConfig(patch) {
   const file = configPath()
-  const cur = await loadConfig({ force: true })
-  const next = deepMerge(structuredClone(cur), patch ?? {})
-  // 必须用 putJson，不能写 enqueue(file, () => writeJsonNow(...))：
-  // 那个箭头函数会把 writeJsonNow 的返回值交回去，而写队列要求 producer
-  // 返回 undefined，于是每次写配置都被拒 —— 而且报的是写队列的错，
-  // 完全看不出「配置没存进去」。以前没被发现是因为没人调过 saveConfig。
-  const r = await putJson(file, next)
+  let next = null
+  // 读旧配置 + 合并 + 写回必须在同一个 per-file 临界区里，否则两个并发
+  // saveConfig 都从旧快照出发，后写覆盖前写（审查实测丢 draw.character）。
+  const r = await updateJson(file, (raw) => {
+    if (raw != null && (typeof raw !== 'object' || Array.isArray(raw))) {
+      const err = new Error('配置格式损坏，拒绝覆盖原文件')
+      err.code = 'config_corrupt'
+      throw err
+    }
+    const cur = raw ? deepMerge(structuredClone(DEFAULTS), raw) : structuredClone(DEFAULTS)
+    repairLegacy(cur)
+    next = deepMerge(cur, patch ?? {})
+    return next
+  }, null)
   if (r.ok) {
     cached = next
     cachedMtime = await mtimeOf(file)
@@ -840,12 +865,13 @@ export async function saveConfig(patch) {
 // gate:test-only
 export async function ensureConfigFile() {
   const file = configPath()
-  const mt = await mtimeOf(file)
-  if (mt > 0) return { ok: true, created: false }
-  const defaults = structuredClone(DEFAULTS)
-  // 同 saveConfig：必须 putJson，不能用 enqueue + 返回值的箭头函数
-  const r = await putJson(file, defaults)
-  return { ...r, created: r.ok }
+  let created = false
+  const r = await updateJson(file, (raw) => {
+    if (raw != null) return undefined
+    created = true
+    return structuredClone(DEFAULTS)
+  }, null)
+  return { ...r, created: r.ok && created }
 }
 
 /** 诊断 */
@@ -860,6 +886,3 @@ export function resetConfigCache() {
   cachedMtime = -1
   loadErrors = 0
 }
-
-
-

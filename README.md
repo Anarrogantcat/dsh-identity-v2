@@ -48,7 +48,7 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 ## 环境要求
 
 - Node.js >= 20
-- DSH >= 0.2.0（`package.json` 的 `dsh.bundle` 声明加载方式）
+- DSH >= 0.3.0-rc.2（`package.json` 的 `engines.dsh` 是实际兼容性门槛，`dsh.bundle` 声明加载方式）
 - 可选：本地 ComfyUI（生图）、sherpa-onnx 语音资产（仓库已带）、QQ 适配器依赖
 
 ## 开发
@@ -56,6 +56,7 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 ```bash
 npm ci
 npm test          # 单元测试
+npm run test:all  # 全量回归：单元 + harness 全部 stage（改完代码用这个）
 npm run smoke     # 冒烟
 npm run deploy    # 同步到本机 DSH 的运行时副本
 ```
@@ -69,4 +70,3 @@ npm run deploy    # 同步到本机 DSH 的运行时副本
 ## 许可证
 
 [PolyForm Noncommercial License 1.0.0](LICENSE)：允许个人学习、研究、爱好、试验与非营利组织使用；**不允许商用**。商业用途需单独获得授权，联系方式见仓库 owner。
-

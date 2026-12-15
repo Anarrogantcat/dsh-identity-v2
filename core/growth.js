@@ -63,9 +63,13 @@ export async function stageOf(who = 'owner', opts = {}) {
     const events = Number(b.data.events) || 0
     const mine = j.data.items.filter((x) => !x.doubted)
     const doubtedN = j.data.items.length - mine.length
+    // 判断按时间倒序；凶她之后被打回的是「最近一条算数的看法」。
+    // 只要最新一条仍是 doubted，就不再算亲近（旧的正面看法不能把降档顶回去，
+    // 否则自动积累的多条看法会让「被凶后退回在意」永不发生）。
+    const newestActive = Boolean(j.data.items[0] && !j.data.items[0].doubted)
 
     let stage = 'known'
-    if (mine.length >= NEEDS.judgments && score >= NEEDS.bond) stage = 'close'
+    if (newestActive && mine.length >= NEEDS.judgments && score >= NEEDS.bond) stage = 'close'
     else if (score >= NEEDS.bond && events >= NEEDS.events) stage = 'caring'
     else if (factsN >= NEEDS.facts) stage = 'remembering'
 

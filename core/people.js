@@ -12,7 +12,7 @@
  * 这一层不认识情绪/心情；只认识「对这个人，我知道什么」。
  */
 import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { updateJson } from './infra/writequeue.js'
 import { topicOf } from './topic.js'
 
 const VERSION = 1
@@ -41,8 +41,7 @@ function blank(who) {
   }
 }
 
-async function load(who) {
-  const { data } = await readJson(cardPath(who), null)
+function normalizeCard(data, who) {
   if (!data || typeof data !== 'object') return blank(who)
   return {
     ...blank(who),
@@ -54,10 +53,22 @@ async function load(who) {
   }
 }
 
-async function save(card) {
-  card.updatedAt = Date.now()
-  await putJson(cardPath(card.who), { ...card, version: VERSION })
-  return card
+async function load(who) {
+  const { data } = await readJson(cardPath(who), null)
+  return normalizeCard(data, who)
+}
+
+/** 整张人物卡的读→改→写都在同一文件临界区内，防并发丢共同经历/事实/判断。 */
+async function mutateCard(who, mutator) {
+  let out = null
+  const r = await updateJson(cardPath(who), (raw) => {
+    const card = normalizeCard(raw, who)
+    out = mutator(card)
+    card.updatedAt = Date.now()
+    return { ...card, version: VERSION, who }
+  }, null)
+  if (!r?.ok) return { ok: false, code: 'write_failed', error: r?.error ?? '人物卡没写进盘' }
+  return { ok: true, data: out }
 }
 
 function clean(text, max = 40) {
@@ -74,17 +85,18 @@ export async function remember(opts = {}) {
   const what = clean(opts.what, 80)
   if (!who) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
   if (!what) return { ok: false, code: 'incomplete', error: '要写清发生了什么（what）' }
-  const card = await load(who)
-  if (opts.display && !card.display) card.display = clean(opts.display, 20)
-  card.sharedHistory.unshift({
-    at: Number(opts.at) || Date.now(),
-    what,
-    howItFelt: clean(opts.howItFelt, 20) || null,
-    topic: topicOf(what),
+  const r = await mutateCard(who, (card) => {
+    if (opts.display && !card.display) card.display = clean(opts.display, 20)
+    card.sharedHistory.unshift({
+      at: Number(opts.at) || Date.now(),
+      what,
+      howItFelt: clean(opts.howItFelt, 20) || null,
+      topic: topicOf(what),
+    })
+    if (card.sharedHistory.length > MAX_SHARED) card.sharedHistory.length = MAX_SHARED
+    return { who, kind: card.kind, count: card.sharedHistory.length }
   })
-  if (card.sharedHistory.length > MAX_SHARED) card.sharedHistory.length = MAX_SHARED
-  await save(card)
-  return { ok: true, data: { who, kind: card.kind, count: card.sharedHistory.length } }
+  return r.ok ? { ok: true, data: r.data } : r
 }
 
 /**
@@ -97,11 +109,12 @@ export async function pointJudgment(opts = {}) {
   const text = clean(opts.text, 80)
   if (!who) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
   if (!text) return { ok: false, code: 'incomplete', error: '要写清判断（text）' }
-  const card = await load(who)
-  card.judgments.unshift({ at: Number(opts.at) || Date.now(), text })
-  if (card.judgments.length > MAX_JUDGMENTS) card.judgments.length = MAX_JUDGMENTS
-  await save(card)
-  return { ok: true, data: { who, count: card.judgments.length } }
+  const r = await mutateCard(who, (card) => {
+    card.judgments.unshift({ at: Number(opts.at) || Date.now(), text })
+    if (card.judgments.length > MAX_JUDGMENTS) card.judgments.length = MAX_JUDGMENTS
+    return { who, count: card.judgments.length }
+  })
+  return r.ok ? { ok: true, data: r.data } : r
 }
 
 /**
@@ -140,14 +153,15 @@ export async function doubtJudgment(opts = {}) {
   if (!who) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
   const reason = clean(opts.reason ?? '', 30)
   const at = Number(opts.at) || Date.now()
-  const card = await load(who)
-  const target = card.judgments.find((j) => !j.doubted)
-  if (!target) return { ok: true, data: { who, count: card.judgments.length, doubted: false } }
-  target.doubted = true
-  target.doubtedAt = at
-  target.doubtReason = reason || '被凶了'
-  await save(card)
-  return { ok: true, data: { who, count: card.judgments.length, doubted: true } }
+  const r = await mutateCard(who, (card) => {
+    const target = card.judgments.find((j) => !j.doubted)
+    if (!target) return { who, count: card.judgments.length, doubted: false }
+    target.doubted = true
+    target.doubtedAt = at
+    target.doubtReason = reason || '被凶了'
+    return { who, count: card.judgments.length, doubted: true }
+  })
+  return r.ok ? { ok: true, data: r.data } : r
 }
 
 /**
@@ -160,12 +174,15 @@ export async function addFact(opts = {}) {
   const text = clean(opts.text, 80)
   if (!who) return { ok: false, code: 'incomplete', error: '要写清是谁（who）' }
   if (!text) return { ok: false, code: 'incomplete', error: '要写清事实（text）' }
-  const card = await load(who)
-  if (card.facts.some((f) => f.text === text)) return { ok: true, data: { who, count: card.facts.length, duplicate: true } }
-  card.facts.unshift({ at: Number(opts.at) || Date.now(), text })
-  if (card.facts.length > MAX_FACTS) card.facts.length = MAX_FACTS
-  await save(card)
-  return { ok: true, data: { who, count: card.facts.length } }
+  const r = await mutateCard(who, (card) => {
+    if (card.facts.some((f) => f.text === text)) {
+      return { who, count: card.facts.length, duplicate: true }
+    }
+    card.facts.unshift({ at: Number(opts.at) || Date.now(), text })
+    if (card.facts.length > MAX_FACTS) card.facts.length = MAX_FACTS
+    return { who, count: card.facts.length }
+  })
+  return r.ok ? { ok: true, data: r.data } : r
 }
 
 /** 这个人的事实（最近几条）。面板人物卡段/注入用。 */
@@ -350,6 +367,5 @@ export function selfTest() {
   c('about 对主人用「对你」', aboutText({ who: 'owner', line: '你在我这儿，靠谱' }) === '对你：你在我这儿，靠谱')
   return { ok: cases.every((x) => x.pass), cases }
 }
-
 
 

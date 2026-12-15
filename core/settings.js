@@ -1251,6 +1251,24 @@ export const SCHEMA = Object.freeze([
     label: '好友私聊放行',
     hint: '开 = QQ 好友私聊她会被允许；关 = 非好友仍然拦',
   },
+  {
+    id: 'stance.privateScenes',
+    group: 'chat',
+    type: 'list',
+    label: '按私聊对待的场景',
+    hint: '这些 scene 允许她私下纠正主人（默认 c2c、web）；group 默认不算私聊',
+    maxItems: 5,
+    itemMaxLen: 20,
+  },
+  {
+    id: 'stance.privateGroups',
+    group: 'chat',
+    type: 'list',
+    label: '按私聊对待的群',
+    hint: '一行一个群号；填进这里的群允许纠正主人，不填的群一律按群里走',
+    maxItems: 50,
+    itemMaxLen: 20,
+  },
 
   /* ---------------- 权限与审计 ---------------- */
   {

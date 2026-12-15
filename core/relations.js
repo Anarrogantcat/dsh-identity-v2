@@ -13,8 +13,8 @@
  *
  * 存储：relations/<scope>.json，随数据根迁移（dataPath）。
  */
-import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { dataPath, readJson, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 
 const VERSION = 1
 const MAX_EDGES = 200
@@ -78,7 +78,7 @@ async function save(state) {
   if (list.length > MAX_EDGES) {
     state.edges = Object.fromEntries(list.slice(0, MAX_EDGES))
   }
-  await putJson(relPath(state.scope), { ...state, version: VERSION })
+  await writeJsonNow(relPath(state.scope), { ...state, version: VERSION })
   return state
 }
 
@@ -115,6 +115,7 @@ export async function observe(opts = {}) {
   const from = { who: String(opts.from?.who ?? ''), name: cleanName(opts.from?.name) }
   const text = String(opts.text ?? '')
   if (!scope || !from.who || !text) return { ok: false, code: 'incomplete' }
+  return withFileLock(relPath(scope), async () => {
   const at = Number(opts.at) || Date.now()
   const state = await load(scope)
 
@@ -135,6 +136,7 @@ export async function observe(opts = {}) {
   state.last = { who: from.who, name: from.name, at }
   await save(state)
   return { ok: true }
+  })
 }
 
 /**

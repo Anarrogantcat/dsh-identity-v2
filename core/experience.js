@@ -12,8 +12,8 @@
  * 旧库没有这一层：每次都拿全部历史当上下文，
  * 结果是「上一句说了什么都记不清，但十年前的记录还在」。
  */
-import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { dataPath, readJson, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 
 /** 窗口上限 */
@@ -45,7 +45,7 @@ async function load(scope) {
 }
 
 async function save(state) {
-  return putJson(expPath(state.scope), { ...state, version: 1 })
+  return writeJsonNow(expPath(state.scope), { ...state, version: 1 })
 }
 
 /** 当前段（没有就建一个） */
@@ -66,6 +66,7 @@ function currentSegment(state, at) {
 export async function record(t = {}) {
   const scope = String(t.scope ?? '')
   if (!scope) return { ok: false, code: 'not_allowed', error: '体验必须带 scope' }
+  return withFileLock(expPath(scope), async () => {
 
   const at = Number(t.at) || Date.now()
   const state = await load(scope)
@@ -98,6 +99,7 @@ export async function record(t = {}) {
     void audit('experience.record', { scope, action: 'trim', dropped, eventClass: 'noise' })
   }
   return { ok: true, data: { segment: seg.id, turns: seg.turns.length, dropped } }
+  })
 }
 
 /** 当前窗口（取用时给上下文用） */
@@ -155,7 +157,7 @@ export async function stats(scope) {
 
 /** 清空（面板用） */
 export async function reset(scope) {
-  await save(fresh(scope))
+  await withFileLock(expPath(scope), async () => { await save(fresh(scope)) })
   return { ok: true, data: { scope, cleared: true } }
 }
 

@@ -122,8 +122,23 @@ export function createLink(opts = {}) {
     return new Promise((resolve, reject) => {
       if (!ws || state !== STATE.open) {
         // 断线期间攒着，重连后按序补发
-        if (backlog.length >= cfg.maxBacklog) backlog.shift()
-        backlog.push({ action, params, resolve, reject, timeoutMs })
+        const maxBacklog = Math.max(1, Number(cfg.maxBacklog) || 200)
+        if (backlog.length >= maxBacklog) {
+          const dropped = backlog.shift()
+          clearTimeout(dropped?.timer)
+          // 以前直接 shift 只丢对象不 reject：调用方的 Promise 永久挂起，
+          // index.js 的 scope 锁随后永远不释放（审查实测）。
+          try { dropped?.reject?.(new Error(`断线积压已满，丢弃：${dropped.action}`)) } catch { /* ignore */ }
+        }
+        const item = { action, params, resolve, reject, timeoutMs }
+        const timer = setTimeout(() => {
+          const i = backlog.indexOf(item)
+          if (i >= 0) backlog.splice(i, 1)
+          reject(new Error(`OneBot 调用超时：${action}`))
+        }, timeoutMs)
+        if (typeof timer?.unref === 'function') timer.unref()
+        item.timer = timer
+        backlog.push(item)
         return
       }
       const echo = `${CHANNEL}-${++echoSeq}-${now()}`
@@ -147,6 +162,7 @@ export function createLink(opts = {}) {
   function flushBacklog() {
     const items = backlog.splice(0, backlog.length)
     for (const it of items) {
+      clearTimeout(it.timer)
       call(it.action, it.params, it.timeoutMs).then(it.resolve, it.reject)
     }
   }
@@ -368,7 +384,7 @@ export function createLink(opts = {}) {
         attempts = 0
         lastError = ''
         setState(STATE.open)
-        logger.log?.('[qq-link] 已连上', cfg.url)
+        logger.log?.('[qq-link] 已连上', maskUrl(cfg.url))
         flushBacklog()
         startHeartbeat()
         // 连上之后，如果配置里没填自己的号，就问一次。
@@ -419,7 +435,12 @@ export function createLink(opts = {}) {
     if (!cfg.heartbeatMs) return
     hbTimer = setInterval(() => {
       // 心跳只用来探活，失败不抛
-      void call('get_status', {}, 5000).catch(() => {})
+      void call('get_status', {}, 5000).catch((err) => {
+        if (stopped) return
+        lastError = `心跳失败：${String(err?.message ?? err)}`
+        // 半开连接不会自己发 close 事件；主动 close 触发已有重连逻辑。
+        try { ws?.close?.() } catch { /* ignore */ }
+      })
     }, cfg.heartbeatMs)
     if (typeof hbTimer?.unref === 'function') hbTimer.unref()
   }
@@ -447,7 +468,10 @@ export function createLink(opts = {}) {
     }
     pending.clear()
     const items = backlog.splice(0, backlog.length)
-    for (const it of items) it.reject(new Error('连接已停止'))
+    for (const it of items) {
+      clearTimeout(it.timer)
+      it.reject(new Error('连接已停止'))
+    }
     try {
       ws?.close?.()
     } catch {
@@ -1010,4 +1034,3 @@ export function selfTest() {
     return { ok: cases.every((c) => c.pass), cases, count: cases.length }
   })
 }
-

@@ -26,6 +26,7 @@ export function noteInbound(scope, at = Date.now()) {
 }
 
 /** 测试用：清状态。 */
+// gate:test-only
 export function resetProactive() {
   state.clear()
 }

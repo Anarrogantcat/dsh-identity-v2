@@ -21,6 +21,7 @@ import * as auditMod from './infra/audit.js'
 import * as mood from './mood.js'
 import * as memory from './memory.js'
 import * as traits from './traits.js'
+import * as thinking from './thinking.js'
 import * as promise from './promise.js'
 import { registerChannel, registerSource, registerCapability, unregisterCapability } from './registry.js'
 
@@ -49,6 +50,7 @@ export const TICK_MODULES = Object.freeze([
   ['mood', mood],
   ['memory', memory],
   ['traits', traits],
+  ['thinking', thinking],
   ['promise', promise],
 ])
 
@@ -380,9 +382,16 @@ export async function bootstrap(opts = {}) {
     problems,
     async stop() {
       try {
-        link?.stop?.()
+        await link?.stop?.()
       } catch {
         /* 停不下来也没别的办法 */
+      }
+      try {
+        // Telegram 是独立于 QQ 的连接；以前只停 link（QQ 或包装对象），
+        // tgLink 的长轮询永远不会停，卸载后还会继续处理更新。
+        await tgLink?.stop?.()
+      } catch {
+        /* 同上 */
       }
       try {
         if (typeof sched.stopScheduler === 'function') await sched.stopScheduler()
@@ -397,12 +406,13 @@ export async function bootstrap(opts = {}) {
         const { configStats } = await import('./infra/config.js')
         const reg = await import('./registry.js')
         reg.unregisterChannel?.('qq')
+        reg.unregisterChannel?.('telegram')
         // 只摘真正登记过的源：getSource 顺带当「在不在」的判据，摘不存在的反而是噪声
         if (reg.getSource?.('busyguard')) reg.unregisterSource?.('busyguard')
         // 能力同理：停一次就摘干净，否则同一个进程里再 bootstrap 会看到上一轮残留
         // （registry 是模块级单例，测试和重启都吃这个亏）
         for (const id of capabilityIds) reg.unregisterCapability?.(id)
-        void audit('shutdown', {
+        await audit('shutdown', {
           queue: queueStats(),
           config: configStats(),
           eventClass: 'state-change',
@@ -426,7 +436,7 @@ export function selfTest() {
     pass: bare.ok === false && /scheduler/.test(bare.error),
   })
 
-  // 用假 scheduler 验六个 tick 都接上（promise 现在有两个：sweep + due）
+  // 用假 scheduler 验全部 tick 都接上（promise 两个 + thinking 清理）
   const seen = []
   const fake = {
     registerTick(t) {
@@ -435,7 +445,7 @@ export function selfTest() {
     },
   }
   const b = bindTicks(fake)
-  cases.push({ name: '五个模块的 tick 全接上', pass: b.ok && seen.length === 6, got: seen.join(',') })
+  cases.push({ name: '所有模块的 tick 全接上（含 thinking.purge）', pass: b.ok && seen.length === 7, got: seen.join(',') })
   cases.push({
     name: 'tick id 与模块对应',
     pass:
@@ -443,6 +453,7 @@ export function selfTest() {
       seen.includes('mood.decay') &&
       seen.includes('memory.sweep') &&
       seen.includes('traits.review') &&
+      seen.includes('thinking.purge') &&
       seen.includes('promise.sweep') &&
       seen.includes('promise.due'),
     got: seen.join(','),
@@ -466,7 +477,7 @@ export function selfTest() {
   const b2 = bindTicks(fake2)
   cases.push({
     name: '一个 tick 炸了其余照常接',
-    pass: b2.ok === false && seen2.length === 5 && b2.data.failed.length === 1,
+    pass: b2.ok === false && seen2.length === 6 && b2.data.failed.length === 1,
     got: `接了 ${seen2.length}`,
   })
 
@@ -475,7 +486,7 @@ export function selfTest() {
   const b3 = bindTicks(fake3)
   cases.push({
     name: '注册被拒要报出来',
-    pass: b3.ok === false && b3.data.failed.length === 5,
+    pass: b3.ok === false && b3.data.failed.length === 6,
     got: b3.data.failed[0]?.error,
   })
 

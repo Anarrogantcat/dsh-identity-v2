@@ -332,9 +332,9 @@ window.__ModuleLoader__.load({
       /* 2026-12-14 面板整改：可点卡片外壳只负责点击，撑满格子让卡片等高对齐 */
       .idn7-clickwrap{display:flex;flex-direction:column;min-width:0}
       .idn7-clickwrap>.idn7-card{flex:1}
-      .idn7-clickwrap:focus-visible{outline:2px solid var(--accent,#7c6cff);outline-offset:2px;border-radius:var(--radius)}
-      .idn7-clickwrap:hover>.idn7-card{box-shadow:0 0 0 1px var(--accent,#7c6cff)}
-      .idn7-learnrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line,#2c2d33);font-size:12px}
+  .idn7-clickwrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius)}
+  .idn7-clickwrap:hover>.idn7-card{box-shadow:0 0 0 1px var(--accent)}
+  .idn7-learnrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line);font-size:12px}
       .idn7-learnrow:first-of-type{border-top:none;padding-top:2px}
       .idn7-learnrow>span{opacity:.7;flex:0 0 auto}
       .idn7-learnrow>b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;word-break:break-word}
@@ -1612,7 +1612,7 @@ window.__ModuleLoader__.load({
       if (!rows.length) return h('div', { style: { opacity: 0.55, fontSize: 12 } }, '（空）')
       return h('div', null, rows.map(([k, v]) => {
         const isObj = v !== null && typeof v === 'object'
-        return h('div', { key: k, style: { borderTop: depth === 0 ? '1px solid var(--line,#2c2d33)' : '1px dashed var(--line,#2c2d33)', padding: '6px 0' } },
+  return h('div', { key: k, style: { borderTop: depth === 0 ? '1px solid var(--line)' : '1px dashed var(--line)', padding: '6px 0' } },
           h('div', { style: { display: 'flex', gap: 10, fontSize: 12, alignItems: 'baseline' } },
             h('span', { style: { flex: '0 0 118px', opacity: 0.7 } }, labelOf(k)),
             h('span', { style: { minWidth: 0, wordBreak: 'break-word' } }, fmtCell(v)),

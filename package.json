@@ -11,18 +11,18 @@
   "scripts": {
     "deploy": "node scripts/sync-runtime.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
+    "test:all": "node scripts/test-all.mjs",
     "smoke": "node test/harness.js --smoke",
     "lora:probe": "node scripts/lora-probe.mjs"
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0"
+    "dsh": ">=0.3.0-rc.2"
   },
   "dsh": {
     "id": "dsh-identity-v2",
     "name": "大肥鱼",
     "displayName": "大肥鱼",
-    "minHostVersion": "0.4.0",
     "bundle": {
       "patch": "./cordis.patch.yml"
     },

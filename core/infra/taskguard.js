@@ -50,6 +50,8 @@ async function saveState(s) {
 
 /** 全局单并发：串行队列 */
 let chain = Promise.resolve()
+/** 本进程内仍在执行的 key（超时后旧 work 没真正 settle 前，不允许同 key 再入） */
+const activeTasks = new Set()
 function enqueue(fn) {
   const p = chain.then(fn, fn)
   chain = p.catch(() => {})
@@ -68,7 +70,7 @@ export async function taskState(key) {
 export async function resetTask(key) {
   const s = await loadState()
   delete s.tasks[key]
-  saveState(s)
+  await saveState(s)
   return { ok: true }
 }
 
@@ -94,6 +96,7 @@ export async function runTask(opts, fn) {
   const cfg = { ...GUARD_DEFAULTS, ...(opts.guard ?? {}) }
 
   if (!key) return { ran: false, skipped: true, reason: '缺少 key' }
+  if (activeTasks.has(key)) return { ran: false, skipped: true, reason: '任务正在运行（上一次执行还没真正结束）' }
 
   // 闸 1 来源
   if (origin === 'bot' && !(opts.allowBotOrigin ?? cfg.allowBotOrigin)) {
@@ -109,6 +112,7 @@ export async function runTask(opts, fn) {
     // 排队期间可能被别人抢了，进队列后再判一次（双检）
     const again = await checkGates({ key, kind, runKey, at: Number(opts.now) || Date.now(), cfg, opts })
     if (!again.pass) return again.reject
+    if (activeTasks.has(key)) return { ran: false, skipped: true, reason: '任务正在运行（上一次执行还没真正结束）' }
 
     return execute({ key, kind, runKey, at, cfg, opts, fn, started })
   })
@@ -153,65 +157,84 @@ async function checkGates({ key, runKey, at, cfg, opts }) {
 
 /** 真执行：占租约 → 跑 → 收尾 */
 async function execute({ key, kind, runKey, at, cfg, opts, fn, started }) {
-  const s = await loadState()
-  const t = s.tasks[key] ?? {}
-  s.tasks[key] = { ...t, leaseUntil: (Number(opts?.now) || Date.now()) + cfg.leaseMs, running: true }
-  saveState(s)
-
-  const timeout = Number(opts?.timeoutMs) || cfg.execTimeoutMs
-  let result
-  let error = null
-  let timer = null
+  activeTasks.add(key)
+  let work = null
+  let timedOut = false
   try {
-    const work = Promise.resolve().then(() => fn({ key, kind, runKey, now: at }))
-    const timeoutPromise = new Promise((_, rej) => {
-      timer = setTimeout(() => rej(new Error('执行超时')), timeout)
-      if (typeof timer?.unref === 'function') timer.unref()
-    })
-    result = await Promise.race([work, timeoutPromise])
-  } catch (err) {
-    error = String(err?.message ?? err)
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
+    const s = await loadState()
+    const t = s.tasks[key] ?? {}
+    s.tasks[key] = { ...t, leaseUntil: (Number(opts?.now) || Date.now()) + cfg.leaseMs, running: true }
+    await saveState(s)
 
-  const fin = await loadState()
-  const cur = fin.tasks[key] ?? {}
-  const ms = Date.now() - started
+    const timeout = Number(opts?.timeoutMs) || cfg.execTimeoutMs
+    const controller = new AbortController()
+    let result
+    let error = null
+    let timer = null
+    try {
+      work = Promise.resolve().then(() => fn({ key, kind, runKey, now: at, signal: controller.signal }))
+      work.catch(() => {})
+      const timeoutPromise = new Promise((_, rej) => {
+        timer = setTimeout(() => {
+          timedOut = true
+          try { controller.abort() } catch { /* ignore */ }
+          rej(new Error('执行超时'))
+        }, timeout)
+        if (typeof timer?.unref === 'function') timer.unref()
+      })
+      result = await Promise.race([work, timeoutPromise])
+    } catch (err) {
+      error = String(err?.message ?? err)
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
 
-  if (error) {
-    const fails = Number(cur.fails ?? 0) + 1
-    const disabled = fails >= cfg.maxFails
+    const fin = await loadState()
+    const cur = fin.tasks[key] ?? {}
+    const ms = Date.now() - started
+
+    if (error) {
+      const fails = Number(cur.fails ?? 0) + 1
+      const disabled = fails >= cfg.maxFails
+      fin.tasks[key] = {
+        ...cur,
+        running: false,
+        leaseUntil: 0,
+        ok: false,
+        fails,
+        lastError: error.slice(0, 200),
+        lastAt: Date.now(),
+        disabledUntil: disabled ? endOfDay(Date.now()) : 0,
+        nextAllowedAt: disabled ? 0 : Date.now() + cfg.backoffBaseMs * 2 ** Math.max(0, fails - 1),
+      }
+      await saveState(fin)
+      void audit('tick.fail', { tick: key, error: error.slice(0, 120), ms, fails })
+      return { ran: true, error, ms }
+    }
+
     fin.tasks[key] = {
       ...cur,
       running: false,
       leaseUntil: 0,
-      ok: false,
-      fails,
-      lastError: error.slice(0, 200),
+      ok: true,
+      fails: 0,
+      lastDay: today(new Date(Number(opts?.now) || Date.now())),
+      lastRunKey: runKey,
       lastAt: Date.now(),
-      disabledUntil: disabled ? endOfDay(Date.now()) : 0,
-      nextAllowedAt: disabled ? 0 : Date.now() + cfg.backoffBaseMs * 2 ** Math.max(0, fails - 1),
+      disabledUntil: 0,
+      nextAllowedAt: 0,
     }
     await saveState(fin)
-    void audit('tick.fail', { tick: key, error: error.slice(0, 120), ms, fails })
-    return { ran: true, error, ms }
+    return { ran: true, ms, result }
+  } finally {
+    // 超时只是不再等结果，不代表旧 work 已停止。旧 work 没真正 settle 前
+    // 不能让同 key 再入（否则会并发写状态/重复副作用）；AbortSignal 已递给 fn。
+    if (timedOut && work) {
+      Promise.resolve(work).then(() => {}, () => {}).finally(() => activeTasks.delete(key))
+    } else {
+      activeTasks.delete(key)
+    }
   }
-
-  fin.tasks[key] = {
-    ...cur,
-    running: false,
-    leaseUntil: 0,
-    ok: true,
-    fails: 0,
-    lastDay: today(new Date(Number(opts?.now) || Date.now())),
-    lastRunKey: runKey,
-    lastAt: Date.now(),
-    disabledUntil: 0,
-    nextAllowedAt: 0,
-  }
-  await saveState(fin)
-  return { ran: true, ms, result }
 }
 
 /** 等闸门队列落定（测试收尾） */

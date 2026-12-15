@@ -10,6 +10,7 @@
  *   失败       → 重试一次，还失败记审计，不阻塞别的写
  */
 import { promises as fsp } from 'node:fs'
+import { readJson } from './store.js'
 
 /** path → Promise 链 */
 const chains = new Map()
@@ -48,25 +49,33 @@ function report(evt, data) {
  * @param {() => Promise<any>|any} producer
  * @returns {Promise<{ok:boolean, data?:any, error?:string}>}
  */
-export function enqueue(file, producer) {
-  const key = String(file)
+/** 内部：把一个 async 任务接到该文件的串行链上（stored tail 永不 reject）。 */
+function runExclusive(key, task) {
   const prev = chains.get(key) ?? Promise.resolve()
-
   const run = prev.then(
-    () => doWrite(key, producer, 0),
-    () => doWrite(key, producer, 0),
+    () => task(),
+    () => task(),
   )
-
-  // 链本身不因异常中断：存的是「不会 reject 的那条」
   const tail = run.catch(() => {})
   chains.set(key, tail)
-
-  // 这条链跑完后，如果 map 里存的还是它自己，就清掉，避免 Map 无限增长
   tail.finally(() => {
     if (chains.get(key) === tail) chains.delete(key)
   })
-
   return run
+}
+
+export function enqueue(file, producer) {
+  const key = String(file)
+  return runExclusive(key, () => doWrite(key, producer, 0))
+}
+
+/**
+ * 在指定文件的串行临界区里执行整段异步逻辑。
+ * fn 内部需要写盘时直接使用 writeJsonNow/atomicWrite（不要再 putJson 同一文件，会自锁）。
+ * 适用于一次要改多个共享结构的复杂读改写（traits、thinking 索引等）。
+ */
+export function withFileLock(file, fn) {
+  return runExclusive(String(file), fn)
 }
 
 async function doWrite(file, producer, attempt) {
@@ -109,6 +118,29 @@ export function putText(file, text) {
 }
 
 /**
+ * 整个「读 → 改 → 写」都在同一文件的串行临界区里执行。
+ *
+ * putJson 只串行最终写入；bond.change / memory.add / saveConfig 这类
+ * 先读旧值再改再写的路径，仍然会并发互相覆盖（2026-12-15 审查实测丢更新）。
+ * mutator 返回 undefined 表示不改盘；返回新对象则原子覆盖。
+ * 文件损坏时拒绝覆盖，避免把唯一一份数据冲掉。
+ */
+export function updateJson(file, mutator, fallback = null) {
+  return enqueue(file, async () => {
+    const current = await readJson(file, fallback)
+    if (current.corrupt) {
+      const err = new Error(`存储文件损坏，拒绝覆盖：${file}`)
+      err.code = 'store_corrupt'
+      throw err
+    }
+    const next = await mutator(current.data)
+    if (next === undefined) return undefined
+    await atomicWrite(file, JSON.stringify(next, null, 2))
+    return undefined
+  })
+}
+
+/**
  * 原子写：先写同目录 .tmp，再 rename 覆盖。
  * rename 在同一分区上是原子的，读者永远看不到半份文件。
  *
@@ -117,10 +149,10 @@ export function putText(file, text) {
  */
 export async function atomicWrite(file, content) {
   const { dirname } = await import('node:path')
-  await fsp.mkdir(dirname(file), { recursive: true })
+  await fsp.mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2)
-  await fsp.writeFile(tmp, text, 'utf8')
+  await fsp.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 })
   try {
     await fsp.rename(tmp, file)
   } catch (err) {
@@ -133,6 +165,8 @@ export async function atomicWrite(file, content) {
       throw err
     }
   }
+  // 收紧已有/新文件权限；Windows 上 chmod 可能是 no-op，不让它影响主流程。
+  await fsp.chmod(file, 0o600).catch(() => {})
   return file
 }
 

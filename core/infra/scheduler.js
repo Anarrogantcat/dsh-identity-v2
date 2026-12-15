@@ -14,6 +14,8 @@
  *   时间可注入 now() 从本模块拿，测试能拨表
  */
 import { audit } from './audit.js'
+import { dataPath, readJson } from './store.js'
+import { updateJson } from './writequeue.js'
 
 /** tick 注册表：id → {id, everyMs, run, catchUp} */
 const ticks = new Map()
@@ -27,6 +29,44 @@ let started = false
 let clockOffset = 0
 /** 供 tick 判断「上次到这次的间隔」 */
 let bootAt = Date.now()
+/** 正在执行的 tick：id → Promise（防慢 tick 重入） */
+const running = new Map()
+let cursorLoaded = false
+
+function cursorPath() {
+  return dataPath('scheduler.json')
+}
+
+async function loadCursor() {
+  if (cursorLoaded) return
+  cursorLoaded = true
+  try {
+    const { data } = await readJson(cursorPath(), null)
+    const saved = data && typeof data === 'object' && !Array.isArray(data) ? data.ticks : null
+    if (saved && typeof saved === 'object') {
+      for (const [id, at] of Object.entries(saved)) {
+        if (Number.isFinite(Number(at))) lastRun.set(id, Number(at))
+      }
+    }
+  } catch {
+    /* 游标坏了不挡启动；下次成功 tick 会重写 */
+  }
+}
+
+async function saveCursor(id, at) {
+  lastRun.set(id, at)
+  try {
+    await updateJson(cursorPath(), (raw) => {
+      const ticksMap = raw && typeof raw === 'object' && raw.ticks && typeof raw.ticks === 'object' && !Array.isArray(raw.ticks)
+        ? { ...raw.ticks }
+        : {}
+      ticksMap[id] = at
+      return { version: 1, ticks: ticksMap }
+    }, null)
+  } catch {
+    /* 游标写失败不影响 tick 本身 */
+  }
+}
 
 /** 当前时间（含拨表偏移） */
 export function now() {
@@ -45,6 +85,9 @@ export function advance(ms) {
 export function resetClock() {
   clockOffset = 0
   bootAt = Date.now()
+  lastRun.clear()
+  cursorLoaded = false
+  void updateJson(cursorPath(), () => ({ version: 1, ticks: {} }), null).catch(() => {})
 }
 
 /**
@@ -101,16 +144,23 @@ export function listTicks() {
 export async function runTick(id, ctx = {}) {
   const t = ticks.get(id)
   if (!t) return { ok: false, code: 'not_found', error: `没有注册 tick：${id}` }
+  if (running.has(id)) return { ok: true, data: { skipped: 'in_flight' } }
   const at = now()
-  try {
+  const job = (async () => {
     const out = await t.run({ id, now: at, ...ctx })
-    lastRun.set(id, at)
+    await saveCursor(id, at)
     return { ok: true, data: out }
+  })()
+  running.set(id, job)
+  try {
+    return await job
   } catch (err) {
     const msg = String(err?.message ?? err)
     // 单个失败不影响别的
     void audit('tick.fail', { tick: id, error: msg })
     return { ok: false, code: 'error', error: msg }
+  } finally {
+    running.delete(id)
   }
 }
 
@@ -119,14 +169,15 @@ export async function runTick(id, ctx = {}) {
  * @param {number} downtimeMs 停机时长
  */
 export async function catchUp(restartAt = Date.now()) {
-  const gap = restartAt - bootAt
-  if (gap <= 0) return { ok: true, data: { ran: [] } }
+  await loadCursor()
   const ran = []
   for (const t of ticks.values()) {
     if (!t.catchUp) continue
-    if (gap < t.everyMs) continue
     const last = lastRun.get(t.id)
-    if (last != null && last >= bootAt) continue
+    // 没有历史游标（全新安装）不猜停机；有游标才按真实间隔补一次。
+    if (last == null) continue
+    const gap = restartAt - last
+    if (gap < t.everyMs) continue
     // 只补一次
     await runTick(t.id, { catchUp: true })
     ran.push(t.id)
@@ -155,14 +206,18 @@ export function startScheduler(opts = {}) {
   }
 
   if (opts.catchUpEnabled !== false) {
-    void catchUp(Date.now())
+    // 先把持久游标读进来，再比较重启时间；不能拿刚设的 bootAt 当停机起点。
+    void (async () => {
+      await loadCursor()
+      await catchUp(Date.now())
+    })()
   }
 
   return { ok: true, data: { started: true, ticks: ticks.size } }
 }
 
 /** 停止并清干净。卸载时必须调。 */
-export function stopScheduler() {
+export async function stopScheduler() {
   let cleared = 0
   for (const [id, h] of timers) {
     clearInterval(h)
@@ -170,6 +225,9 @@ export function stopScheduler() {
     cleared++
   }
   started = false
+  // 不取消在途 tick（它们没有 AbortSignal 契约），但卸载/测试收尾要等它们落定，
+  // 否则旧 tick 还会在「已停止」后继续写盘。
+  await Promise.allSettled([...running.values()])
   return { ok: true, data: { cleared } }
 }
 

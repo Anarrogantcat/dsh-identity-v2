@@ -8,7 +8,7 @@
  *
  * 这一层不认识 QQ：只吃 Event，吐一句回复文本。通道层负责发出去。
  */
-import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT } from './gate.js'
+import { redeemCode, issueCode, codeStats, PURPOSE, PURPOSE_TEXT, isOwnerEvent } from './gate.js'
 import { getCapability, runCapability as runRegisteredCapability, registerCapability, unregisterCapability } from './registry.js'
 import { sceneOf } from './event.js'
 import { recallDraw } from './drawRecent.js'
@@ -220,8 +220,7 @@ export async function dispatch(req = {}) {
 
     case '白名单': {
       const owners = cfg?.roles?.owners ?? []
-      const who = ev.who == null ? '' : String(ev.who)
-      const isOwner = owners.some((o) => String(o) === who)
+      const isOwner = requireOwner(ev, cfg)
       if (!isOwner) {
         // 不给名单本身：告诉了陌生人就有社工价值
         return { handled: true, ok: false, code: 'not-allowed', say: '这个只有主人能看。' }
@@ -277,7 +276,7 @@ export async function dispatch(req = {}) {
       // 人格蒸馏的候选区（2026-12-11 主人要求「按你的建议」做）：
       //   #人设 候选 / #人设 采纳 2 / #人设 拒绝 2
       // 采纳/拒绝会真的写配置，所以只认主人。
-      const sub = String(args ?? '').trim()
+      const sub = String(p.args ?? '').trim()
       if (/^(候选|待采纳|candidates?|pending)$/i.test(sub)) return runPersonaLearn('候选', '', req)
       const adoptM = sub.match(/^(?:采纳|通过|adopt)\s*#?(\S+)$/i)
       if (adoptM?.[1]) return runPersonaLearn('采纳', adoptM[1], req)
@@ -338,9 +337,13 @@ export async function dispatch(req = {}) {
     case '不像': {
       const note = String(p.args ?? '').trim()
       const r = await markLastRating(p.name === '好图' ? 'up' : 'down', note)
-      if (!r.ok) return { text: r.error ?? '没记上。' }
+      if (!r.ok) {
+        return { handled: true, ok: false, code: r.code ?? 'not_saved', say: r.error ?? '没记上。' }
+      }
       return {
-        text:
+        handled: true,
+        ok: true,
+        say:
           p.name === '好图'
             ? '记住了，这句算好图：「' + r.text + '」'
             : '记下了，这句算不像：「' + r.text + '」' + (note ? '（' + note + '）' : ''),
@@ -460,9 +463,7 @@ export async function dispatch(req = {}) {
 
 /** 只有主人能做的事，统一在这里判 */
 function requireOwner(ev, cfg) {
-  const owners = cfg?.roles?.owners ?? []
-  const who = ev.who == null ? '' : String(ev.who)
-  return owners.some((o) => String(o) === who)
+  return isOwnerEvent(ev, cfg)
 }
 
 /** 记忆类命令。真正写盘交给 core/memory.js */
@@ -483,8 +484,8 @@ async function runMemory(name, args, req) {
   if (name === '忘掉') {
     const key = String(args ?? '').trim()
     if (!key) return { handled: true, ok: false, code: 'bad_request', say: '用法：#忘掉 <关键词 或 序号>' }
-    const list = await memory.list({ scope: ev.scope, cfg })
-    const items = Array.isArray(list?.data?.items) ? list.data.items : []
+    const list = await memory.query({ scope: ev.scope, cfg, bump: false, limit: 200 })
+    const items = Array.isArray(list?.data) ? list.data : []
     if (!items.length) return { handled: true, ok: true, say: '这个域里我还没记过什么。' }
     // 序号（从 1 开始）或关键词
     const idx = Number(key)
@@ -492,14 +493,14 @@ async function runMemory(name, args, req) {
     if (Number.isInteger(idx) && idx >= 1 && idx <= items.length) target = items[idx - 1]
     else target = items.find((m) => String(m.text ?? '').includes(key)) ?? null
     if (!target) return { handled: true, ok: false, code: 'not_found', say: `没找到和「${key}」有关的记忆。` }
-    const r = await memory.forget ? await memory.forget({ id: target.id, scope: ev.scope, cfg }) : { ok: false, error: 'memory 没有 forget' }
+    const r = await memory.forget(ev.scope, target.id)
     if (!r?.ok) return { handled: true, ok: false, code: r?.code, say: `没忘掉：${r?.error ?? '未知原因'}` }
     return { handled: true, ok: true, say: `忘了：${String(target.text ?? '').slice(0, 40)}` }
   }
 
   // #记忆
-  const list = await memory.list({ scope: ev.scope, cfg })
-  const items = Array.isArray(list?.data?.items) ? list.data.items : []
+  const list = await memory.query({ scope: ev.scope, cfg, bump: false, limit: 50 })
+  const items = Array.isArray(list?.data) ? list.data : []
   if (!items.length) return { handled: true, ok: true, say: '这个域里我还没记过什么。' }
   const lines = [`我记得 ${items.length} 件事：`]
   for (const [i, m] of items.slice(0, 10).entries()) {
@@ -516,7 +517,12 @@ async function runPersona(name, args, req) {
 
   if (name === '人设') {
     const persona = await import('./persona.js')
-    const built = persona.build?.({ ev, cfg }) ?? null
+    const built = persona.buildPersona?.({
+      scope: ev.scope,
+      scene: sceneOf(ev.scope),
+      budget: cfg?.persona?.maxChars ?? 1400,
+      baseText: cfg?.persona?.base ?? '',
+    }) ?? null
     const text = typeof built === 'string' ? built : String(built?.text ?? built?.data?.text ?? '')
     if (!text) return { handled: true, ok: false, code: 'not_configured', say: '人设段没生成出来。' }
     return { handled: true, ok: true, say: text.slice(0, 800) }
@@ -524,8 +530,8 @@ async function runPersona(name, args, req) {
 
   if (name === '心情') {
     const mood = await import('./mood.js')
-    const cur = await mood.read?.({ cfg }) ?? null
-    const v = cur?.data ?? cur ?? {}
+    const cur = await mood.snapshot?.({}) ?? null
+    const v = cur?.data?.seven ?? cur?.seven ?? {}
     const parts = Object.entries(v)
       .filter(([, val]) => typeof val === 'number')
       .map(([k, val]) => `${k} ${Number(val).toFixed(2)}`)
@@ -534,12 +540,14 @@ async function runPersona(name, args, req) {
 
   if (name === '承诺') {
     const promise = await import('./promise.js')
-    const list = await promise.list?.({ cfg }) ?? null
-    const items = Array.isArray(list?.data?.items) ? list.data.items : []
+    const list = await promise.all()
+    const items = (Array.isArray(list?.data?.items) ? list.data.items : [])
+      .filter((x) => x?.status === 'open' || x?.status === 'overdue')
+      .sort((a, b) => Number(a.when ?? 0) - Number(b.when ?? 0))
     if (!items.length) return { handled: true, ok: true, say: '我这边没有还挂着的承诺。' }
     const lines = [`还答应着 ${items.length} 件事：`]
     for (const [i, p] of items.slice(0, 10).entries()) {
-      lines.push(`  ${i + 1}. ${String(p.text ?? '').slice(0, 50)}${p.dueAt ? `（${new Date(p.dueAt).toLocaleDateString()} 前）` : ''}`)
+      lines.push(`  ${i + 1}. ${String(p.what ?? '').slice(0, 50)}${p.when ? `（${new Date(p.when).toLocaleDateString()} 前）` : ''}`)
     }
     return { handled: true, ok: true, say: lines.join('\n') }
   }
@@ -550,13 +558,18 @@ async function runPersona(name, args, req) {
     return { handled: true, ok: false, code: 'bad_request', say: '用法：#兑现 <序号>（先用 #承诺 看序号）' }
   }
   const promise = await import('./promise.js')
-  const list = await promise.list?.({ cfg }) ?? null
-  const items = Array.isArray(list?.data?.items) ? list.data.items : []
+  const list = await promise.all()
+  const items = (Array.isArray(list?.data?.items) ? list.data.items : [])
+    .filter((x) => x?.status === 'open' || x?.status === 'overdue')
+    .sort((a, b) => Number(a.when ?? 0) - Number(b.when ?? 0))
   const target = items[idx - 1]
   if (!target) return { handled: true, ok: false, code: 'not_found', say: `没有第 ${idx} 条承诺。` }
-  const r = await promise.close?.({ id: target.id, ok: true, cfg }) ?? { ok: false, error: 'promise 没有 close' }
+  if (!requireOwner(ev, cfg) && String(target.who ?? '') !== String(ev.who ?? '')) {
+    return { handled: true, ok: false, code: 'not-allowed', say: '这条承诺不是你交代的，不能替她标成已办。' }
+  }
+  const r = await promise.done(target.scope, target.id, { at: req.now, result: '由用户确认已办' })
   if (!r?.ok) return { handled: true, ok: false, code: r?.code, say: `没标成：${r?.error ?? '未知原因'}` }
-  return { handled: true, ok: true, say: `办完了：${String(target.text ?? '').slice(0, 40)}` }
+  return { handled: true, ok: true, say: `办完了：${String(target.what ?? '').slice(0, 40)}` }
 }
 
 /**
@@ -807,6 +820,13 @@ async function runLora(args, req) {
 async function runPersonaLearn(action, arg, req) {
   const ev = req.ev ?? {}
   const cfg = req.cfg ?? {}
+  // 候选区会展示原话证据（可能来自私聊）；连「候选」查看也必须先过主人/管理员门，
+  // 不能先输出再校验。采纳/拒绝更是写配置。
+  const isOwner = requireOwner(ev, cfg)
+  const role = String(ev.senderRole ?? '')
+  if (!isOwner && role !== 'owner' && role !== 'admin') {
+    return { handled: true, ok: false, code: 'not-allowed', say: '这个只有主人能看。' }
+  }
   const { loadPersona, adoptAndPersist, rejectAndPersist, KINDS } = await import('./personaLearn.js')
   const { saveConfig } = await import('./infra/config.js')
 
@@ -844,12 +864,6 @@ async function runPersonaLearn(action, arg, req) {
         '要收下哪条：「#人设 采纳 2」；不要哪条：「#人设 拒绝 2」。采纳会写进人设，下次说话就带。',
       ].join('\n'),
     }
-  }
-
-  const isOwner = requireOwner(ev, cfg)
-  const role = String(ev.senderRole ?? '')
-  if (!isOwner && role !== 'owner' && role !== 'admin') {
-    return { handled: true, ok: false, code: 'not-allowed', say: '这条要主人点头：采纳/拒绝会改人设。' }
   }
 
   const idx = Number(arg)

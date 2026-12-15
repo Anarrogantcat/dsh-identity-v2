@@ -70,6 +70,8 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   'EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL',
   'KSampler', 'KSamplerAdvanced', 'SamplerCustom', 'KSamplerSelect',
   'VAEDecode', 'SaveImage',
+  // 随包旧/高清模板里的标准输出与放大加载节点（2026-12-15 全资产校验补齐）。
+  'PreviewImage', 'UpscaleModelLoader',
   // LoRA
   'LoraLoader', 'LoraLoaderModelOnly', 'Power Lora Loader (rgthree)',
   // Krea2 五分支用的自定义节点

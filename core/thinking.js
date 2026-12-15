@@ -15,7 +15,7 @@
  */
 
 import { appendJsonl, readJsonl, readJson, listDir, removeFile } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { updateJson } from './infra/writequeue.js'
 import { dataPath } from './infra/store.js'
 import { audit } from './infra/audit.js'
 import { topicOf } from './topic.js'
@@ -110,18 +110,21 @@ export async function save(rec = {}) {
 
   const hasGist = needsGist(reasoning, text)
   if (hasGist) {
-    const { data } = await readJson(indexPath(), null)
-    const items = Array.isArray(data?.items) ? data.items : []
-    items.push({
-      id,
-      at,
-      scope,
-      topic: topicOf(text)?.topic ?? null,
-      gist: gistOf(reasoning),
-    })
-    // index 是永久摘要（v12 §7.6.3b）。40 字 × 每天几十条 ≈ 每年 1MB 级，
-    // 不设上限；真超预期时加归档文件，而不是悄悄删条目。
-    await putJson(indexPath(), { version: 1, items })
+    // 摘要索引是并发读改写：不放进队列会丢并发回复的摘要（审查实测 10 只剩 1）。
+    const wr = await updateJson(indexPath(), (raw) => {
+      const items = Array.isArray(raw?.items) ? raw.items : []
+      items.push({
+        id,
+        at,
+        scope,
+        topic: topicOf(text)?.topic ?? null,
+        gist: gistOf(reasoning),
+      })
+      // index 是永久摘要（v12 §7.6.3b）。40 字 × 每天几十条 ≈ 每年 1MB 级，
+      // 不设上限；真超预期时加归档文件，而不是悄悄删条目。
+      return { version: 1, items }
+    }, null)
+    if (!wr?.ok) return { ok: false, code: 'write_failed', error: wr?.error ?? '思考摘要没写进盘' }
   }
 
   void audit('thinking.saved', {

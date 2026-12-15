@@ -507,7 +507,18 @@ export async function makeVideo(req = {}, ctx = {}) {
   // 2 给了首帧就先传进 ComfyUI（LoadImage 只认 input 目录里的文件名）
   let imageName = ''
   if (imagePath) {
+    if (/^(\\\\|\/\/)/.test(imagePath)) {
+      return { ok: false, code: 'not_allowed', error: '首帧图不接受网络共享路径（UNC）' }
+    }
     const abs = resolveMaybe(imagePath)
+    // 工具路径必须走隐私根白名单，不能把任意本地文件上传到 ComfyUI。
+    // 仅当调用方带完整 cfg（生产 runTool 会带）时强制；纯 makeVideo 单元测试可不带。
+    if (ctx?.cfg) {
+      const { isAllowed } = await import('../core/privacy.js')
+      if (!isAllowed(abs, ctx.cfg)) {
+        return { ok: false, code: 'not_allowed', error: '首帧图不在允许的隐私目录里（privacy.fileRoots）' }
+      }
+    }
     let st = null
     try {
       st = await stat(abs)

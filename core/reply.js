@@ -447,7 +447,12 @@ export async function compose(opts = {}) {
     } catch {
       /* 退化成不剥 */
     }
-    const out = finish(text, { history: opts.history ?? [], scope: ev.scope })
+    // mind 传进来的 history 是 turn 对象（{text,mine,...}），checkDuplicate 只认字符串。
+    // 以前直接把对象交给 finish → map 后变成同一种对象串，duplicate 永远 false。
+    const histTexts = (Array.isArray(opts.history) ? opts.history : [])
+      .map((h) => (typeof h === 'string' ? h : String(h?.text ?? '')))
+      .filter(Boolean)
+    const out = finish(text, { history: histTexts, scope: ev.scope })
     if (!out.ok) return { text: '' }
     // 阶段 3.5（S3.5-a）：思考链与 effort/ms 原样带出去，落盘由 mind 决定。
     const meta = pickDraftMeta(draft)

@@ -17,6 +17,7 @@
  * 候选不落盘（可以从 recent 重算），判据永远只有数据本身。
  */
 import { dataPath, readJson, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 
 export const CLIMITS = Object.freeze({
   scan: 200, // 最近多少条话
@@ -99,12 +100,14 @@ export async function observe({ scope, text, at = Date.now() } = {}) {
   const s = String(text ?? '').trim()
   if (!s) return { ok: false, code: 'empty', error: '这句话是空的' }
   try {
+    return await withFileLock(catchphrasePath(scope), async () => {
     const data = await load(scope)
     const recent = [...data.recent, s]
     while (recent.length > CLIMITS.scan) recent.shift()
     await writeJsonNow(catchphrasePath(scope), { recent, updatedAt: at })
     cache.set(scope, countWords(recent).map((x) => x.word))
     return { ok: true, data: { scope, recent: recent.length } }
+    })
   } catch (err) {
     return { ok: false, code: 'io', error: String(err?.message ?? err) }
   }

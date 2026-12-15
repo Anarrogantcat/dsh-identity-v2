@@ -14,7 +14,7 @@
  *   全被跳过还超 → 只记 audit，不硬删（宁可超，不可错杀）
  */
 import { dataPath, readJson, listDir } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { updateJson } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 import { loadConfig } from './infra/config.js'
 import { MEMORY, IMPORTANCE, memoryScore, clamp01, valenceOf } from './weights.js'
@@ -135,8 +135,9 @@ export function injectLine(m, { now, name = '你' } = {}) {
 
 /* ---------------- 读写 ---------------- */
 
-async function loadBucket(scope) {
-  const { data } = await readJson(scopeFile(scope), null)
+const DUP_WINDOW_MS = 5 * 60_000
+
+function normalizeBucket(data, scope) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.items)) {
     return { version: 1, scope, items: [] }
   }
@@ -145,10 +146,9 @@ async function loadBucket(scope) {
   return { version: 1, scope, items }
 }
 
-async function saveBucket(scope, bucket) {
-  const p = scopeFile(scope)
-  const body = { version: 1, scope, items: bucket.items }
-  return putJson(p, body)
+async function loadBucket(scope) {
+  const { data } = await readJson(scopeFile(scope), null)
+  return normalizeBucket(data, scope)
 }
 
 /* ---------------- 写入 ---------------- */
@@ -169,17 +169,6 @@ export async function add(ev, opts = {}) {
 
   const at = Number(opts.at ?? ev.at) || Date.now()
   const cfg = opts.cfg ?? (await loadConfig())
-
-  const bucket = await loadBucket(scope)
-
-  // 去重：同 scope 下 5 分钟内同文本不重复记
-  const dup = bucket.items.find((m) => m.text === text && Math.abs(at - m.at) < 5 * 60_000)
-  if (dup) {
-    dup.hits = (dup.hits ?? 0) + 1
-    dup.lastHitAt = at
-    await saveBucket(scope, bucket)
-    return { ok: true, data: { duplicate: true, id: dup.id } }
-  }
 
   const emotion = ev?.emotion ?? null
   const item = {
@@ -204,20 +193,36 @@ export async function add(ev, opts = {}) {
     status: 'active',
   }
 
-  bucket.items.push(item)
-  await saveBucket(scope, bucket)
+  // 整个去重 + 追加都在该 scope 文件的串行临界区里做；
+  // 以前先读桶再 putJson，20 个并发 add 会只剩最后一条（审查实测）。
+  let duplicate = false
+  const wr = await updateJson(scopeFile(scope), (raw) => {
+    const bucket = normalizeBucket(raw, scope)
+    const dup = bucket.items.find((m) => m.text === text && Math.abs(at - m.at) < DUP_WINDOW_MS)
+    if (dup) {
+      dup.hits = (dup.hits ?? 0) + 1
+      dup.lastHitAt = at
+      duplicate = true
+      item.id = dup.id
+    } else {
+      bucket.items.push(item)
+    }
+    return { version: 1, scope, items: bucket.items }
+  }, null)
+  if (!wr?.ok) return { ok: false, code: 'write_failed', error: wr?.error ?? '记忆没写进盘' }
+  if (duplicate) return { ok: true, data: { duplicate: true, id: item.id } }
 
   // 人物层：同一条再写一份到 person:<who>（跨场景读）。
   // 失败不影响主流程——场景记忆已经落盘了，人物层只是「换个场景还记得你」。
   const pscope = personScopeOf(ev?.who)
-  if (personLayerOn(opts?.cfg) && pscope && pscope !== scope) {
+  if (personLayerOn(cfg) && pscope && pscope !== scope) {
     try {
-      const pb = await loadBucket(pscope)
-      const dupP = pb.items.find((m) => m?.text === text && Math.abs(Number(m.at) - at) < DUP_WINDOW_MS)
-      if (!dupP) {
-        pb.items.push({ ...item, id: nextId(), scope: pscope })
-        await saveBucket(pscope, pb)
-      }
+      await updateJson(scopeFile(pscope), (raw) => {
+        const pb = normalizeBucket(raw, pscope)
+        const dupP = pb.items.find((m) => m?.text === text && Math.abs(Number(m.at) - at) < DUP_WINDOW_MS)
+        if (!dupP) pb.items.push({ ...item, id: nextId(), scope: pscope })
+        return { version: 1, scope: pscope, items: pb.items }
+      }, null)
     } catch {
       // 人物层是可选的，写失败不报错
     }
@@ -275,13 +280,26 @@ export async function query(q = {}) {
   // hits + 1 并重置半衰（方案：被取用一次 hits+1，半衰期重置）
   // 阶段 3：注入/面板要看记忆但不许改记忆（每轮聊天都注入会把这几条「永生」），传 bump:false。
   if (q.bump !== false && picked.length) {
-    for (const m of picked) {
-      m.hits = (m.hits ?? 0) + 1
-      m.lastHitAt = now
-      // 重置半衰 = 把 at 往后推，让 recency 重新算
-      m.at = Math.max(m.at, now - 0)
+    const hitIds = new Set(picked.map((m) => m.id))
+    const wr = await updateJson(scopeFile(scope), (raw) => {
+      const fresh = normalizeBucket(raw, scope)
+      for (const m of fresh.items) {
+        if (!hitIds.has(m.id)) continue
+        m.hits = (m.hits ?? 0) + 1
+        m.lastHitAt = now
+        // 重置半衰 = 把 at 往后推，让 recency 重新算
+        m.at = Math.max(m.at, now)
+      }
+      return { version: 1, scope, items: fresh.items }
+    }, null)
+    if (wr?.ok) {
+      // 返回的是取用后的状态（旧实现原地改 picked）；hits 计数要与落盘一致。
+      for (const m of picked) {
+        m.hits = (m.hits ?? 0) + 1
+        m.lastHitAt = now
+        m.at = Math.max(m.at, now)
+      }
     }
-    await saveBucket(scope, bucket)
   }
 
   return { ok: true, data: picked }
@@ -346,8 +364,14 @@ export async function pickInject(q = {}) {
 
   const dropped = { filter: 0, relevance: 0, cliff: 0, cap: 0 }
   const scored = []
+  const seenKeys = new Set()
   for (const m of bucket.items) {
     if (!m || !allowedScopes.has(m.scope)) continue
+    // 人物层是场景层的副本（id 不同、内容相同）；合并后必须按内容去重，
+    // 否则同一条记忆会在同一轮注入两次（「一次只注入一次，不累积」）。
+    const key = `${m.who ?? ''}\u0000${m.text ?? ''}\u0000${Number(m.at) || 0}`
+    if (seenKeys.has(key)) continue
+    seenKeys.add(key)
     if (m.status !== 'active') {
       dropped.filter++
       continue
@@ -469,7 +493,7 @@ export async function pickInject(q = {}) {
  * 跨域例外：pinned 且 owner 的记忆可以跨域取。
  * 这是写死的唯一例外，不许运行时放宽。
  */
-// gate:deferred: 跨域检索等记忆规模上来再开（阶段 2+）
+// gate:deferred: 跨域检索等记忆规模上来再开（阶段 2+；目前没有生产入口）
 export async function queryCrossScope(q = {}) {
   const dirs = await listDir(memDir())
   const out = []
@@ -509,62 +533,69 @@ export async function sweep(opts = {}) {
   for (const f of dirs) {
     if (!f.endsWith('.json')) continue
     const scope = f.replace(/__/g, ':').replace(/\.json$/, '')
-    const bucket = await loadBucket(scope)
-    if (!bucket.items.length) continue
-    report.scopes++
+    let local = null
+    const wr = await updateJson(scopeFile(scope), (raw) => {
+      const bucket = normalizeBucket(raw, scope)
+      if (!bucket.items.length) return undefined
+      const c = { scopes: 1, dormant: 0, dropped: 0, keptOver: 0, audits: [] }
 
-    // 1 先标 dormant：90 天未取用
-    for (const m of bucket.items) {
-      const last = Number(m.lastHitAt ?? m.at) || now
-      const idleDays = (now - last) / 86400_000
-      if (m.status === 'active' && idleDays > dormantDays) {
-        m.status = 'dormant'
-        report.dormant++
-        void audit('memory.drop', { id: m.id, scope, reason: 'dormant', idleDays: Math.round(idleDays) })
+      // 1 先标 dormant：90 天未取用
+      for (const m of bucket.items) {
+        const last = Number(m.lastHitAt ?? m.at) || now
+        const idleDays = (now - last) / 86400_000
+        if (m.status === 'active' && idleDays > dormantDays) {
+          m.status = 'dormant'
+          c.dormant++
+          c.audits.push({ id: m.id, scope, reason: 'dormant', idleDays: Math.round(idleDays) })
+        }
       }
+
+      // 2 还超上限 → 算 score，从低到高删到 pruneTo
+      const active = bucket.items.filter((m) => m.status === 'active')
+      if (active.length > maxItems) {
+        const halfLife = MEMORY.baseHalfLifeDays
+        const scored = active
+          .map((m) => {
+            const days = Math.max(0, (now - m.at) / 86400_000)
+            const hl = m.emotion ? MEMORY.emotionHalfLifeDays : halfLife
+            return { m, score: memoryScore({ importance: m.importance, days, halfLifeDays: hl, hits: m.hits }) }
+          })
+          .sort((a, b) => a.score - b.score) // 低分在前
+
+        const toDrop = active.length - pruneTo
+        let dropped = 0
+        for (const { m } of scored) {
+          if (dropped >= toDrop) break
+          // 3 删的时候跳过保护项
+          const isProtected =
+            m.pinned ||
+            (m.about && m.importance > protectImportance) ||
+            (now - m.at) / 86400_000 < protectNewDays
+          if (isProtected) continue
+          m.status = 'dead'
+          dropped++
+          c.dropped++
+          c.audits.push({ id: m.id, scope, reason: 'over-cap', score: null })
+        }
+
+        // 4 全被跳过还超 → 只记审计，不硬删
+        if (dropped < toDrop) {
+          c.keptOver += active.length - dropped - pruneTo
+          c.audits.push({ scope, reason: 'all-protected', stillOver: active.length - dropped - pruneTo })
+        }
+      }
+
+      bucket.items = bucket.items.filter((m) => m.status !== 'dead' || m.pinned)
+      local = c
+      return { version: 1, scope, items: bucket.items }
+    }, null)
+    if (wr?.ok && local) {
+      report.scopes += local.scopes
+      report.dormant += local.dormant
+      report.dropped += local.dropped
+      report.keptOver += local.keptOver
+      for (const evt of local.audits) void audit('memory.drop', evt)
     }
-
-    // 2 还超上限 → 算 score，从低到高删到 pruneTo
-    const active = bucket.items.filter((m) => m.status === 'active')
-    if (active.length > maxItems) {
-      const halfLife = MEMORY.baseHalfLifeDays
-      const scored = active
-        .map((m) => {
-          const days = Math.max(0, (now - m.at) / 86400_000)
-          const hl = m.emotion ? MEMORY.emotionHalfLifeDays : halfLife
-          return { m, score: memoryScore({ importance: m.importance, days, halfLifeDays: hl, hits: m.hits }) }
-        })
-        .sort((a, b) => a.score - b.score) // 低分在前
-
-      const toDrop = active.length - pruneTo
-      let dropped = 0
-      for (const { m } of scored) {
-        if (dropped >= toDrop) break
-        // 3 删的时候跳过保护项
-        const isProtected =
-          m.pinned ||
-          (m.about && m.importance > protectImportance) ||
-          (now - m.at) / 86400_000 < protectNewDays
-        if (isProtected) continue
-        m.status = 'dead'
-        dropped++
-        report.dropped++
-        void audit('memory.drop', { id: m.id, scope, reason: 'over-cap', score: null })
-      }
-
-      // 4 全被跳过还超 → 只记审计，不硬删
-      if (dropped < toDrop) {
-        report.keptOver += active.length - dropped - pruneTo
-        void audit('memory.drop', {
-          scope,
-          reason: 'all-protected',
-          stillOver: active.length - dropped - pruneTo,
-        })
-      }
-    }
-
-    bucket.items = bucket.items.filter((m) => m.status !== 'dead' || m.pinned)
-    await saveBucket(scope, bucket)
   }
 
   return { ok: true, data: report }
@@ -575,21 +606,31 @@ export async function sweep(opts = {}) {
 /** 钉住（赞助、重要承诺） */
 // gate:deferred: 钉住记忆要接记忆治理入口（阶段 1）
 export async function pin(scope, id, pinned = true) {
-  const bucket = await loadBucket(scope)
-  const m = bucket.items.find((x) => x.id === id)
-  if (!m) return { ok: false, code: 'not_found', error: '没有这条记忆' }
-  m.pinned = Boolean(pinned)
-  await saveBucket(scope, bucket)
-  return { ok: true, data: m }
+  let found = null
+  const r = await updateJson(scopeFile(scope), (raw) => {
+    const bucket = normalizeBucket(raw, scope)
+    found = bucket.items.find((x) => x.id === id) ?? null
+    if (!found) return undefined
+    found.pinned = Boolean(pinned)
+    return { version: 1, scope, items: bucket.items }
+  }, null)
+  if (!r?.ok) return { ok: false, code: 'write_failed', error: r?.error ?? '记忆没写进盘' }
+  if (!found) return { ok: false, code: 'not_found', error: '没有这条记忆' }
+  return { ok: true, data: found }
 }
 
 /** 遗忘（面板用） */
 export async function forget(scope, id) {
-  const bucket = await loadBucket(scope)
-  const before = bucket.items.length
-  bucket.items = bucket.items.filter((x) => x.id !== id)
-  await saveBucket(scope, bucket)
-  return { ok: true, data: { removed: before - bucket.items.length } }
+  let removed = 0
+  const r = await updateJson(scopeFile(scope), (raw) => {
+    const bucket = normalizeBucket(raw, scope)
+    const before = bucket.items.length
+    bucket.items = bucket.items.filter((x) => x.id !== id)
+    removed = before - bucket.items.length
+    return { version: 1, scope, items: bucket.items }
+  }, null)
+  if (!r?.ok) return { ok: false, code: 'write_failed', error: r?.error ?? '记忆没写进盘' }
+  return { ok: true, data: { removed } }
 }
 
 /** 统计 */

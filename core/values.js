@@ -12,8 +12,8 @@
  * 存储：data/values.json —— behaviors（≤200）/ choices（≤100）。
  */
 
-import { readJson, dataPath } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { readJson, dataPath, writeJsonNow } from './infra/store.js'
+import { withFileLock } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 
 export const LIMITS = {
@@ -68,11 +68,12 @@ async function load() {
 }
 
 async function save(state) {
-  await putJson(file(), state)
+  await writeJsonNow(file(), state)
 }
 
 /** 记一条行为（当前只有回话）。aggressive 由调用方按情绪增量/词表判定 */
 export async function noteBehavior({ event = 'reply', aggressive = false, at } = {}) {
+  return withFileLock(file(), async () => {
   const t = Number(at) || Date.now()
   const s = await load()
   s.behaviors.push({ at: t, event: String(event).slice(0, 20), aggressive: Boolean(aggressive) })
@@ -80,6 +81,7 @@ export async function noteBehavior({ event = 'reply', aggressive = false, at } =
   await save(s)
   void audit('values.behavior', { behaviorEvent: String(event).slice(0, 20), aggressive: Boolean(aggressive) })
   return { ok: true, data: { total: s.behaviors.length, aggressive: Boolean(aggressive) } }
+  })
 }
 
 function rateOf(rows) {
@@ -164,6 +166,7 @@ export function pickChoice(conflict, { emo, aggressive = false } = {}) {
 export async function recordChoice({ conflict, chose, reason, at } = {}) {
   if (!CONFLICTS[conflict]) return { ok: false, code: 'unknown_conflict' }
   if (chose !== 'a' && chose !== 'b') return { ok: false, code: 'bad_choice' }
+  return withFileLock(file(), async () => {
   const t = Number(at) || Date.now()
   const s = await load()
   const row = { conflict, chose, reason: String(reason ?? '').slice(0, 80), at: t }
@@ -172,6 +175,7 @@ export async function recordChoice({ conflict, chose, reason, at } = {}) {
   await save(s)
   void audit('values.choice', { conflict, chose, eventClass: 'decision' })
   return { ok: true, data: row }
+  })
 }
 
 /** 看倾向：a 多 leans='a'，b 多 leans='b'，一样多 even */

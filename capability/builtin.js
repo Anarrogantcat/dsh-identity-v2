@@ -33,6 +33,8 @@
  *
  * @returns {Array<object>} registry 能直接注册的条目
  */
+import { isOwnerEvent } from '../core/gate.js'
+
 export function capabilityEntries() {
   return [
     {
@@ -218,6 +220,9 @@ export function capabilityEntries() {
       provider: 'comfyui',
       desc: '看/切底模：#底模 列出引擎与底模；#底模 jib|sft|base|miao|dirty|yogi 切 MOSS 底模；#底模 qwen 切 Qwen；#引擎 moss|k2|qwen 切引擎',
       async run({ cfg, params }) {
+        if (!isOwnerEvent(params?.ev ?? {}, cfg)) {
+          return { ok: false, code: 'not-allowed', error: '底模和引擎是全局配置，只有主人能看/改。' }
+        }
         const { MOSS_MODELS } = await import('./moss.js')
         const { saveConfig } = await import('../core/infra/config.js')
         const d = cfg.draw ?? {}
@@ -309,7 +314,10 @@ export function capabilityEntries() {
       id: '引擎',
       provider: 'comfyui',
       desc: '切换生图引擎：#引擎 moss / #引擎 k2 / #引擎 qwen（也可以在一次请求里说「用 MOSS 画 / 用 Qwen 画」）',
-      async run({ params }) {
+      async run({ cfg, params }) {
+        if (!isOwnerEvent(params?.ev ?? {}, cfg)) {
+          return { ok: false, code: 'not-allowed', error: '生图引擎是全局配置，只有主人能改。' }
+        }
         const { saveConfig } = await import('../core/infra/config.js')
         const a = String(params?.text ?? '')
           .trim()
@@ -341,8 +349,7 @@ export function capabilityEntries() {
         let text = String(params?.text ?? '').trim()
         const ev = params?.ev ?? {}
         const me = String(ev.who ?? '')
-        const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
-        const isOwner = me !== '' && owners.includes(me)
+        const isOwner = isOwnerEvent(ev, cfg)
         const { readdir, stat, copyFile, mkdir } = await import('node:fs/promises')
         const path = await import('node:path')
         const { dataPath } = await import('../core/infra/store.js')
@@ -428,6 +435,9 @@ export function capabilityEntries() {
         if (name.length > 12) name = name.slice(0, 12)
         // 她说的是她自己 → 走 character（她的脸）
         const isHer = !name || /^(我|我自己|大肥鱼|她的脸|她的样子)$/.test(name)
+        if (isHer && !isOwner) {
+          return { ok: false, code: 'not-allowed', error: '她的脸只有主人能改：换一张图 + 名字（#定妆 林月）锁角色吧。' }
+        }
         if (!isHer && !/^[\u4e00-\u9fa5A-Za-z0-9_·]+$/.test(name)) {
           return { ok: false, code: 'bad_name', error: '角色名只支持中英文数字（1-12 字）' }
         }
@@ -481,15 +491,13 @@ export function capabilityEntries() {
         const dir = isHer ? dataPath('character') : dataPath('characters')
         await mkdir(dir, { recursive: true })
         const ext = path.extname(src) || '.png'
-        const file = isHer ? 'face' : slug(name)
+        // 非主人的私有角色文件名带上人物 key，避免同名角色互相覆盖图片文件。
+        const file = isHer ? 'face' : (isOwner ? slug(name) : `${slug(name)}__${slug(me)}`)
         const dst = path.join(dir, `${file}${ext}`)
         await copyFile(src, dst)
         registerRoot(cfg, dir)
 
         if (isHer) {
-          if (!isOwner) {
-            return { ok: false, code: 'not-allowed', error: '她的脸只有主人能改：换一张图 + 名字（#定妆 林月）锁角色吧。' }
-          }
           const r = await saveConfig({ draw: { character: dst }, privacy: { fileRoots: roots() } })
           if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }
           return { ok: true, data: { say: '记住啦，以后「画你 / 画大肥鱼」都带上这张脸（#定妆 清空能取消）。' } }
@@ -516,8 +524,7 @@ export function capabilityEntries() {
         const ev = params?.ev ?? {}
         const me = String(ev.who ?? '')
         const { saveConfig } = await import('../core/infra/config.js')
-        const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
-        const isOwner = me !== '' && owners.includes(me)
+        const isOwner = isOwnerEvent(ev, cfg)
         const d = cfg?.draw ?? {}
         const all = Array.isArray(d.characterCards) ? d.characterCards : []
         const visible = all.filter((c) => !c.owner || String(c.owner) === me)
@@ -571,8 +578,7 @@ export function capabilityEntries() {
         const ev = params?.ev ?? {}
         const args = String(params?.text ?? '').trim()
         const who = String(ev.who ?? '')
-        const owners = Array.isArray(cfg?.roles?.owners) ? cfg.roles.owners.map(String) : []
-        const isOwner = who && owners.includes(who)
+        const isOwner = isOwnerEvent(ev, cfg)
         // 「全部」只给主人：排队是公共资源，谁都能一键清空等于没有队列
         if (/^(全部|all)$/i.test(args)) {
           if (!isOwner) return { ok: false, code: 'not_allowed', error: '只有主人能全部取消。' }

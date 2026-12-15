@@ -56,9 +56,16 @@ function checkG3() {
   console.log('\n[G3] 每个导出有生产调用点')
   const all = walk(ROOT).filter(f => /\.(js|mjs|cjs)$/.test(f))
   const prod = all
-    .filter(f => !/[\\/](test|docs|node_modules)[\\/]/.test(f))
+    .filter((f) => {
+      // 只认根生产代码。runtime/ 是旧快照，scripts/ 是门禁/开发脚本，
+      // 它们里出现同名标识符不能让根导出“看起来有人调用”（审查实测）。
+      const r = rel(f).replace(/\\/g, '/')
+      if (/^(test|docs|scripts|runtime|node_modules|storages|exports|assets|\.tmp|\.dsh-scratch|tmp-edit)\//.test(r)) return false
+      if (/^tmp-/.test(r)) return false
+      return true
+    })
     .filter(f => !f.includes('.gate-probe'))
-  const coreFiles = prod.filter(f => /[\\/]core[\\/]/.test(f))
+  const coreFiles = prod.filter(f => rel(f).replace(/\\/g, '/').startsWith('core/'))
   const prodSrc = prod.map(f => stripSelfTest(readFileSync(f, 'utf8'))).join('\n')
 
   const missing = []
@@ -67,11 +74,13 @@ function checkG3() {
   for (const f of coreFiles) {
     const lines = stripSelfTest(readFileSync(f, 'utf8')).split('\n')
     for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]
+      // Windows 工作区是 CRLF；不剥 \r 时 /gate:deferred.*$/ 永远匹配不到，
+      // 这些注释豁免会被误判成零调用（2026-12-15 实测）。
+      const line = lines[i].replace(/\r$/, '')
       const m = line.match(/^export (?:async )?function (\w+)/)
       if (!m) continue
       // 标记可以写在定义行上，也可以紧贴上一行（多行 JSDoc 之后常见）
-      const tags = line + ' ' + (lines[i - 1] ?? '')
+      const tags = line + ' ' + (lines[i - 1] ?? '').replace(/\r$/, '')
       if (/gate:test-only/.test(tags)) { testOnly++; continue }
       const df = tags.match(/gate:deferred:?\s*(.*)$/)
       if (df) {
@@ -314,7 +323,7 @@ function checkG36() {
   let stance = ''
   try { mind = stripComments(readFileSync(join(ROOT, 'core/mind.js'), 'utf8')) } catch { /* 下面统一报 */ }
   try { stance = stripComments(readFileSync(join(ROOT, 'core/stance.js'), 'utf8')) } catch { /* 下面统一报 */ }
-  if (/scene4 === 'c2c' \|\| scene4 === 'web' \|\| \(await impl\.stance\?\.isPrivateGroup\?\.\(ev\.scope\)\)/.test(mind)) ok('mind 按 c2c/web/私有群 三档判定')
+  if (/stance\.privateScenesOf\(cfg\)\.includes\(scene4\)/.test(mind) && /impl\.stance\?\.isPrivateGroup\?\.\(ev\.scope, cfg\)/.test(mind)) ok('mind 按配置的私聊场景 + 私有群判定')
   else bad('mind：stance.correct 没按场合判定（群里纠正了？）')
   if (/reply\.correction_denied/.test(mind)) ok('被拒的纠正记了 audit')
   else bad('mind：群里被拒的纠正没记 reply.correction_denied')
@@ -322,7 +331,7 @@ function checkG36() {
   else bad('mind：不可逆请求没附 bufferLine（当场答应了不该答应的？）')
   if (/export function bufferLine\(\)/.test(stance)) ok('stance 导出 bufferLine')
   else bad('stance 缺 bufferLine')
-  if (/export async function isPrivateGroup\(scope\)/.test(stance)) ok('stance 导出 isPrivateGroup')
+  if (/export async function isPrivateGroup\(scope, cfg = null\)/.test(stance)) ok('stance 导出 isPrivateGroup（支持 config 覆盖）')
   else bad('stance 缺 isPrivateGroup')
   if (/export function isIrreversible\(text\)/.test(stance)) ok('stance 导出 isIrreversible')
   else bad('stance 缺 isIrreversible')
@@ -510,6 +519,29 @@ function checkG53(root = ROOT) {
   else bad('draw.js 没校验白名单 —— 白名单只是装饰')
   if (/没登记/.test(draw)) ok('没登记的节点会点名报错')
   else bad('没登记的节点没有点名报错')
+  // 不只查“声明了白名单”，真的把随包工作流 JSON 逐个对照白名单。
+  // 非工作流的样式/笔记 JSON（没有 class_type 节点）跳过。
+  try {
+    const dir = join(root, 'assets/comfyui')
+    const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
+    let workflows = 0
+    const badFiles = []
+    for (const f of files) {
+      let obj = null
+      try { obj = JSON.parse(readFileSync(join(dir, f), 'utf8')) } catch { badFiles.push(`${f}: 坏 JSON`); continue }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue
+      const nodes = Object.values(obj).filter((n) => n && typeof n === 'object' && typeof n.class_type === 'string')
+      if (!nodes.length) continue
+      workflows++
+      const unknown = [...new Set(nodes.map((n) => n.class_type).filter((t) => !types.includes(t)))]
+      if (unknown.length) badFiles.push(`${f}: ${unknown.join(', ')}`)
+    }
+    if (!workflows) bad('assets/comfyui 没找到可校验的 API 工作流资产')
+    else if (badFiles.length) bad(`随包工作流有白名单外节点（${badFiles.join('；')}）`)
+    else ok(`随包 ${workflows} 份 API 工作流资产全部通过白名单`)
+  } catch (err) {
+    bad(`无法读取 assets/comfyui 工作流资产：${String(err?.message ?? err).slice(0, 80)}`)
+  }
   return fail === failBefore
 }
 
@@ -779,6 +811,10 @@ function runAll() {
   checkG3(); checkG4(); checkG18(); checkG31(); checkG32(); checkG33(); checkG34(); checkG35(); checkG36(); checkG37(); checkG6(); checkG7(); checkG8(); checkG51(); checkG52(); checkG53(); checkG54(); checkG5()
   checkG19(); checkG44(); checkG45(); checkG46(); checkG47(); checkG48(); checkG49(); checkG50()
   checkG55(); checkG56(); checkG57()
+  const implemented = ['G3','G4','G5','G6','G7','G8','G18','G19','G31','G32','G33','G34','G35','G36','G37','G44','G45','G46','G47','G48','G49','G50','G51','G52','G53','G54','G55','G56','G57']
+  const missing = Array.from({ length: 57 }, (_, i) => `G${i + 1}`).filter((g) => !implemented.includes(g))
+  console.log('\n覆盖说明：已执行 ' + implemented.length + '/57 个检查编号；未实现：' + missing.join('、'))
+  console.log('注意：部分编号（如 G5/G32/G48/G49/G50）的实现语义已随迭代调整，不等于旧计划表原义；本门禁通过只代表以上已实现检查通过。')
   console.log('\n' + (fail ? `失败 ${fail} 项` : '全部通过'))
   process.exit(fail ? 1 : 0)
 }

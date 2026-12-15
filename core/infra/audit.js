@@ -12,6 +12,7 @@
  * 事后补字段 = 历史日志全无分类，UI 时间轴上线第一天只能是空的。
  */
 import { dataPath, appendJsonl, readJsonl, readText } from './store.js'
+import { atomicWrite, withFileLock } from './writequeue.js'
 import { redact, privateRecord } from './redact.js'
 import { sceneOf } from '../event.js'
 
@@ -147,6 +148,33 @@ export const REGISTERED_EVENTS = Object.freeze({
   // 视频成功一条（2026-12-11）：面板「今日出视频 / 视频时长」原来永远是 null ——
   // 视频只在 tool.call 里留个 ok，没有任何画完/时长可数。这里补上。
   'video.ok': 'state-change',
+  // 2026-12-15 审查扫描出 26 个生产调用点以前一直未登记、因此静默不落盘。
+  'busyguard.wire.fail': 'decision',
+  'draw.animeStyle': 'decision',
+  'draw.blank': 'decision',
+  'draw.character.missing': 'decision',
+  'draw.character.use': 'decision',
+  'draw.distill': 'state-change',
+  'draw.edit': 'decision',
+  'draw.facelock': 'decision',
+  'draw.media.unresolved': 'decision',
+  'draw.media.upload': 'noise',
+  'draw.media.use': 'noise',
+  'draw.registerRoot': 'noise',
+  'draw.saveFile': 'noise',
+  'gate.notice': 'decision',
+  'media.inbound': 'decision',
+  'presence.away': 'decision',
+  'presence.button': 'decision',
+  'presence.error': 'decision',
+  'presence.quiet': 'decision',
+  'proactive.fail': 'decision',
+  'proactive.fire': 'decision',
+  'reply.slow': 'noise',
+  'skills.save': 'state-change',
+  'stance.update': 'state-change',
+  'traits.update': 'state-change',
+  'vitality.silent': 'decision',
 })
 
 /** 允许在登记表之外追加的类型（运行时 register），但仍要带 eventClass */
@@ -158,7 +186,6 @@ export function auditPath() {
 }
 
 let enabled = true
-let writeChain = Promise.resolve()
 
 /** 关掉审计（测试里有时要） */
 // gate:test-only
@@ -218,19 +245,23 @@ export async function audit(event, data = {}, opts = {}) {
 
   const safeData = scrub(name, data)
   const record = {
+    ...safeData,
     at: opts.now ?? Date.now(),
     event: name,
     eventClass: cls,
-    ...safeData,
   }
 
-  // 串行追加，避免交错写坏行
-  writeChain = writeChain.then(
-    () => appendJsonl(auditPath(), record).catch(() => {}),
-    () => appendJsonl(auditPath(), record).catch(() => {}),
-  )
-  await writeChain
-  return { ok: true, data: record }
+  // 与 purgeAudit 共用同一个文件队列；以前 append 走 writeChain、purge 走
+  // writequeue.enqueue，两套串行互不等待，清理会把并发新增的审计覆盖掉。
+  try {
+    await withFileLock(auditPath(), async () => {
+      await appendJsonl(auditPath(), record)
+    })
+    return { ok: true, data: record }
+  } catch (err) {
+    // 审计坏了不许把主流程带崩（调用方多是 void audit）
+    return { ok: false, code: 'write_failed', error: String(err?.message ?? err) }
+  }
 }
 
 /** 同步版：不等待落盘（给热路径用，实现上还是排进队列） */
@@ -273,47 +304,51 @@ export async function purgeAudit(keepDays, opts = {}) {
   const now = Number(opts.now) > 0 ? Number(opts.now) : Date.now()
   const cutoff = now - days * 86400_000
   const p = auditPath()
-  const { lines: rawLines, corrupt } = await readJsonl(p)
-  const lines = (rawLines ?? []).filter(Boolean)
-  if (!lines.length) {
-    return { ok: true, data: { purged: 0, kept: 0, bytes: 0, by: { days: 0, lines: 0, bytes: 0 }, corrupt: corrupt ?? 0 } }
-  }
+  // 读、筛、重写全程持有同一个文件锁；append 也走这个锁，所以清理期间
+  // 新到的审计不会被旧快照覆盖。
+  return withFileLock(p, async () => {
+    try {
+      const { lines: rawLines, corrupt } = await readJsonl(p)
+      const lines = (rawLines ?? []).filter(Boolean)
+      if (!lines.length) {
+        return { ok: true, data: { purged: 0, kept: 0, bytes: 0, by: { days: 0, lines: 0, bytes: 0 }, corrupt: corrupt ?? 0 } }
+      }
 
-  const by = { days: 0, lines: 0, bytes: 0 }
-  let kept = lines.filter((l) => Number(l?.at ?? 0) >= cutoff)
-  by.days = lines.length - kept.length
+      const by = { days: 0, lines: 0, bytes: 0 }
+      let kept = lines.filter((l) => Number(l?.at ?? 0) >= cutoff)
+      by.days = lines.length - kept.length
 
-  if (kept.length > limits.maxLines) {
-    by.lines = kept.length - limits.maxLines
-    kept = kept.slice(kept.length - limits.maxLines)
-  }
+      if (kept.length > limits.maxLines) {
+        by.lines = kept.length - limits.maxLines
+        kept = kept.slice(kept.length - limits.maxLines)
+      }
 
-  // 字节闸：每条的大小算一次，再从最旧的开始丢到总量达标为止（保留最新的至少 1 行）
-  const sizes = kept.map((l) => byteLen(l))
-  let total = sizes.reduce((a, b) => a + b, 0)
-  let start = 0
-  while (start < kept.length - 1 && total > limits.maxBytes) {
-    total -= sizes[start]
-    start += 1
-  }
-  if (start > 0) {
-    by.bytes = start
-    kept = kept.slice(start)
-  }
+      // 字节闸：每条的大小算一次，再从最旧的开始丢到总量达标为止（保留最新的至少 1 行）
+      const sizes = kept.map((l) => byteLen(l))
+      let total = sizes.reduce((a, b) => a + b, 0)
+      let start = 0
+      while (start < kept.length - 1 && total > limits.maxBytes) {
+        total -= sizes[start]
+        start += 1
+      }
+      if (start > 0) {
+        by.bytes = start
+        kept = kept.slice(start)
+      }
 
-  const purged = by.days + by.lines + by.bytes + (corrupt ?? 0)
-  if (purged === 0 && kept.length === lines.length) {
-    return { ok: true, data: { purged: 0, kept: kept.length, bytes: total, by, corrupt: corrupt ?? 0 } }
-  }
+      const purged = by.days + by.lines + by.bytes + (corrupt ?? 0)
+      if (purged === 0 && kept.length === lines.length) {
+        return { ok: true, data: { purged: 0, kept: kept.length, bytes: total, by, corrupt: corrupt ?? 0 } }
+      }
 
-  // 重写整份（append 语义保证不了原子替换，这里走 atomicWrite）
-  const { enqueue, atomicWrite } = await import('./writequeue.js')
-  const body = kept.map((l) => JSON.stringify(l)).join('\n') + (kept.length ? '\n' : '')
-  await enqueue(p, async () => {
-    await atomicWrite(p, body)
-    return p
+      // 重写整份（append 语义保证不了原子替换，这里走 atomicWrite）
+      const body = kept.map((l) => JSON.stringify(l)).join('\n') + (kept.length ? '\n' : '')
+      await atomicWrite(p, body)
+      return { ok: true, data: { purged, kept: kept.length, bytes: total, by, corrupt: corrupt ?? 0 } }
+    } catch (err) {
+      return { ok: false, code: 'write_failed', error: String(err?.message ?? err) }
+    }
   })
-  return { ok: true, data: { purged, kept: kept.length, bytes: total, by, corrupt: corrupt ?? 0 } }
 }
 
 /** 一条记录落盘后大约占多少字节（换行算 1） */
@@ -446,7 +481,7 @@ export async function rawAudit() {
 
 /** 等审计写链落定（测试收尾用） */
 export async function drainAudit() {
-  await writeChain.catch(() => {})
+  await withFileLock(auditPath(), async () => {}).catch(() => {})
 }
 
 /** 自检：拒写路径是否真的拒 */

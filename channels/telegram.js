@@ -114,6 +114,7 @@ export function createLink(opts = {}) {
   let attempts = 0
   let lastError = ''
   let bot = null
+  let session = null
 
   function url(method) {
     return `${base}/bot${token}/${method}`
@@ -136,11 +137,12 @@ export function createLink(opts = {}) {
   }
 
   /** 调一个 Bot API 方法；非 2xx 或 ok:false 都 reject，绝不假成功 */
-  async function call(method, payload, { form } = {}) {
+  async function call(method, payload, { form, signal } = {}) {
     if (!token) throw new Error('缺 bot token')
+    const ctl = signal ?? session?.signal
     const init = form
-      ? { method: 'POST', body: form }
-      : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload ?? {}) }
+      ? { method: 'POST', body: form, ...(ctl ? { signal: ctl } : {}) }
+      : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload ?? {}), ...(ctl ? { signal: ctl } : {}) }
     const res = await fetchImpl(url(method), init)
     let j = null
     try {
@@ -167,6 +169,8 @@ export function createLink(opts = {}) {
       timeout: Math.floor(pollTimeoutMs / 1000),
       allowed_updates: ['message', 'edited_message', 'channel_post', 'edited_channel_post'],
     })
+    // stop() 会 abort 在途 fetch；即使底层 fetch 仍然 resolve，也不许继续投递旧更新。
+    if (!running) return
     for (const u of Array.isArray(updates) ? updates : []) {
       const id = Number(u.update_id)
       if (Number.isFinite(id) && id >= offset) offset = id + 1
@@ -189,11 +193,26 @@ export function createLink(opts = {}) {
         lastError = ''
         setStatus()
       } catch (err) {
+        if (!running) break
         lastError = String(err?.message ?? err)
         attempts += 1
         setStatus()
         if (attempts === 1) logger.warn?.('[telegram] 长轮询失败，会重试：', lastError)
-        await new Promise((r) => setTimeout(r, retryMs))
+        await new Promise((resolve) => {
+          const s = session?.signal
+          if (!running || s?.aborted) return resolve()
+          const t = setTimeout(done, retryMs)
+          t.unref?.()
+          function done() {
+            s?.removeEventListener('abort', onAbort)
+            resolve()
+          }
+          function onAbort() {
+            clearTimeout(t)
+            done()
+          }
+          s?.addEventListener('abort', onAbort, { once: true })
+        })
       }
     }
   }
@@ -212,14 +231,17 @@ export function createLink(opts = {}) {
         return { ok: false, code: 'connect_failed', error: lastError }
       }
       running = true
+      session = new AbortController()
       setStatus()
       loopPromise = loop()
       return { ok: true }
     },
     async stop() {
       running = false
+      try { session?.abort() } catch { /* ignore */ }
       await loopPromise?.catch(() => {})
       loopPromise = null
+      session = null
       setStatus({ state: 'idle' })
     },
     status() {

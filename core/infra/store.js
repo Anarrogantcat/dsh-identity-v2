@@ -69,7 +69,7 @@ function reportCorrupt(path, err) {
 
 /** 确保目录存在 */
 export async function ensureDir(path) {
-  await fsp.mkdir(path, { recursive: true })
+  await fsp.mkdir(path, { recursive: true, mode: 0o700 })
   return path
 }
 
@@ -107,7 +107,7 @@ export async function writeJsonNow(file, value) {
       ? { version: value.version ?? STORE_VERSION, ...value }
       : value
   const tmp = `${file}.tmp-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-  await fsp.writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8')
+  await fsp.writeFile(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 })
   try {
     await fsp.rename(tmp, file)
   } catch (err) {
@@ -120,7 +120,7 @@ export async function writeJsonNow(file, value) {
 /** 追加一行 jsonl。append 本身就是原子的（单次 write）。 */
 export async function appendJsonl(file, record) {
   await ensureParent(file)
-  await fsp.appendFile(file, JSON.stringify(record) + '\n', 'utf8')
+  await fsp.appendFile(file, JSON.stringify(record) + '\n', { encoding: 'utf8', mode: 0o600 })
   return file
 }
 

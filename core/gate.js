@@ -64,6 +64,22 @@ function has(list, id) {
 }
 
 /**
+ * 这个事件里的 who 是不是主人。
+ *
+ * 身份按渠道隔离：QQ 主人号不能自动成为 Telegram 主人，Telegram 名单里的
+ * 真正主人也能被关系层/指令层一致识别。没有 channel 的旧事件按 QQ 处理，
+ * 保持原有测试与调用方兼容。
+ */
+export function isOwnerEvent(ev = {}, cfg = {}) {
+  const who = ev?.who == null ? '' : String(ev.who).trim()
+  if (!who) return false
+  const owners = ev?.channel === 'telegram'
+    ? cfg?.transport?.telegram?.owners
+    : cfg?.roles?.owners
+  return has(owners, who)
+}
+
+/**
  * 判断这条事件放不放行。
  *
  * @param {{ev:object, cfg:object}} req
@@ -93,7 +109,7 @@ export function check(req = {}) {
   // 混在一张表里等于永远对不上（2026-12-11 真机：主人 tg 私聊被当陌生人拦）。
   const tgOwners = cfg?.transport?.telegram?.owners
   const tgOwner = ev?.channel === 'telegram' && has(tgOwners, who)
-  const isOwner = has(owners, who) || tgOwner
+  const isOwner = isOwnerEvent(ev, cfg)
 
   // 主人永远放行（包括主人所在的任何群）
   if (isOwner) {
@@ -114,6 +130,21 @@ export function check(req = {}) {
   }
 
   if (p.kind === 'dm') {
+    // 首次认主必须先于好友/群成员/dmUsers 放行判断。
+    // 以前好友私聊走 dm-from-friend 直接返回 isOwner:false，owners 一直为空；
+    // 后来的非好友反而命中 claim-owner，拿走主人权限（2026-12-15 审查整改）。
+    const empty = (!Array.isArray(owners) || owners.length === 0) && (!Array.isArray(tgOwners) || tgOwners.length === 0)
+    if (empty && scope.firstDmClaimsOwnership !== false) {
+      return {
+        ok: true,
+        code: 'claim-owner',
+        reason: 'owners 还是空的，第一个私聊的人认成主人',
+        isOwner: true,
+        kind: p.kind,
+        id: p.id,
+        claim: true,
+      }
+    }
     if (has(scope.dmUsers, who)) {
       return { ok: true, code: 'dm-listed', reason: '私聊在白名单', isOwner: false, kind: p.kind, id: p.id }
     }
@@ -129,19 +160,6 @@ export function check(req = {}) {
     // 非好友仍被拦，不会因为开了这个把陌生人放进来。
     if (scope.dmFromFriends !== false && ev.isFriend === true) {
       return { ok: true, code: 'dm-from-friend', reason: '好友私聊（dmFromFriends）', isOwner: false, kind: p.kind, id: p.id }
-    }
-    // 首次认主：owners 空 + 私聊 + 开关开着
-    const empty = (!Array.isArray(owners) || owners.length === 0) && (!Array.isArray(tgOwners) || tgOwners.length === 0)
-    if (empty && scope.firstDmClaimsOwnership !== false) {
-      return {
-        ok: true,
-        code: 'claim-owner',
-        reason: 'owners 还是空的，第一个私聊的人认成主人',
-        isOwner: true,
-        kind: p.kind,
-        id: p.id,
-        claim: true,
-      }
     }
     return deny('dm-not-listed', `私聊用户 ${who || '(无)'} 不在白名单`)
   }

@@ -13,7 +13,7 @@
  *   负向：被凶 -2 / 被无视 -1 / 被应付 -1 / 食言 -1|-3|-5（N10）
  */
 import { dataPath, readJson } from './infra/store.js'
-import { putJson } from './infra/writequeue.js'
+import { updateJson } from './infra/writequeue.js'
 import { audit } from './infra/audit.js'
 
 /** 食言三档（N10 / TQ-3） */
@@ -66,15 +66,18 @@ function decayed(entry, now) {
   const at = Number(entry.lastDecayAt) || 0
   const days = Math.max(0, (now - at) / DAY)
   const factor = Math.pow(0.5, days / HALF_LIFE_DAYS)
-  const score = clamp(entry.score * factor)
+  // N10：严重代价（level='severe' 的食言）需要主动补救，不能只靠时间消退。
+  // durablePenalty 是永不衰减的负分部分，其余分数照常 30 天半衰。
+  const durable = Math.min(0, Number(entry.durablePenalty) || 0)
+  const decaying = (Number(entry.score) || 0) - durable
+  const score = clamp(decaying * factor + durable)
   return { score, at: now }
 }
 
-/** 读：坏文件按空账重来，不让一条脏数据挡住登录 */
-async function load(who, opts = {}) {
-  const { data } = await readJson(bondPath(who), null)
+/** 把磁盘上的形状规范成内存账本；坏文件按空账重来，不让一条脏数据挡住登录 */
+function normalize(data, who, opts = {}) {
   if (!data || typeof data !== 'object' || !Number.isFinite(Number(data.score))) {
-    return { version: 1, who, score: initialOf(who, Boolean(opts.owner)), lastDecayAt: 0, events: [] }
+    return { version: 1, who, score: initialOf(who, Boolean(opts.owner)), durablePenalty: 0, lastDecayAt: 0, events: [] }
   }
   const events = Array.isArray(data.events)
     ? data.events.filter((x) => x && x.kind && typeof x.reason === 'string')
@@ -83,13 +86,16 @@ async function load(who, opts = {}) {
     version: 1,
     who,
     score: clamp(Number(data.score)),
+    durablePenalty: Math.min(0, Number(data.durablePenalty) || 0),
     lastDecayAt: Number(data.lastDecayAt) || 0,
     events,
   }
 }
 
-async function save(state) {
-  return putJson(bondPath(state.who), { ...state, version: 1 })
+/** 读：坏文件按空账重来，不让一条脏数据挡住登录 */
+async function load(who, opts = {}) {
+  const { data } = await readJson(bondPath(who), null)
+  return normalize(data, who, opts)
 }
 
 /**
@@ -106,8 +112,9 @@ export async function change(opts = {}) {
   if (!reason) return { ok: false, code: 'incomplete', error: '好感变化必须写明原因' }
 
   let delta
+  let level = null
   if (kind === 'breakPromise') {
-    const level = LEVELS[opts.level] ? opts.level : 'medium'
+    level = LEVELS[opts.level] ? opts.level : 'medium'
     delta = -LEVELS[level]
   } else if (Object.hasOwn(EVENTS, kind)) {
     delta = EVENTS[kind]
@@ -118,20 +125,28 @@ export async function change(opts = {}) {
   }
 
   const at = Number(opts.at) || Date.now()
-  const state = await load(who, { owner: Boolean(opts.owner) })
-  if (state.lastDecayAt) state.score = decayed(state, at).score
-  state.score = clamp(state.score + delta)
-  state.lastDecayAt = at
-  state.events.unshift({
-    at,
-    kind,
-    level: LEVELS[opts.level] ? opts.level : null,
-    delta,
-    reason: reason.slice(0, 120),
-    after: state.score,
-  })
-  if (state.events.length > HISTORY_CAP) state.events.length = HISTORY_CAP
-  await save(state)
+  let state = null
+  const r = await updateJson(bondPath(who), (raw) => {
+    state = normalize(raw, who, { owner: Boolean(opts.owner) })
+    if (state.lastDecayAt) state.score = decayed(state, at).score
+    if (kind === 'breakPromise' && level === 'severe') {
+      // 严重档只在主动补救时解除；时间半衰不能把它冲淡。
+      state.durablePenalty = Math.max(MIN, (Number(state.durablePenalty) || 0) + delta)
+    }
+    state.score = clamp(state.score + delta)
+    state.lastDecayAt = at
+    state.events.unshift({
+      at,
+      kind,
+      level: LEVELS[opts.level] ? opts.level : null,
+      delta,
+      reason: reason.slice(0, 120),
+      after: state.score,
+    })
+    if (state.events.length > HISTORY_CAP) state.events.length = HISTORY_CAP
+    return { ...state, version: 1 }
+  }, null)
+  if (!r?.ok) return { ok: false, code: 'write_failed', error: r?.error ?? '好感没写进盘' }
 
   await audit('bond.update', {
     who,
