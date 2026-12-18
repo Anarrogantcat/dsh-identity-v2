@@ -59,6 +59,7 @@ export const COMMANDS = Object.freeze([
   // 2026-12-09：抽卡不归我（那张角色池卡面是另一个 bot 发的），别再抢成「画 2 张」
   { name: '抽卡', alias: ['gacha'], usage: '#抽卡', desc: '说明：抽卡不是这个 bot 的功能' },
   { name: '重画', alias: ['redraw'], usage: '#重画 [修改要求]', desc: '照上一张接着画；后面可写「这张人体不行，改自然点」' },
+  { name: '矩阵', alias: ['种子矩阵', 'seedmatrix'], usage: '#矩阵 101,202,303,404 <描述>', desc: '固定提示词/参数，按多个种子真实出图（2–6 张，逐张落盘，不绕过队列/历史）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看队列、引擎、MOSS 50 步/Spectrum、LoRA 与降档' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史 [N]', desc: '最近画过的图/提示词；#画历史 N 看第 N 张' },
   { name: '好图', alias: ['像了', '好评'], usage: '#好图', desc: '上一张「像」：进经验库，导演下次当少样本' },
@@ -385,6 +386,22 @@ export async function dispatch(req = {}) {
       }
       const extra = String(p.args ?? '').trim()
       return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req, { branch: last.branch || null, plan: last.plan || null })
+    }
+    case '矩阵': {
+      const { parseSeedMatrixArgs, runSeedMatrix } = await import('../capability/drawMatrix.js')
+      const parsed = parseSeedMatrixArgs(p.args)
+      if (!parsed.ok) return { handled: true, ok: false, code: 'matrix_args', say: parsed.error }
+      const ev = req.ev ?? {}
+      const scene = ev.scene ?? sceneOf(ev.scope)
+      const userKey = String(ev.who ?? 'matrix')
+      const groupKey = scene === 'group' ? String(ev.scope ?? '').replace(/^group:/, '') : ''
+      const r = await runSeedMatrix({ seeds: parsed.seeds, prompt: parsed.prompt, cfg, scene, userKey, groupKey })
+      if (!r.ok) return { handled: true, ok: false, code: 'matrix_failed', say: `种子矩阵失败：${r.error || '未知原因'}`, media: r.media ?? [] }
+      return {
+        handled: true, ok: true,
+        say: `种子矩阵完成：${r.okCount}/${r.results.length} 张成功（种子 ${r.results.map((x) => x.seed).join(', ')}）${r.failCount ? `，${r.failCount} 张失败` : ''}。`,
+        media: r.media,
+      }
     }
     case '图生图':
     case '参考图':

@@ -7,6 +7,7 @@ import { validateWorkflow, analyze, applyTiledVae } from '../capability/workflow
 import { catalog } from '../capability/lora-catalog.js'
 import { stripHashDrawPrefix, shouldEnrichPrompt } from '../capability/draw.js'
 import { compose } from '../capability/prompt.js'
+import { parseSeedMatrixArgs } from '../capability/drawMatrix.js'
 
 const TEMPLATE = JSON.parse(await readFile(new URL('../assets/comfyui/moss_base.json', import.meta.url), 'utf8'))
 const NOTES = JSON.parse(await readFile(new URL('../assets/comfyui/lora-notes.json', import.meta.url), 'utf8'))
@@ -155,6 +156,15 @@ test('M5: 长/详细提示词 preserveAll 不按 token 预算截断，尾部仍�
   assert.equal(c.data.truncated, false)
   assert.ok(c.data.prompt.includes('最后一缕光完整尾部'))
   assert.equal(c.data.segments.length, 120)
+})
+
+test('P5: 种子矩阵参数解析（范围、去重、2–6 张限制）', () => {
+  const a = parseSeedMatrixArgs('101,202-204 一位银发少女在窗边看书')
+  assert.equal(a.ok, true)
+  assert.deepEqual(a.seeds, [101, 202, 203, 204])
+  assert.equal(a.prompt, '一位银发少女在窗边看书')
+  assert.equal(parseSeedMatrixArgs('101 只有一张').ok, false)
+  assert.equal(parseSeedMatrixArgs('1,2,3,4,5,6,7 太多了').ok, false)
 })
 
 test('M4: OOM 同档恢复可把 VAEDecode 换成 VAEDecodeTiled 且不降尺寸/步数', () => {
