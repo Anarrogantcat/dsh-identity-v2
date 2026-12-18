@@ -55,7 +55,8 @@ export const MOSS_DEFAULTS = Object.freeze({
   fastScheduler: 'sgm_uniform',
   // 官方 50 步参考工作流：Spectrum 只缓存/预测部分步，KSampler.steps 仍是 50。
   spectrum: true,
-  negative: 'nsfw, worst quality, bad anatomy, watermark, jpeg artifact',
+  // v2 最终口径：默认负向取消；仅保留用户显式给的 negative。
+  negative: '',
 })
 
 /** 用户提供的 MOSS-Image-2550-Spectrum 参考节点参数（adaptive 默认手调值）。 */

@@ -455,6 +455,26 @@ export function respectUserPrompt(text = '', cfg = {}) {
   if (segs.length < 2) return false
   return /(脸|五官|眼|眉|鼻|唇|嘴|发|发型|年龄|岁|穿|外套|夹克|裙|衬衫|裤|鞋|气质|神态|表情|构图|镜头|景深|光线)/.test(s)
 }
+
+/**
+ * 提示词补充/优化只对用户或群友发的「简短一句话自然语言」生效。
+ * 长句、多句、标签流或写得很细的提示词一律原样保留（只保留角色 LoRA 等必需锁）。
+ */
+export function shouldEnrichPrompt(text = '', cfg = {}) {
+  if (cfg?.draw?.promptEnrich === false) return false
+  const s = String(text ?? '').trim()
+  if (!s) return false
+  // 标签流（SD/NovelAI 风格）不是自然语言，不自动补。
+  if (/(^|[,，\s])(masterpiece|best quality|highres|absurdres|1girl|1boy|solo|score_\d|8k)(?=[,，\s]|$)/i.test(s)) return false
+  if (s.length > 36) return false
+  // 去掉末尾一个句号后仍有两句以上 → 不是一句话。
+  const noTail = s.replace(/[。.!！?？\s]+$/g, '')
+  if (/[。！？!?；;\n]/.test(noTail)) return false
+  const segs = s.split(/[，,]/).map((x) => x.trim()).filter(Boolean)
+  if (segs.length > 4) return false
+  if (respectUserPrompt(s, cfg)) return false
+  return true
+}
 export function clothGuardFor(text = '') {
   const s = String(text ?? '')
   if (!PERSON_RE.test(s) || CLOTH_RE.test(s) || NSFW_SKIP_RE.test(s)) return ''
@@ -1014,6 +1034,7 @@ async function drawOnce(input = {}) {
   const text = split ? split[Math.min(variantIndex, split.length - 1)] : rawText
   if (!text) return { ok: false, stage: 'input', code: 'not_allowed', error: '没说要画什么' }
   const styleName = String(input.style ?? '').trim()
+  const shortPrompt = shouldEnrichPrompt(text, input.cfg ?? {})
 
   const cfg = input.cfg ?? {}
   const baseDraw = cfg.draw ?? cfg
@@ -1326,8 +1347,8 @@ async function drawOnce(input = {}) {
   // K2 与 MOSS 共用同一套正向约束 + 反多人负向。
   const single = singleSubjectOf(text)
   const ambient = ambientSceneOf(text)
-  const singleSubjectGuard = single.on && !sceneMode.on && !ambient.on
-  const singleSubjectNegative = single.on && !sceneMode.on ? single.negative : sceneMode.negative
+  const singleSubjectGuard = shortPrompt && single.on && !sceneMode.on && !ambient.on
+  const singleSubjectNegative = shortPrompt ? (single.on && !sceneMode.on ? single.negative : sceneMode.negative) : []
 
   // 「出片 / 电影感」：一句描述进来，按八段补全没说过的部分（构图/光/质感/镜头/调色/收尾）
   const cin = cinematicPlan(text, d)
@@ -1338,14 +1359,14 @@ async function drawOnce(input = {}) {
       : ''
   const posBase = stripSizeTokens(selfText ? stripCommand(selfText).text || char.data.prompt : char.data.prompt).replace(/^[，,、\\s的]+|[，,、\\s的]+$/g, '')
   const posText = [
-    cin.on ? `${posBase}，${cin.extra.join('，')}` : posBase,
+    cin.on && shortPrompt ? `${posBase}，${cin.extra.join('，')}` : posBase,
     singleSubjectGuard ? single.positive : '',
-    sceneMode.positive,
-    ambient.positive,
+    shortPrompt ? sceneMode.positive : '',
+    shortPrompt ? ambient.positive : '',
     // 2026-12-10 23:0x 主人：「自动加衣服多余了」——默认不再补，留 draw.clothGuard 开关给需要时
-    d.clothGuard === true ? clothGuardFor(text) : '',
+    shortPrompt && d.clothGuard === true ? clothGuardFor(text) : '',
     STYLE_HINTS[styleName] ?? '',
-    skill.suffix,
+    shortPrompt ? skill.suffix : '',
   ].filter(Boolean).join('，')
 
   // 脸随机：同一 seed 同一张脸、换 seed 换脸（2026-12-11 主人问「能保证随机性吗」）
@@ -1355,33 +1376,33 @@ async function drawOnce(input = {}) {
     // 尺寸副词（1K/2560x1440/16:9）只给 pickCanvas 用，不进正向提示词
     // 动漫快档（Turbo Anime）：模板是写实口径的 fast，正向必须显式给二次元收尾词，
     // 否则 turbo_anime 会被「照片/写实」的默认约束带成半写实（2026-12-09 03:1x 实测）。
-    text: branch === 'animeFast' ? `${posText}，二次元插画，干净线稿，平涂上色，色彩明快` : posText,
-    quality: [
+    text: branch === 'animeFast' && shortPrompt ? `${posText}，二次元插画，干净线稿，平涂上色，色彩明快` : posText,
+    quality: !shortPrompt ? [] : [
       ...(Array.isArray(d.quality) ? d.quality : []),
       !wantsAnime && !sceneMode.on && (PERSON_RE.test(text) || char.data.subject === 'her') && cfg?.draw?.skinRealism !== false
         ? '未修图肤质，可见毛孔与细纹，自然皮肤光泽'
         : '',
     ].filter(Boolean),
-    styleWords: [...(d.styleWords ?? []), ...(skill.styleWords ? [skill.styleWords] : [])],
+    styleWords: shortPrompt ? [...(d.styleWords ?? []), ...(skill.styleWords ? [skill.styleWords] : [])] : [],
     // 主人/用户说「高清、细节、质感、哑光」这类词时，自动补对应的正向约束（见 detailBoostWords）；
     // 用户自己写了相反诉求（油光/虚化）时以用户为准，那一句「不加约束」则整组关掉
-    guardWords: filterGuardWords(
+    guardWords: shortPrompt ? filterGuardWords(
       [...(d.guardWords ?? []), ...detailBoostWords(String(input.text ?? ''))],
       String(input.text ?? ''),
-    ).filter((w) => !(sceneMode.on && /(皮肤|妆|眼|唇|脸)/.test(String(w)))),
+    ).filter((w) => !(sceneMode.on && /(皮肤|妆|眼|唇|脸)/.test(String(w)))) : [],
     // 大场景不注入随机脸：远景里脸只有几个像素，注入反而把构图拉成近景；
     // 非人物主体（猫/风景/静物）也不注入脸——2026-12-10 22:5x 实测「雨后的书店和橘猫」
     // 被注入了人脸词，结果硬加了一个女孩进来。
     seed,
-    faceVary: !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her') && !respectUserPrompt(text, cfg),
+    faceVary: shortPrompt && !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her'),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
-    negative: [...(d.negative ?? []), ...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...ambient.negative, ...skill.negative],
+    negative: [...(d.negative ?? []), ...(shortPrompt ? [...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...ambient.negative, ...skill.negative] : [])],
     maxTokens: Number(d.maxTokens) || undefined,
     // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开；
     // 大场景/远景里「单人构图/人物完整可见」会把远景拉回人像，整组关掉（2026-12-10）
-    poseRules: d.poseRules !== false && !sceneMode.on,
-    materialRules: d.materialRules !== false,
+    poseRules: shortPrompt && d.poseRules !== false && !sceneMode.on,
+    materialRules: shortPrompt && d.materialRules !== false,
   })
   if (!built.ok) {
     return { ok: false, stage: 'prompt', code: built.code, error: built.error }
@@ -1590,7 +1611,7 @@ async function drawOnce(input = {}) {
       // 没写「双人/多人」但写了「一位/单人/一个人」时，自动补正向「单人构图」+ 负向反多人词。
       const multiSay = /(双人|两人|两个人|三个人|多人|一群|合影|她们|她们俩)/.test(text)
       const singleSay = /(一位|单人|一个人|只有一人|独自|孤身)/.test(text)
-      const singleSubjectGuard = singleSay && !multiSay
+      const singleSubjectGuard = shortPrompt && singleSay && !multiSay
       const singleSubjectNegative = singleSubjectGuard
         ? ['two people', 'multiple women', 'twin sisters', 'cloned face', 'duplicate person', 'extra person', 'crowd']
         : []
@@ -1601,7 +1622,7 @@ async function drawOnce(input = {}) {
       const negText = [...negList, ...singleSubjectNegative].join(', ')
       let mossPrompt = built.data.prompt
       const mossPromptAdd = []
-      if (mossStyle) {
+      if (mossStyle && shortPrompt) {
         for (const w of [mossStyle.trigger, ...(mossStyle.helpers ?? [])]) {
           if (w && !mossPrompt.toLowerCase().includes(String(w).toLowerCase())) mossPromptAdd.push(w)
         }
@@ -3015,7 +3036,8 @@ export function selfTest() {
     }
     let sceneCaptured = null
     const sceneOut = await draw({
-      text: '生成一张2K分辨率（2560x1440）的16:9电脑壁纸。宏观大远景，极致的环境叙事。画面主体是浩瀚无垠的深空宇宙，一颗巨大的紫色发光星云占据了天空，数艘庞大的星际战舰在星云前显得如同尘埃。画面正下方边缘，站着一位身穿深蓝色制服的女性指挥官（在画面中占比极小）。画面留出巨大的宇宙空间，极致的深空细节。',
+      // 新口径：简短一句话自然语言才自动补；远景测试用短句（长句现在原样保留）。
+      text: '大远景，深空星云，庞大星际战舰，身穿深蓝制服的女指挥官',
       cfg: cfgScene,
       workflow: ({ prompt, loras }) => {
         sceneCaptured = { prompt, loras }

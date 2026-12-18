@@ -25,7 +25,7 @@
   "4": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "(worst quality, low quality:1.4), realistic, sharp nose, slim waist, long legs, text, watermark",
+      "text": "",
       "clip": [
         "2",
         1

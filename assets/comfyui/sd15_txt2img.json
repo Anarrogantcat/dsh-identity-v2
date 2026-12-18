@@ -18,7 +18,7 @@
   "3": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "lowres, bad anatomy, text, watermark, worst quality",
+      "text": "",
       "clip": [
         "1",
         1

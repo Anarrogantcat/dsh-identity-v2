@@ -63,6 +63,7 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 - LoRA 最多 **4 条非滑块生效**；手动 > 角色 > Recipe/风格 > 自动 > 面板默认；超限丢弃低优先级并说明，不压缩强度。`#lora` 按引擎校验，MOSS 条可直接手动叠。
 - 新 LoRA 放 `models/loras`：`#lora 扫描` → `#lora 文本` 找序号 → `#lora 试 N`（本地 A/B，无云端）→ `#lora 采用/拒绝 N`；本地登记在数据目录 `loras.local.json`，不写回随包 notes。**未采用/待验收不进自动匹配**。
 - MOSS 默认 LoRA 组保持启用；同时读取整段自然语言描述 + 最终提示词做本地语义匹配（如油画厚涂、半写实 CG、电影感数字插画），自动替换 MOSS 风格槽并启用对应条，不要求写 `@触发词`。触发词 `@NJSW33T` / `@painterly cine` / `@neoanime` 仍兼容；`Moss-nai5` 和 `mossE794` 不叠加速条。NSFW 不设内容过滤/拒答。
+- 默认负向提示词已取消（K2 / MOSS / Qwen / 旧模板都不再自动塞 `worst quality...`）；提示词补充/优化仅对简短一句话自然语言生效（单句 ≤36 字、最多 4 个逗号段），长句/多句/详细/标签流提示词原样保留。Krea2 默认双采 `draw.twoStage=true`。
 - 架构/实现细节见 `docs/draw-workflow-v2-proposal-20261219.md`；帮助卡由 `docs/help/*.html` 生成 PNG。
 
 ## 环境要求

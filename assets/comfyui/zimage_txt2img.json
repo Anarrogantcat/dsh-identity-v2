@@ -101,7 +101,7 @@
   "71": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "low quality, bad anatomy, extra digits, missing digits, extra limbs, missing limbs, watermark, text, anime, cartoon, child, minor",
+      "text": "",
       "clip": [
         "62",
         0

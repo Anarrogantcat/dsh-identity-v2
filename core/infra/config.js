@@ -478,35 +478,8 @@ export const DEFAULTS = Object.freeze({
       style: '',
       // MOSS 官方模板就带 SkipLayerGuidanceDiTSimple（单层 22 层、0-50%），K2 那边没有
       slg: true,
-      /**
-       * 额外负向词，只给 MOSS 用（K2 是 CFG=1，负向不参与采样，见 guardWords）。
-       * 注意：**快档 CFG=1.0 时负向同样不生效**，只有精档（2.5）或调高 fastCfg 才吃。
-       */
-      negative: [
-        'bad hands',
-        'extra fingers',
-        'fused fingers',
-        'doll',
-        'plastic skin',
-        // 多长肢体/结构崩坏（2026-12-08 23:3x 主人看测试说"多出肢体有点多"后补）。
-        // 只在精档/成片档（cfg 2.5）生效；快档 cfg 1 时负向不参与采样。
-        'extra limbs',
-        'extra arms',
-        'extra legs',
-        'three legs',
-        'three arms',
-        'missing limbs',
-        'deformed limbs',
-        'fused limbs',
-        'bad anatomy',
-        'bad proportions',
-        'multiple heads',
-        'extra feet',
-        'extra hands',
-        'mutated hands',
-        'long neck',
-        'duplicate body parts',
-      ],
+      // v2 最终口径：所有引擎默认负向提示词取消（尤其别把 SD 时代的长负向词塞进 MOSS）。
+      negative: [],
       workflowFile: 'assets/comfyui/moss_base.json',
     },
     // 提示词。225 token（≈900 字）实测会在 >900 字时裁掉末尾细节；
@@ -530,30 +503,8 @@ export const DEFAULTS = Object.freeze({
       '皮肤纹理自然，毛孔与细纹可见',
     ],
     styleWords: [],
-    negative: [
-      'worst quality',
-      'low quality',
-      'lowres',
-      'jpeg artifacts',
-      'blurry',
-      'bad anatomy',
-      'bad proportions',
-      'deformed',
-      'mutated',
-      'disfigured',
-      'extra limbs',
-      'missing limbs',
-      'extra fingers',
-      'fused fingers',
-      'poorly drawn face',
-      'poorly drawn hands',
-      'bad hands',
-      'text',
-      'watermark',
-      'signature',
-      'logo',
-      'username',
-    ],
+    // v2 最终口径：取消全局默认负向提示词（K2/MOSS/Qwen/旧分支都不再默认塞这段）。
+    negative: [],
     filenamePrefix: 'her',
     // 画布长边（像素）。2K=2048，提示词里说 2K/高清/1K/小图 会覆盖它
     canvasLongEdge: 2048,
@@ -621,6 +572,8 @@ export const DEFAULTS = Object.freeze({
     qwenClip: 'qwen3vl_8b_w4a8.safetensors',
     // 用户写得够细时别再随机补脸（原话优先）；false = 每条都补脸
     respectUserPrompt: true,
+    // 自动提示词补充/优化只对简短一句话自然语言生效；详细提示词原样保留。
+    promptEnrich: true,
     // ComfyUI 挂了/没起时的自愈命令（如 "python main.py --listen"）；留空=只重试不拉起
     comfyStartCmd: '',
     // 提示词技能包（2026-12-10）：面板「技能」页可开关/改触发词；内置包在 capability/promptPacks.js
@@ -764,10 +717,17 @@ function repairLegacy(cfg) {
       repaired = true
     }
   }
-  // 4. draw.negative 旧默认（9 条）：补成新的「生图必备负向」组；只认恰好等于旧默认的形态
+  // 4. v2 最终口径：旧默认负向（9 条旧组 / 22 条 v2 旧默认）迁为空；只认恰好等于旧默认的形态。
   const legacyNeg = ['worst quality', 'low quality', 'bad anatomy', 'extra limbs', 'missing limbs', 'bad hands', 'text', 'watermark', 'signature']
-  if (Array.isArray(cfg?.draw?.negative) && cfg.draw.negative.length === legacyNeg.length && legacyNeg.every((x, i) => cfg.draw.negative[i] === x)) {
-    cfg.draw.negative = [...DEFAULTS.draw.negative]
+  const v2OldNeg = ['worst quality', 'low quality', 'lowres', 'jpeg artifacts', 'blurry', 'bad anatomy', 'bad proportions', 'deformed', 'mutated', 'disfigured', 'extra limbs', 'missing limbs', 'extra fingers', 'fused fingers', 'poorly drawn face', 'poorly drawn hands', 'bad hands', 'text', 'watermark', 'signature', 'logo', 'username']
+  const isOldNeg = (arr) => Array.isArray(arr) && ((arr.length === legacyNeg.length && legacyNeg.every((x, i) => arr[i] === x)) || (arr.length === v2OldNeg.length && v2OldNeg.every((x, i) => arr[i] === x)))
+  if (isOldNeg(cfg?.draw?.negative)) {
+    cfg.draw.negative = []
+    repaired = true
+  }
+  const v2OldMossNeg = ['bad hands', 'extra fingers', 'fused fingers', 'doll', 'plastic skin', 'extra limbs', 'extra arms', 'extra legs', 'three legs', 'three arms', 'missing limbs', 'deformed limbs', 'fused limbs', 'bad anatomy', 'bad proportions', 'multiple heads', 'extra feet', 'extra hands', 'mutated hands', 'long neck', 'duplicate body parts']
+  if (Array.isArray(cfg?.draw?.moss?.negative) && cfg.draw.moss.negative.length === v2OldMossNeg.length && v2OldMossNeg.every((x, i) => cfg.draw.moss.negative[i] === x)) {
+    cfg.draw.moss.negative = []
     repaired = true
   }
   // 5. 开了文生视频但白名单里没有 make_video：工具清单是主人手工维护的，

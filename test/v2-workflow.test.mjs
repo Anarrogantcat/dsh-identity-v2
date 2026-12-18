@@ -5,7 +5,7 @@ import { DEFAULTS } from '../core/infra/config.js'
 import { buildMoss, MOSS_SPECTRUM_DEFAULTS, MOSS_4STEP_SIGMAS, semanticMossStyle, mossNsfwIntent, stripMossSpectrum, applyMossManualSigmas } from '../capability/moss.js'
 import { validateWorkflow, analyze, applyTiledVae } from '../capability/workflow.js'
 import { catalog } from '../capability/lora-catalog.js'
-import { stripHashDrawPrefix } from '../capability/draw.js'
+import { stripHashDrawPrefix, shouldEnrichPrompt } from '../capability/draw.js'
 
 const TEMPLATE = JSON.parse(await readFile(new URL('../assets/comfyui/moss_base.json', import.meta.url), 'utf8'))
 const NOTES = JSON.parse(await readFile(new URL('../assets/comfyui/lora-notes.json', import.meta.url), 'utf8'))
@@ -23,6 +23,8 @@ test('M0: 内置默认是 Muse V4 fp8 / Dirty 50 步官方参数', () => {
   assert.equal(DEFAULTS.draw.moss.fastSteps, 25)
   assert.equal(DEFAULTS.draw.moss.style, '')
   assert.ok(DEFAULTS.draw.moss.loras.some((x) => x.name === 'moss_pussy_lora_v3.0.safetensors'))
+  assert.equal(DEFAULTS.draw.negative.length, 0)
+  assert.equal(DEFAULTS.draw.moss.negative.length, 0)
 })
 
 test('M0: NSS/moss_pussy 不再误标成 zimage；6 个新 LoRA 已登记', () => {
@@ -129,6 +131,15 @@ test('M3b: 直接传 #画 的命令词不进最终提示词', () => {
   assert.equal(stripHashDrawPrefix('#画 油画湿润厚涂，少女'), '油画湿润厚涂，少女')
   assert.equal(stripHashDrawPrefix('#画#画 油画'), '油画')
   assert.equal(stripHashDrawPrefix('油画厚涂，少女'), '油画厚涂，少女')
+})
+
+test('M5: 自动补充/优化只对简短一句话自然语言生效', () => {
+  assert.equal(shouldEnrichPrompt('一位银发少女在雪夜窗边看书', {}), true)
+  assert.equal(shouldEnrichPrompt('整幅画用厚重的油彩一层层堆叠，湿润的古典气息，画布上笔触粗粝，一位银发少女在雪夜窗边看书，暖灯，厚涂油彩', {}), false)
+  assert.equal(shouldEnrichPrompt('一位少女，站在窗边，看着雪，暖黄灯光，黑色长发，白色毛衣，电影感斜侧光', {}), false)
+  assert.equal(shouldEnrichPrompt('masterpiece, 1girl, solo, best quality, long silver hair, snowy window, warm lamp', {}), false)
+  assert.equal(shouldEnrichPrompt('一个女孩。一个男孩。两只猫。', {}), false)
+  assert.equal(shouldEnrichPrompt('一位银发少女在雪夜窗边看书', { draw: { promptEnrich: false } }), false)
 })
 
 test('M4: OOM 同档恢复可把 VAEDecode 换成 VAEDecodeTiled 且不降尺寸/步数', () => {

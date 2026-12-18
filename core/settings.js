@@ -360,7 +360,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'list',
     label: 'MOSS 额外负向词',
-    hint: '只给 MOSS 用（K2 是 CFG=1，负向不参与采样）。注意快档 CFG=1.0 时负向同样不生效——要负向就用精档，或把下面快档 CFG 调高',
+    hint: '默认空（v2 已取消自动负向）。只给 MOSS 用；要加必须自己明确填，MOSS 50/25 两档 CFG3 时负向会生效',
     maxItems: 30,
   },
   {
@@ -567,7 +567,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'list',
     label: '默认负向提示词',
-    hint: '默认 22 条；逗号或换行分隔。Krea2 快跑 CFG1 时负向本来不起作用，换底模/分支时自动带上',
+    hint: '默认空（v2 已取消所有引擎的默认最差画质/解剖负向词）；逗号或换行分隔；只有你在这里明确填写才会进图',
     maxItems: 60,
   },
   {
