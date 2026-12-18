@@ -907,7 +907,7 @@ async function runLora(args, req) {
     return { handled: true, ok: true, say: `「${pickItem.label}」${pickItem.arch ? `是 ${pickItem.arch} 架构` : '还没登记架构'}，不能手动挂到 krea2/moss 上。` }
   }
   if (String(pickItem.role || '') === 'accel') {
-    return { handled: true, ok: true, say: `「${pickItem.label}」是加速条，不能当普通 #lora 裸挂：它要同时改步数/scheduler/底模。请用对应 MOSS profile（${pickItem.subBase === 'sft' ? 'moss.sft.4step' : 'moss.base.4step'}），普通图不要挂。` }
+    return { handled: true, ok: true, say: `「${pickItem.label}」是实验加速条（4/8 步蒸馏），不能当普通 #lora 裸挂；常规 MOSS 只分 50（官方质量）/25（轻量）两档，日常不启用这些实验加速条。` }
   }
   const strength = m?.[2] !== undefined ? Number(m[2]) : 0.7
   if (!Number.isFinite(strength) || strength < 0.1 || strength > 1.5) {
