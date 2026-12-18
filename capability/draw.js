@@ -32,7 +32,7 @@ import { resolveCharacter } from './character.js'
 import { compose, stripCommand } from './prompt.js'
 import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
-import { createBuilder, qwenBuilder, qwenEditBuilder, randomSeed, validateWorkflow } from './workflow.js'
+import { createBuilder, qwenBuilder, qwenEditBuilder, randomSeed, validateWorkflow, applyTiledVae } from './workflow.js'
 import { restoreFace } from './faceLock.js'
 import { buildMoss, mossHint, MOSS_DEFAULTS, MOSS_4STEP_SIGMAS, semanticMossStyle, mossNsfwIntent, applyMossSecondPass, applyMossManualSigmas, stripMossSpectrum, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
@@ -49,6 +49,11 @@ import { buildDrawPlan, canvasPlan } from './drawPlan.js'
 
 /** 包根（模板默认路径按它解析，不按进程 cwd） */
 const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
+
+/** 直接把带 `#画` 的文本传给 draw()（调试/内部调用）时也不要让命令词进 CLIP 提示词。 */
+export function stripHashDrawPrefix(text = '') {
+  return String(text ?? '').trim().replace(/^(?:[#＃]\s*(?:画|生图|出图)\s*)+/i, '').trim()
+}
 
 /**
  * krea2 系底模（Qwen-Image 架构）实测能正确解码的 VAE。
@@ -1000,7 +1005,7 @@ export const STYLE_HINTS = {
  * @returns {Promise<{ok:boolean, code?:string, error?:string, data?:object, stage?:string}>}
  */
 async function drawOnce(input = {}) {
-  const rawText = String(input.text ?? '').trim()
+  const rawText = stripHashDrawPrefix(input.text)
   // 一句话里写了两张图（「第一张…第二张…」）时，别把两个主体糊进同一张：
   // 每张只吃自己那句。主人 2026-12-08 19:21 报「画两张少女，出来的图会崩坏」，
   // 复现（draw-1796729606315）就是红裙+白裙两人融成一个人、多出一双手。
@@ -1543,6 +1548,8 @@ async function drawOnce(input = {}) {
       const mossLoras = (Array.isArray(baseMossLoras) && baseMossLoras.length ? [...baseMossLoras, ...autoLoras] : [])
         .filter((l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')))
         .filter((l) => isRealMoss || !/RealisticSnapshot|photoreal/i.test(String(l?.name ?? '')))
+        // 风格档自动停用会把它拉回写实的默认写实/NSFW 条（切换画风不能被它们顶掉）。
+        .filter((l) => !((mossStyle || manualStyle) && /MOSSRealisticSnapshotV1|moss_pussy_lora_v3\.0/i.test(String(l?.name ?? ''))))
       // 动漫预设：路由到动漫底模时，追加预设里的 lora（rda 动漫条）
       let mossLorasOut = animePreset && Array.isArray(animePreset.loras)
         ? [...mossLoras, ...animePreset.loras.filter((x) => !mossLoras.some((b) => b.name === x.name))].filter(
@@ -1558,7 +1565,7 @@ async function drawOnce(input = {}) {
       const autoMoss = []
       if (mossStyle) autoMoss.push({ name: mossStyle.lora, strength: mossStyle.strength })
       if (accelDef) autoMoss.push({ name: accelDef.lora, strength: 1.0 })
-      if (forceNsfwQuality) {
+      if (forceNsfwQuality && !mossStyle && !manualStyle) {
         autoMoss.push({ name: 'moss_pussy_lora_v3.0.safetensors', strength: 1.0 })
       }
       const mossOverrideNames = new Set([...manualMoss, ...autoMoss].map((x) => x.name))
@@ -1570,7 +1577,8 @@ async function drawOnce(input = {}) {
       // 风格条对动漫底模也有效（实测 Mystic 0.7 能把 OneObsession 拉回插画感），不再按底模屏蔽
       // DMD2 加速条只对训练过的底模有效（实测：挂在 OneObsession 上 8 步会退回写实/糊）→ 只对 fastModels 里的底模开快档
       const fastModels = Array.isArray(mossCfg.fastModels) ? mossCfg.fastModels : []
-      const fastOk = !fastModels.length || fastModels.includes(String(mossModel))
+      // 25 步轻量档不挂 DMD2，任何 MOSS 底模都能用；“快档只对 Dirty”是 8 步 DMD2 时代限制。
+      const fastOk = true
       // 多人/复杂动作/肢体纠缠在 8 步快档下最容易出多头多腿（2026-12-08 23:3x 主人反馈）→ 自动升精档
       const riskMulti = MULTI_RISK_RE.test(text)
       const fast = forceNsfwFast || ((mossTwoPass ? false : fastWanted) && fastOk && !riskMulti && !mossStyle && !manualStyle && !accelDef)
@@ -1751,6 +1759,12 @@ async function drawOnce(input = {}) {
       if (stripped.ok) spectrumFallbackWorkflow = clone
     } catch (err) { spectrumFallbackError = String(err?.message ?? err) }
   }
+  // OOM 恢复候选：同画布/同步数、仅把 VAEDecode 换成 VAEDecodeTiled（不降档）。
+  let tiledFallbackWorkflow = null
+  try {
+    const clone = structuredClone(workflow)
+    if (applyTiledVae(clone).ok) tiledFallbackWorkflow = clone
+  } catch { /* 没有 VAEDecode 或克隆失败就跳过 Tiled 尝试 */ }
 
   // v2 DrawPlan：只记录确定性事实（引擎/分支/画布/最终模式/LoRA 账本/注入摘要），
   // 不参与随机数、不调用 LLM；画布已经由 drawPlan.canvasPlan 产出。
@@ -1847,9 +1861,18 @@ async function drawOnce(input = {}) {
               }).catch(() => {})
             }
           } catch { /* 释放失败也继续做同档重试 */ }
-          const retry = await client.run({ workflow, timeoutMs })
+          let retry = null
+          let usedTiledVae = false
+          if (tiledFallbackWorkflow) {
+            retry = await client.run({ workflow: tiledFallbackWorkflow, timeoutMs })
+            if (retry?.ok) usedTiledVae = true
+          }
+          if (!retry?.ok) {
+            const same = await client.run({ workflow, timeoutMs })
+            retry = same?.ok || !retry ? same : retry
+          }
           if (retry?.ok) {
-            const recovery = { reason: 'cuda_oom', freed: true, attempt: 2, stepsKept: inj?.steps ?? null, note: '已 /free 后同画布同档重试；未自动降尺寸/步数' }
+            const recovery = { reason: 'cuda_oom', freed: true, tiledVae: usedTiledVae, attempt: 2, stepsKept: inj?.steps ?? null, note: usedTiledVae ? '已 /free 后 Tiled VAE 同画布/同步数解码成功；未降尺寸/步数' : '已 /free 后同画布/同步数重试成功；未自动降尺寸/步数' }
             if (inj && typeof inj === 'object') inj.oomRecovery = recovery
             if (drawPlan) drawPlan.oomRecovery = recovery
             return retry

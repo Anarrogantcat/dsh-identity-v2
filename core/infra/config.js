@@ -418,12 +418,13 @@ export const DEFAULTS = Object.freeze({
       // 2026-12-19 v2：MOSS 默认走官方 50 步质量档（euler + sgm_uniform, CFG≈3），
       // SpectrumMOSSImageAdaptive 作缓存加速；4 步/8 步只是显式快档。
       fast: false,
-      fastSteps: 8,
-      fastCfg: 1.0,
+      // v2 最终口径：MOSS 常规只分 50（官方）/25（轻量）两档；4/8 步不再作为常规档。
+      fastSteps: 25,
+      fastCfg: 3.0,
       fineSteps: 50,
       fineCfg: 3.0,
       fastSampler: 'euler',
-      fastScheduler: 'simple',
+      fastScheduler: 'sgm_uniform',
       fineSampler: 'euler',
       fineScheduler: 'sgm_uniform',
       // 只对非加速的单采质量档启用；节点缺失/失败时回退无 Spectrum 的 50 步。
@@ -463,9 +464,9 @@ export const DEFAULTS = Object.freeze({
         scheduler: 'sgm_uniform',
       },
       // 明确要负向（给负向词/说「负向/排除」）又要快时的档：12 步 + cfg 2.5，负向才生效
-      negFastSteps: 12,
-      negFastCfg: 2.5,
-      negFastSampler: 'er_sde',
+      negFastSteps: 25,
+      negFastCfg: 3,
+      negFastSampler: 'euler',
       twoPass: false,
       twoPassScale: 1.5,
       twoPassStart: 8,
@@ -473,8 +474,8 @@ export const DEFAULTS = Object.freeze({
       twoPassCfg: 2.5,
       twoPassSampler: 'euler',
       twoPassScheduler: 'linear_quadratic',
-      // 精档风格条：主人实测 Mystic 0.7 的质感/氛围最好（快档会自动跳过风格条）
-      style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
+      // 2026-12-19 v2：风格不默认；按长自然语言/提示词语义或显式触发词自动启用/替换。空=不固定旧风格条。
+      style: '',
       // MOSS 官方模板就带 SkipLayerGuidanceDiTSimple（单层 22 层、0-50%），K2 那边没有
       slg: true,
       /**
@@ -796,6 +797,28 @@ function repairLegacy(cfg) {
     ap.steps = 50
     ap.sampler = 'euler'
     ap.scheduler = 'sgm_uniform'
+    repaired = true
+  }
+  // v2 最终口径：旧 Mystic 默认风格条迁为不默认（风格按提示词语义自动启用）；
+  // 旧 MOSS 快档 8 步（DMD2）/负向快档 12 步统一并到 25 步轻量档（50/25 两档）。
+  if (m && m.style && typeof m.style === 'object' &&
+      m.style.name === 'MysticXXX-Moss-V1.safetensors' && Math.abs(Number(m.style.strength) - 0.7) < 1e-9) {
+    m.style = ''
+    repaired = true
+  }
+  if (m && Number(m.fastSteps) === 8 && Math.abs(Number(m.fastCfg) - 1) < 1e-9 &&
+      m.fastSampler === 'euler' && m.fastScheduler === 'simple') {
+    m.fastSteps = 25
+    m.fastCfg = 3.0
+    m.fastSampler = 'euler'
+    m.fastScheduler = 'sgm_uniform'
+    repaired = true
+  }
+  if (m && Number(m.negFastSteps) === 12 && Math.abs(Number(m.negFastCfg) - 2.5) < 1e-9 &&
+      m.negFastSampler === 'er_sde') {
+    m.negFastSteps = 25
+    m.negFastCfg = 3.0
+    m.negFastSampler = 'euler'
     repaired = true
   }
   if (Number(cfg?.draw?.loras?.max) > 4) {

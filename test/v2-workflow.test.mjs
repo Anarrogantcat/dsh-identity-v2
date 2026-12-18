@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { DEFAULTS } from '../core/infra/config.js'
 import { buildMoss, MOSS_SPECTRUM_DEFAULTS, MOSS_4STEP_SIGMAS, semanticMossStyle, mossNsfwIntent, stripMossSpectrum, applyMossManualSigmas } from '../capability/moss.js'
-import { validateWorkflow, analyze } from '../capability/workflow.js'
+import { validateWorkflow, analyze, applyTiledVae } from '../capability/workflow.js'
 import { catalog } from '../capability/lora-catalog.js'
+import { stripHashDrawPrefix } from '../capability/draw.js'
 
 const TEMPLATE = JSON.parse(await readFile(new URL('../assets/comfyui/moss_base.json', import.meta.url), 'utf8'))
 const NOTES = JSON.parse(await readFile(new URL('../assets/comfyui/lora-notes.json', import.meta.url), 'utf8'))
@@ -19,6 +20,9 @@ test('M0: 内置默认是 Muse V4 fp8 / Dirty 50 步官方参数', () => {
   assert.equal(DEFAULTS.draw.moss.fineSampler, 'euler')
   assert.equal(DEFAULTS.draw.moss.fineScheduler, 'sgm_uniform')
   assert.equal(DEFAULTS.draw.moss.spectrum, true)
+  assert.equal(DEFAULTS.draw.moss.fastSteps, 25)
+  assert.equal(DEFAULTS.draw.moss.style, '')
+  assert.ok(DEFAULTS.draw.moss.loras.some((x) => x.name === 'moss_pussy_lora_v3.0.safetensors'))
 })
 
 test('M0: NSS/moss_pussy 不再误标成 zimage；6 个新 LoRA 已登记', () => {
@@ -116,7 +120,24 @@ test('M0: 单次关 Spectrum 或快档时不插 Spectrum，也不改默认 50 �
   assert.equal(Object.values(off.workflow).some((n) => n.class_type === 'SpectrumMOSSImageAdaptive'), false)
   const fast = buildMoss(TEMPLATE, { prompt: 'test', negative: 'bad', width: 1024, height: 1280, seed: 1, model: 'dirty', fast: true, loras: [] })
   assert.equal(fast.ok, true)
-  assert.equal(fast.detail.steps, 8)
+  assert.equal(fast.detail.steps, 25)
   assert.equal(fast.detail.spectrum.enabled, false)
-  assert.equal(fast.detail.chain.includes('dmd2'), true)
+  assert.equal(fast.detail.chain.includes('dmd2'), false)
+})
+
+test('M3b: 直接传 #画 的命令词不进最终提示词', () => {
+  assert.equal(stripHashDrawPrefix('#画 油画湿润厚涂，少女'), '油画湿润厚涂，少女')
+  assert.equal(stripHashDrawPrefix('#画#画 油画'), '油画')
+  assert.equal(stripHashDrawPrefix('油画厚涂，少女'), '油画厚涂，少女')
+})
+
+test('M4: OOM 同档恢复可把 VAEDecode 换成 VAEDecodeTiled 且不降尺寸/步数', () => {
+  const wf = { 1: { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } } }
+  const r = applyTiledVae(wf)
+  assert.equal(r.ok, true)
+  assert.equal(wf['1'].class_type, 'VAEDecodeTiled')
+  assert.deepEqual(wf['1'].inputs.samples, ['9', 0])
+  assert.equal(wf['1'].inputs.tile_size, 512)
+  assert.equal(wf['1'].inputs.overlap, 64)
+  assert.equal(validateWorkflow(wf).ok, true)
 })

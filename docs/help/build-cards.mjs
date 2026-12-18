@@ -295,7 +295,7 @@ const cards = {
       ] },
       { wide: true, acc: 'cyan', tag: '引擎不同、组不同', head: '默认组挂什么', rows: [
         ['Krea2 默认', '默认底模 <b>Muse V4 fp8</b>；只挂 Krea2 条。默认组超过 4 条时只保留优先级最高的 4 条并报告丢弃原因'],
-        ['MOSS 默认', '默认底模 <b>Dirty-MossV2</b>；普通默认走 50 步官方档；K2 条自动被架构过滤'],
+        ['MOSS 默认', '默认底模 <b>Dirty-MossV2</b>；常规 50（官方）/25（轻量）两档；默认写实/NSFW 组保持启用，风格档选中时自动停用写实/NSFW条，避免被拉回写实；K2 条被架构过滤'],
         ['新 MOSS 风格条', 'NSS_MOSS_v2 / Moss-nai5其三 / mossE794…：整段自然语言语义命中（油画厚涂/半写实CG/电影感数字插画…）即自动替换风格槽，也可写触发词或手动 #lora；作者标 noAccel 的不叠 4 步加速'],
         ['加速条', 'moss_base_4step → 仅 MOSS Base；moss_sft_4step → 仅 MOSS SFT；普通 #lora 不能裸挂，必须走 profile 同时改步数/scheduler'],
         ['额度', '<code>maxTotal</code> 超了从低优先级丢；每张审计 <code>draw.loraDrop</code> 指出谁被谁挤掉，不静默改强度'],
@@ -306,7 +306,7 @@ const cards = {
         ['架构隔离', 'Krea2 条只进 Krea2，MOSS 条只进 MOSS；SD15 等其它架构会被拒；未登记架构可先扫描'],
         ['手动优先', '同名的自动/默认条让位给手动条；两个角色/写实 vs 动漫仍然只提示或丢低优先级，不静默丢手动'],
         ['NSFW', '不做内容过滤/拒答/额外审批；<code>moss_pussy_lora_v3.0</code> 可由 NSFW 描述命中或手动叠；质量档 50 步、CFG≈3'],
-        ['4 步加速条', '只配 Base/SFT 子底模，4 步，normal scheduler + metadata sigmas；不配 Dirty、不能和 noAccel 风格条同挂'],
+        ['MOSS 步数档', '常规只分 50（官方质量，Spectrum 可加速）/25（轻量）；4/8 步蒸馏条只留实验、不默认，不配 Dirty 或风格条'],
       ] },
       { acc: 'green', tag: '锁脸走角色库', head: '画她 · 角色条', rows: [
         ['画大肥鱼', '自动挂鲸鱼娘本人的设定组 + <code>aigirls_krea2</code>，顶掉「风情万种」'],

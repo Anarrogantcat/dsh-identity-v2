@@ -121,7 +121,7 @@ export function capabilityEntries() {
         const moss = dd.moss ?? {}
         const engineLine =
           String(dd.engine ?? 'krea2') === 'moss'
-            ? `引擎：MOSS（${moss.model ?? 'dirty'} · ${moss.fast === true ? `显式快档 ${moss.fastSteps ?? 8} 步 cfg${moss.fastCfg ?? 1}` : `质量档 ${moss.fineSteps ?? 50} 步 cfg${moss.fineCfg ?? 3} ${moss.fineSampler ?? 'euler'}/${moss.fineScheduler ?? 'sgm_uniform'} · Spectrum ${moss.spectrum !== false ? '开' : '关'}`}）`
+            ? `引擎：MOSS（${moss.model ?? 'dirty'} · ${moss.fast === true ? `轻量档 ${moss.fastSteps ?? 25} 步 cfg${moss.fastCfg ?? 3}` : `质量档 ${moss.fineSteps ?? 50} 步 cfg${moss.fineCfg ?? 3} ${moss.fineSampler ?? 'euler'}/${moss.fineScheduler ?? 'sgm_uniform'} · Spectrum ${moss.spectrum !== false ? '开' : '关'}`}）`
             : String(dd.engine ?? 'krea2') === 'qwen'
               ? '引擎：Qwen-Image 2.1 Turbo（9 步 · 海报/带字；具体做法分支仍走原路）'
               : `引擎：Krea2（${dd.baseModel ?? 'Muse V4 fp8'} · 二采${dd.twoStage === false ? '关' : '开'}）`

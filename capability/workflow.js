@@ -69,7 +69,7 @@ export const KNOWN_NODE_TYPES = Object.freeze([
   // latent / 采样 / 解码 / 存盘
   'EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyLatentImageXL',
   'KSampler', 'KSamplerAdvanced', 'SamplerCustom', 'KSamplerSelect',
-  'VAEDecode', 'SaveImage',
+  'VAEDecode', 'VAEDecodeTiled', 'SaveImage',
   // 随包旧/高清模板里的标准输出与放大加载节点（2026-12-15 全资产校验补齐）。
   'PreviewImage', 'UpscaleModelLoader',
   // LoRA
@@ -1026,6 +1026,30 @@ export function qwenEditBuilder(template, defaults = {}) {
       __report: { engine: 'qwen-image-2.1-edit', applied, skipped, problems: skipped.length ? [`未注入：${skipped.join(', ')}`] : [] },
     })
   }
+}
+
+/**
+ * OOM 时同档恢复：把 VAEDecode 换成分块解码（VAEDecodeTiled），不改变画布/steps。
+ * 仅做图结构变换，返回是否真的替换了节点。
+ */
+export function applyTiledVae(wf, opts = {}) {
+  let count = 0
+  for (const [id, node] of Object.entries(wf ?? {})) {
+    if (node?.class_type !== 'VAEDecode') continue
+    wf[id] = {
+      ...node,
+      class_type: 'VAEDecodeTiled',
+      inputs: {
+        ...node.inputs,
+        tile_size: Number(opts.tileSize ?? 512),
+        overlap: Number(opts.overlap ?? 64),
+        temporal_size: Number(opts.temporalSize ?? 64),
+        temporal_overlap: Number(opts.temporalOverlap ?? 8),
+      },
+    }
+    count++
+  }
+  return { ok: count > 0, count }
 }
 
 /* ---------------- 自检 ---------------- */

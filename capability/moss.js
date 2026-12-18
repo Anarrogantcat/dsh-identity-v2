@@ -33,7 +33,8 @@ export const MOSS_DEFAULTS = Object.freeze({
   model: 'dirty',
   fast: false,
   dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
-  style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
+  // 风格不默认；由语义/触发词/手动 #lora 选择后替换风格槽。
+  style: false,
   slg: true,
   // MOSS 自己的默认 LoRA 组（2026-12-08 23:5x 定位：MOSS 之前误用 K2 那 7 条，
   // RealisticSnapshot/photoreal/bodyFIT 会把动漫底模压成写实照片；这里只留细节条 + 拒绝词削减条）
@@ -43,12 +44,15 @@ export const MOSS_DEFAULTS = Object.freeze({
     { name: 'MOSSRealisticSnapshotV1.safetensors', strength: 1 },
     { name: 'moss_pussy_lora_v3.0.safetensors', strength: 0.6 },
   ],
-  fastSteps: 8,
-  fastCfg: 1.0,
+  // v2：MOSS 常规只分 50（官方质量）/25（轻量）；4/8 步蒸馏只作显式实验加速条，不再做常规档。
+  fastSteps: 25,
+  fastCfg: 3.0,
   fineSteps: 50,
   fineCfg: 3.0,
   fineSampler: 'euler',
   fineScheduler: 'sgm_uniform',
+  fastSampler: 'euler',
+  fastScheduler: 'sgm_uniform',
   // 官方 50 步参考工作流：Spectrum 只缓存/预测部分步，KSampler.steps 仍是 50。
   spectrum: true,
   negative: 'nsfw, worst quality, bad anatomy, watermark, jpeg artifact',
@@ -417,8 +421,8 @@ export function buildMoss(template, o = {}) {
   const fast = o.fast === undefined ? MOSS_DEFAULTS.fast !== false : o.fast !== false
   const steps = Math.round(Number(o.steps ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)) || 0)
   const cfg = Number(o.cfg ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg))
-  const sampler = o.sampler ?? (fast ? 'euler' : MOSS_DEFAULTS.fineSampler)
-  const scheduler = o.scheduler ?? (fast ? 'simple' : MOSS_DEFAULTS.fineScheduler)
+  const sampler = o.sampler ?? (fast ? MOSS_DEFAULTS.fastSampler : MOSS_DEFAULTS.fineSampler)
+  const scheduler = o.scheduler ?? (fast ? MOSS_DEFAULTS.fastScheduler : MOSS_DEFAULTS.fineScheduler)
   const style = o.style === null || fast ? (o.style ?? null) : (o.style ?? MOSS_DEFAULTS.style)
 
   const r = build(template, {
@@ -442,7 +446,8 @@ export function buildMoss(template, o = {}) {
 
   const chain = applyModelChain(wf, {
     loras: Array.isArray(o.loras) ? o.loras : [],
-    dmd2: fast ? o.dmd2 ?? MOSS_DEFAULTS.dmd2 : null,
+    // DMD2 只属于 8 步蒸馏；“25 步轻量档”不挂 DMD2。
+    dmd2: fast && steps <= 8 ? o.dmd2 ?? MOSS_DEFAULTS.dmd2 : null,
     style,
     slg: o.slg !== false && MOSS_DEFAULTS.slg !== false,
   })
