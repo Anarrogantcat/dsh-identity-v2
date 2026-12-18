@@ -19,6 +19,7 @@ import { guard } from './anti8gu.js'
 import { strip as stripCatchphrase, warm as warmCatchphrase } from './catchphrase.js'
 import { audit } from './infra/audit.js'
 import { readFile } from 'node:fs/promises'
+import { contextBudgetFor, fitHistory, fitMessagesToBudget, isContextOverflow } from './contextBudget.js'
 
 /**
  * 入站图片 → image ContentBlock。
@@ -329,34 +330,110 @@ export async function compose(opts = {}) {
     const tools = Array.isArray(opts.tools) && opts.tools.length ? opts.tools : null
     const toolRunner = typeof opts.toolRunner === 'function' ? opts.toolRunner : null
     const maxRounds = Math.max(1, Math.min(4, Number(opts.toolRounds) || 4))
-    const messages = [
-      ...history.slice(-24).map((h) => ({
+    const system = opts.persona ?? ''
+    const budget = contextBudgetFor(opts.cfg ?? opts.impl?.cfg ?? {})
+    let activeInputTokens = budget.inputTokens
+    let contextRetried = false
+    // 输入预算：正常 32k 内原样；超过时从最旧的历史丢起，并把丢掉的内容压成摘要。
+    const fit = fitHistory({
+      history: history.slice(-24),
+      system,
+      user: userPrompt,
+      tools,
+      imageCount: imageBlocks.length,
+      maxTokens: activeInputTokens,
+    })
+    if (fit.compacted) {
+      void audit('reply.compacted', {
+        scope: ev.scope,
+        stage: 'history',
+        dropped: fit.droppedHistory,
+        beforeTokens: fit.beforeTokens,
+        afterTokens: fit.afterTokens,
+        contextWindow: budget.contextWindow,
+        eventClass: 'decision',
+      })
+    }
+    const modelPrompt = fit.summary ? `${fit.summary}\n\n${userPrompt}` : userPrompt
+    let historyCount = fit.history.length
+    let messages = [
+      ...fit.history.map((h) => ({
         role: h.mine ? 'assistant' : 'user',
         content: [{ type: 'text', text: h.mine ? String(h.text) : `${h.name || h.who || '对方'}：${String(h.text)}` }],
       })),
       {
         role: 'user',
-        content: [{ type: 'text', text: userPrompt }, ...imageBlocks],
+        content: [{ type: 'text', text: modelPrompt }, ...imageBlocks],
       },
     ]
+    // 工具结果变长时：先缩旧工具结果，再从最旧的历史丢，当前 user 和本轮工具调用不动。
+    const compactMessages = (stage, maxTokens) => {
+      const fitted = fitMessagesToBudget({
+        messages,
+        system,
+        tools,
+        maxTokens,
+        historyCount,
+      })
+      messages = fitted.messages
+      historyCount = fitted.historyCount
+      const changed = fitted.droppedHistory > 0 || fitted.clippedTools > 0
+      if (changed || fitted.over) {
+        void audit('reply.compacted', {
+          scope: ev.scope,
+          stage,
+          dropped: fitted.droppedHistory,
+          clippedTools: fitted.clippedTools,
+          tokens: fitted.tokens,
+          maxTokens,
+          over: fitted.over,
+          contextWindow: budget.contextWindow,
+          eventClass: 'decision',
+        })
+      }
+      return changed
+    }
     let draft
     let rounds = 0
     let loopExhausted = false
     let visionRetried = false
+    // 工具执行成功产出的图/视频/语音，不能只喂回模型当文字；要累计到最终 Reply。
+    const toolMedia = []
+    let toolVoice = null
 
     for (let round = 0; round < maxRounds; round++) {
-      try {
-        draft = await llm.generate({
-          system: opts.persona ?? '',
-          user: userPrompt,
-          messages,
-          ...(tools ? { tools } : {}),
-          ...(Number(opts.timeoutMs) > 0 ? { timeoutMs: Number(opts.timeoutMs) } : {}),
-          ev,
-        })
-      } catch (err) {
+      let generateErr = null
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          draft = await llm.generate({
+            system,
+            user: modelPrompt,
+            messages,
+            ...(tools ? { tools } : {}),
+            ...(Number(opts.timeoutMs) > 0 ? { timeoutMs: Number(opts.timeoutMs) } : {}),
+            ev,
+          })
+          generateErr = null
+        } catch (err) {
+          draft = null
+          generateErr = err
+        }
+        const errText = generateErr
+          ? String(generateErr?.message ?? generateErr)
+          : (draft && draft.ok === false ? String(draft.error ?? '') : '')
+        if (errText && !contextRetried && isContextOverflow(errText)) {
+          // 真被上游判「上下文太长」：把输入预算减半，压一次旧历史/工具结果后重试；
+          // 只重试一次，不把失败悄悄吞掉。
+          contextRetried = true
+          activeInputTokens = Math.max(512, Math.floor(activeInputTokens * 0.5))
+          compactMessages('overflow', activeInputTokens)
+          continue
+        }
+        break
+      }
+      if (generateErr) {
         // 模型抛错不是「她选择不说话」，必须带出去让上游记账。
-        return { text: '', code: 'error', error: String(err?.message ?? err) }
+        return { text: '', code: 'error', error: String(generateErr?.message ?? generateErr) }
       }
 
       // 模型自己报了失败（quota / timeout / empty…）：不许压成空串。
@@ -375,7 +452,7 @@ export async function compose(opts = {}) {
           const last = messages.length - 1
           messages[last] = {
             role: 'user',
-            content: [{ type: 'text', text: `${userPrompt}\n\n（图片没传成，按文字回答；别假装看过图。错误：${errText.slice(0, 80)}）` }],
+            content: [{ type: 'text', text: `${modelPrompt}\n\n（图片没传成，按文字回答；别假装看过图。错误：${errText.slice(0, 80)}）` }],
           }
           continue
         }
@@ -409,6 +486,19 @@ export async function compose(opts = {}) {
         let resultText
         try {
           const r = await toolRunner(p.name, p.args, { ev, round })
+          if (r && typeof r === 'object' && r.ok !== false) {
+            if (Array.isArray(r.media)) {
+              for (const m of r.media) {
+                const kind = String(m?.kind ?? '')
+                if ((kind === 'image' || kind === 'video') && (m.path || m.url || m.bytes)) {
+                  if (!toolMedia.some((x) => x.kind === kind && x.path && x.path === m.path)) {
+                    toolMedia.push({ kind, ...(m.path ? { path: String(m.path) } : {}), ...(m.url ? { url: String(m.url) } : {}) })
+                  }
+                }
+              }
+            }
+            if (r.voice) toolVoice = String(r.voice)
+          }
           resultText = typeof r === 'string' ? r : JSON.stringify(r ?? null)
         } catch (err) {
           resultText = JSON.stringify({ ok: false, error: String(err?.message ?? err) })
@@ -419,6 +509,7 @@ export async function compose(opts = {}) {
           content: [{ type: 'text', text: String(resultText).slice(0, 2000) }],
         })
       }
+      compactMessages('tool-loop', activeInputTokens)
 
       // 第 4 轮还在要工具：不再给，收口一句「先理一下」，别把循环拖成失联。
       if (round === maxRounds - 1) loopExhausted = true
@@ -467,6 +558,8 @@ export async function compose(opts = {}) {
       // 工具循环跑了几轮（0 = 没要工具）；用尽时带 loopReason 供上层审计
       toolRounds: rounds,
       ...(loopExhausted ? { loopReason: 'tool-loop' } : {}),
+      ...(toolMedia.length ? { media: toolMedia } : {}),
+      ...(toolVoice ? { voice: toolVoice } : {}),
     }
   }
 

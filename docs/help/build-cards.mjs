@@ -6,14 +6,14 @@
  *
  * 用法：node docs/help/build-cards.mjs
  */
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const css = `
   :root{
     --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
     --line:#1e2a3c; --line2:#26344a;
-    --ink:#eaf1fb; --ink2:#b7c5d8; --ink3:#8496ad;
+    --ink:#edf4ff; --ink2:#b9c9dd; --ink3:#8799b1;
     --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
     --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
   }
@@ -22,42 +22,58 @@ const css = `
     width:900px;background:
       radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
       radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      radial-gradient(circle at 1px 1px, rgba(151,187,231,.055) 1px, transparent 0) 0 0/22px 22px,
       var(--bg);
     color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-    padding:26px 24px 20px;font-size:13.2px;line-height:1.6;
+    padding:28px 26px 22px;font-size:13.2px;line-height:1.6;
   }
-  header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
-  .title{font-size:24px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
-  .sub{margin-top:5px;color:var(--ink3);font-size:12px}
+  header{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:20px;padding-bottom:14px}
+  header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:linear-gradient(90deg,rgba(95,211,232,.34),rgba(176,150,255,.17),transparent)}
+  .title{font-size:25px;font-weight:800;letter-spacing:.3px;display:flex;align-items:center;gap:9px;color:#f4f9ff;text-shadow:0 2px 24px rgba(95,211,232,.18)}
+  .sub{margin-top:6px;color:var(--ink3);font-size:12px}
   .sub b{color:var(--ink2);font-weight:600}
-  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
-  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
-  .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:rgba(17,26,38,.88);white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.55);color:#c7f2fb;background:rgba(95,211,232,.11);box-shadow:0 0 0 1px rgba(95,211,232,.06) inset}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:13px;align-items:start}
   .full{grid-column:1 / -1}
-  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:15px;padding:15px 16px 12px;position:relative;overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 8px 22px -18px rgba(0,0,0,.9)}
-  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:15px 0 0 15px;background:var(--acc,var(--line2));opacity:.85}
+  .card{position:relative;overflow:hidden;border:1px solid rgba(71,96,130,.72);border-radius:16px;padding:16px 18px 13px;
+    background:
+      radial-gradient(260px 130px at 102% -16%, color-mix(in srgb, var(--acc,var(--cyan)) 12%, transparent), transparent 65%),
+      linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 12px 28px -22px rgba(0,0,0,.95)}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:16px 0 0 16px;background:var(--acc,var(--line2));opacity:.9}
   .h{display:flex;align-items:center;gap:9px;margin-bottom:10px}
-  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:19px;height:19px;border-radius:6px;display:grid;place-items:center}
-  .h .t{font-size:14px;font-weight:700;color:var(--ink)}
-  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
-  .row{display:grid;grid-template-columns:118px 1fr;gap:10px;padding:5.5px 0;border-top:1px dashed rgba(38,52,74,.5)}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:800;color:#0b0f17;background:var(--acc,var(--cyan));width:20px;height:20px;border-radius:6px;display:grid;place-items:center;box-shadow:0 3px 10px -6px var(--acc,var(--cyan))}
+  .h .t{font-size:14.5px;font-weight:750;color:var(--ink);letter-spacing:.01em}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;background:rgba(9,17,28,.35)}
+  .row{display:grid;grid-template-columns:118px 1fr;gap:11px;padding:6px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
   .two > div{min-width:0}
-  .two > div + div{border-left:1px solid #ffffff14;padding-left:20px}
+  .two > div + div{border-left:1px solid #ffffff14;padding-left:22px}
   .two .row{grid-template-columns:100px 1fr}
   .row:first-of-type{border-top:0}
-  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
-  .v{color:var(--ink2);font-size:12.3px}
-  .v b{color:var(--ink);font-weight:600}
+  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:650;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12.3px;line-height:1.62}
+  .v b{color:var(--ink);font-weight:650}
   .v em{color:var(--amber);font-style:normal}
-  .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
-  footer{margin-top:16px;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  .v code{font-family:var(--mono);font-size:11px;color:#d6eaff;background:#0b1421;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:18px;padding-top:11px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;color:var(--ink3);font-size:11px}
   footer b{color:var(--ink2);font-weight:600}
 `
 
 // 帮助卡共用样式：video-help.html 用 <link> 引它，保证七张卡同一套视觉
 writeFileSync(new URL('./card.css', import.meta.url), css, 'utf8')
+// draw-help.html 是手写正文，但样式与其它卡同源；每次生成时同步内联样式，
+// 避免改了共用的 css 却漏掉最大的一张帮助卡。
+try {
+  const drawUrl = new URL('./draw-help.html', import.meta.url)
+  const old = readFileSync(drawUrl, 'utf8')
+  const next = old.replace(/(<style>)[\s\S]*?(<\/style>)/, (_m, a, b) => `${a}\n${css}${b}`)
+  if (next !== old) writeFileSync(drawUrl, next, 'utf8')
+} catch {
+  /* 手写卡不存在也不挡其它卡生成 */
+}
 
 const FISH = '<svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>'
 
@@ -65,13 +81,13 @@ const cards = {
   'help-main': {
     emoji: '🐋',
     title: `有哪些指令`,
-    sub: `大肥鱼 v2 · 一条住在群里的鲸鱼娘；私聊直接说，群里 <b>@ 她</b> 或叫「鲸鱼」`,
-    chips: ['@ 鲸鱼', '#帮助', '#画', '#视频', '#记得', '#诊断'],
+    sub: `大肥鱼 v2 · 一条住在群里的鲸鱼娘；聊天自然搭话，画图只认指令`,
+    chips: ['@ 鲸鱼', '#帮助', '#画', '#视频', '#人设 候选', '#诊断'],
     h: 1000,
     blocks: [
       { wide: true, acc: 'cyan', tag: '先看这', head: '怎么叫她', rows: [
         ['@ 她 / 叫「鲸鱼」', '群里只在她被点到时接话，不硬插嘴'],
-        ['私聊直接说', '不用命令，自然语言就行；她会给态度，不写文档'],
+        ['私聊 / 群聊', '私聊聊什么都行；群里 <b>@ 她</b> 或叫「鲸鱼」。画图统一发 <b># 指令</b>，自然语言不再触发'],
         ['带图 + 描述', '她会看图里的内容（图直接进模型，不是只看到「图片」两个字）'],
       ] },
       { acc: 'pink', tag: '图卡', head: '常见命令', rows: [
@@ -79,9 +95,10 @@ const cards = {
         ['#帮助 lora', 'LoRA 自动启用、手动叠层、冲突规则'],
         ['#帮助 记忆', '对应主题的帮助卡'],
         ['#lora', '本机 LoRA 清单（编号 + 架构 + 说明）'],
-        ['#画 / #画状态', '画画 / 看开关额度分支 / 最近 9 张（群里自然语言要 @ 她，或直接用 #画）'],
-        ['#编辑 / #改图', '发图 + 「编辑：把外套换成白裙」→ Qwen 指令编辑（只改说的，脸自动贴回原图）'],
-        ['#画风', '看 19 套预设（构图/光线/镜头/材质/画风/题材），说一句就挂'],
+        ['#画 &lt;描述&gt;', '画图只认指令：默认 Krea2 8 步；描述里可写风格词，详细用法看 <code>#帮助 画</code>'],
+        ['#图生图 / #参考图', '带图重绘 / 带图参考出新图；另有 <code>#改图</code> <code>#姿势</code> <code>#深度</code>'],
+        ['#改图 / #重画', '带图改一处走 Qwen 原生编辑；<code>#重画 [修改要求]</code> 带上一张提示词重画，6 小时内有效'],
+        ['#画风', '看 19 套预设（构图/光线/镜头/材质/画风/题材）；在 <code>#画</code> 的描述里写关键词就自动补进提示词'],
         ['#引擎 / #底模', '切 krea2 / moss / qwen；底模清单带实测耗时与结论'],
         ['#视频 / #视频 帮助', '文生视频、图生视频（发张图 = 当首帧），默认 5 秒横屏'],
         ['#定妆 / #角色', '锁脸参考图 / 存人设卡（画「林月」自动拼人设）；角色卡主人建公共、群友建私有'],
@@ -92,7 +109,12 @@ const cards = {
         ['#记忆', '看条数与存储；<code>#记忆 清空</code> 清空当前范围'],
         ['#心情 / #承诺', '情绪、答应过的事、划掉承诺'],
         ['#人设', '看当前拼出来的完整人设'],
-        ['#人设 候选 / 采纳 N', '人格蒸馏：只出候选、人点头才进人设（数据在 D 盘）'],
+        ['#人设 候选 / 采纳 N', '人格蒸馏：只出候选，你点头才进人设；指令和面板都能采纳/拒绝'],
+        ['面板 · 学习与蒸馏', '看候选与每条原话证据，直接点「蒸一锅候选」「采纳 / 不要」「自动蒸馏开关」——不用回群里发指令'],
+        ['面板 · 右上角', '「像人一样」= 30 秒先不接自然搭话（@ 她照回）；「关掉像人」立刻恢复；「刷新」重读数据'],
+        ['面板 · 设置', '生图 / 记忆 / 人设 / 模型 / 通道 / 危险操作集中改，改完点底部「保存」'],
+        ['面板 · 危险', '清空记忆 / 重置性格 / 清审计 / 取消承诺：都要输入「确认」才执行'],
+        ['更多图卡', '发 <code>#帮助 画 / lora / 记忆 / 人设 / 视频 / 状态</code> 看对应主题'],
       ] },
       { wide: true, acc: 'amber', tag: '群管理', head: '群管理与排查', rows: [
         ['#状态 / #诊断', '在线状态、插件版本、模型/通道/ComfyUI 三面'],
@@ -173,6 +195,7 @@ const cards = {
         ['上限与遗忘', '到 maxItems 后按使用频率把最没用的推到 dormant，不是直接删'],
         ['旧数据', '旧插件库不读不迁；新插件用自己的数据目录'],
         ['注入策略', '每轮最多 3 条、按相关度与「多久没被用」挑；不是把整本记忆塞进 prompt'],
+        ['面板 · 记忆卡', '面板总览能看到占用 / 上限、分域数、今日注入条数与注入率；要清空或改上限，去设置或危险操作'],
       ] },
     ],
     footLeft: '记忆是「发生过」不是「知道」；想不起来我会说想不起来',
@@ -183,7 +206,7 @@ const cards = {
     emoji: '🎭',
     title: `我的人设怎么定`,
     sub: `设置 → 人设：基础人设<b>留空=内置</b>，写了=顶掉内核但底线强制保留`,
-    chips: ['#人设', '#人设 候选', '#心情', '#承诺'],
+    chips: ['#人设', '#人设 候选', '面板 · 人格蒸馏', '#心情', '#承诺'],
     h: 1120,
     blocks: [
       { acc: 'violet', tag: '底座', head: '基础人设', rows: [
@@ -196,9 +219,11 @@ const cards = {
         ['动态段', '情绪 / 好感 / 立场 / 记忆是每轮拼进去的，不写进底座'],
         ['字数上限', '<code>persona.maxChars</code> 默认 1400；超了先砍情绪/生长/举例，底线不砍'],
       ] },
-      { acc: 'teal', tag: '学到的', head: '人格蒸馏（候选区）', rows: [
-        ['#人设 候选', '看模型从聊天里蒸馏的 3–5 条候选（口头禅/原则/雷区/偏好），每条带原话证据'],
-        ['#人设 采纳 2 / 拒绝 2', '只有主人或管理员能收下；采纳最多 5 条，进人设的「学到的」段，可清空'],
+      { wide: true, two: true, acc: 'teal', tag: '学到的', head: '人格蒸馏（候选区）', rows: [
+        ['面板 · 学习与蒸馏', '人格蒸馏卡直接列出每条候选的类型、内容与原话证据；点「采纳」或「不要」即可，不必回群里发指令'],
+        ['蒸一锅候选', '面板点「蒸一锅候选」或发 <code>#人设 蒸馏</code>：本机模型从最近聊天里提炼 3–5 条留候选，可能要等一会儿'],
+        ['#人设 候选 / 采纳 2 / 拒绝 2', '指令也能看和处理候选；只有主人或管理员能收下，采纳最多 5 条，进人设的「学到的」段，可清空'],
+        ['自动蒸馏', '面板卡片或 设置→学习与蒸馏 里的开关控制自动档；关掉后仍可手动「蒸一锅候选」'],
         ['数据在哪', '<code>D:\\AI\\大肥鱼\\状态\\persona-learn.json</code>；不自动改人设，不覆盖内核'],
       ] },
       { wide: true, acc: 'pink', tag: '说话方式', head: '她怎么说话', rows: [
@@ -223,20 +248,21 @@ const cards = {
         ['#诊断', '模型 / 通道 / ComfyUI 三面 + 最近错误'],
       ['#画状态', '开关、ComfyUI 在不在、额度、当前分支、这次自动补了哪些 LoRA'],
         ['#版本', '插件版本与构建时间（报问题带上它）'],
-        ['#画历史', '最近 9 张，<code>#画历史 2</code> 重发第 2 张'],
+        ['#画历史 [N]', '最近 8 张列表；<code>#画历史 2</code> 看第 2 张的提示词、seed、分支与文件'],
       ] },
       { acc: 'cyan', tag: '三张卡', head: '面板看什么', rows: [
         ['日志', '最近状态变更：<code>llm.call</code> / <code>draw.ok</code> / <code>memory.add</code>…'],
         ['模型卡', '当前 provider / model / effort 与来源'],
         ['通道卡', 'transport 状态、selfId、最近收到时间'],
+        ['学习与蒸馏', '出图学习与人格蒸馏的条数/最近一次；人格蒸馏可直接蒸候选、采纳或不要'],
         ['设置页', '生图 / 记忆 / 人设 / 通道 / 危险，改完点右下「保存」'],
       ] },
       { wide: true, acc: 'pink', tag: '对照着看', head: '常见「没反应」怎么分', rows: [
         ['群里没 @', '设计上不插话（<code>reply.silent</code>），不是坏了；@ 她或叫她名字'],
-        ['60 秒没出话', '模型调用失败/超时，会发补话模板；看面板 <code>llm.call</code> 的 code'],
+        ['60 秒没出话', '不会发机械补话模板；超时记 <code>vitality.missed</code>，看面板 <code>llm.call</code> 的 code / 日志找原因'],
         ['说「排队」', '那句只在<b>进队那一刻</b>报数字，不滚动；「轮到你了」是前面画完了'],
         ['画不出来', '<code>#画状态</code> 看开关/额度/分支；<code>#诊断</code> 看 ComfyUI 通不通；服务没起会直说'],
-        ['图不对', '先说「重画 / 再来一张」（6 小时内有效）；风格不对说「换画风 / 用 RedMix 画」'],
+        ['图不对', '先发 <code>#重画 [修改要求]</code>（6 小时内有效，带纠正）；风格不对用 <code>#动漫</code> / <code>#精修</code> / <code>#海报</code> 等指令'],
       ] },
     ],
     footLeft: '报错要带 code 或面板日志，别只说「不回」',
@@ -379,6 +405,9 @@ const cards = {
 }
 
 for (const [name, c] of Object.entries(cards)) {
+  // draw-help 是手写正文，上面这段旧对象只为兼容历史编辑保留；样式会同步进 draw-help.html，
+  // 但不再用旧模板覆盖它。真源是 docs/help/draw-help.html 本身。
+  if (name === 'draw-help') continue
   const chips = (c.chips ?? []).map((t, i) => `<span class="chip${i === 0 ? ' hot' : ''}">${t}</span>`).join('\n      ')
   const htmlBlocks = c.blocks.map((b, i) => {
     const cls = b.wide ? 'card full' : 'card'

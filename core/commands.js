@@ -39,11 +39,27 @@ export const COMMANDS = Object.freeze([
 
   // ---- 画图 ----
   { name: '画', alias: ['draw', '出片', '电影感'], usage: '#画 <描述>｜#出片 <描述>（成片档：精档 30 步 + K2 二段）', desc: '让她画一张' },
+  // 2026-12-15：主人拍板「画图不要自然语言触发，全部收进指令」。
+  // 以前只能靠关键词切的分支/带图模式，每条都给它一个显式入口；#画 的描述里仍然可写风格词。
+  { name: '图生图', alias: ['img2img'], usage: '#图生图 <要求>（带一张参考图）', desc: '带图重绘：保留大致构图，按新要求重新画' },
+  { name: '参考图', alias: ['reference', '垫图'], usage: '#参考图 <描述>（带一张参考图）', desc: '带一张图作参考，画出新图' },
+  { name: '改图', alias: ['编辑', '修图', 'p图'], usage: '#改图 <要改什么>（带原图）', desc: '按说明编辑原图（只改指定的地方，脸和构图尽量保持）' },
+  { name: '姿势', alias: ['pose', '动作'], usage: '#姿势 <描述>（带姿势参考图）', desc: '照参考图的姿势/动作画一张' },
+  { name: '深度', alias: ['depth', '景深'], usage: '#深度 <描述>（带参考图）', desc: '用参考图的深度/构图控制画一张' },
+  { name: '动漫', alias: ['二次元', 'anime'], usage: '#动漫 <描述>', desc: '动漫/二次元画风' },
+  { name: '快动漫', alias: ['秒出动漫', 'animefast'], usage: '#快动漫 <描述>', desc: '动漫快档（更快出图）' },
+  { name: '精修', alias: ['高清', '细修', 'fine'], usage: '#精修 <描述>', desc: '精修高清档，细节更足、更慢' },
+  { name: '双人', alias: ['duo'], usage: '#双人 <描述>', desc: '双人构图' },
+  { name: '双人精修', alias: ['duofine', '双人高清'], usage: '#双人精修 <描述>', desc: '双人精修档' },
+  { name: '场景', alias: ['分镜', 'scene'], usage: '#场景 <描述>', desc: '分镜/场景图' },
+  { name: '海报', alias: ['qwen', '文字海报'], usage: '#海报 <标题/描述>', desc: '带中文标题的海报/封面（Qwen-Image 文字引擎）' },
+  { name: '快画', alias: ['快速', '快出', '草稿', 'fast'], usage: '#快画 <描述>', desc: '快速档，先出张草稿看感觉' },
+  { name: '省显存', alias: ['nvfp4', '低显存'], usage: '#省显存 <描述>', desc: '省显存档（NVFP4 底模）' },
   // 2026-12-09：抽卡不归我（那张角色池卡面是另一个 bot 发的），别再抢成「画 2 张」
   { name: '抽卡', alias: ['gacha'], usage: '#抽卡', desc: '说明：抽卡不是这个 bot 的功能' },
-  { name: '重画', alias: ['redraw'], usage: '#重画 [2张]', desc: '照上一张的描述再画（不用重发提示词）' },
+  { name: '重画', alias: ['redraw'], usage: '#重画 [修改要求]', desc: '照上一张接着画；后面可写「这张人体不行，改自然点」' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
-  { name: '画历史', alias: ['drawhistory'], usage: '#画历史', desc: '最近画过的图' },
+  { name: '画历史', alias: ['drawhistory'], usage: '#画历史 [N]', desc: '最近画过的图/提示词；#画历史 N 看第 N 张' },
   { name: '好图', alias: ['像了', '好评'], usage: '#好图', desc: '上一张「像」：进经验库，导演下次当少样本' },
   { name: '不像', alias: ['差图'], usage: '#不像 [原因]', desc: '上一张「不像」：当反例，下次避开' },
   { name: '清显存', alias: ['freecomfy', '清缓存'], usage: '#清显存', desc: '让 ComfyUI 卸模型、释放显存和内存' },
@@ -77,6 +93,24 @@ export const COMMANDS = Object.freeze([
   { name: '诊断', alias: ['diag'], usage: '#诊断', desc: '通道路由与能力自检（只给主人）' },
   { name: '版本', alias: ['version'], usage: '#版本', desc: '插件版本' },
 ])
+
+/** 画图指令 → draw 分支。分支名只在能力层生效，命令层不碰 ComfyUI 工作流。 */
+export const DRAW_BRANCH_COMMANDS = Object.freeze({
+  图生图: 'img2img',
+  参考图: 'reference',
+  改图: 'edit',
+  姿势: 'pose',
+  深度: 'depth',
+  动漫: 'anime',
+  快动漫: 'animeFast',
+  精修: 'fine',
+  双人: 'duo',
+  双人精修: 'duoFine',
+  场景: 'scene',
+  海报: 'qwen',
+  快画: 'fast',
+  省显存: 'fastNvfp4',
+})
 
 /**
  * 把一条文本拆成 {name, args}。
@@ -122,6 +156,23 @@ const HELP_HINT = '发 #帮助 看图。'
 const HELP_CARDS = Object.freeze({
   '': 'help-main.png',
   '画': 'draw-help.png',
+  '图生图': 'draw-help.png',
+  '参考图': 'draw-help.png',
+  '改图': 'draw-help.png',
+  '姿势': 'draw-help.png',
+  '深度': 'draw-help.png',
+  '动漫': 'draw-help.png',
+  '快动漫': 'draw-help.png',
+  '精修': 'draw-help.png',
+  '双人': 'draw-help.png',
+  '双人精修': 'draw-help.png',
+  '场景': 'draw-help.png',
+  '快画': 'draw-help.png',
+  '省显存': 'draw-help.png',
+  '海报': 'draw-help.png',
+  '画帮助': 'draw-help.png',
+  '画风': 'draw-help.png',
+  '重画': 'draw-help.png',
   '画图': 'draw-help.png',
   '生图': 'draw-help.png',
   '记忆': 'memory-help.png',
@@ -299,10 +350,16 @@ export async function dispatch(req = {}) {
       return {
         handled: true,
         ok: true,
-        say: '抽卡不归我管呀——那张卡面是另一个 bot 发的。要图直接说「画 …」，我给你写真图。',
+        say: '抽卡不归我管呀——那张卡面是另一个 bot 发的。要图直接发「#画 …」，我给你写真图。',
       }
-    case '画':
+    case '画': {
+      // #出片 / #电影感 是 #画 的别名，parse 后只剩 name='画'，成片档的关键词不能在动词层丢掉。
+      // 不指定 branch，让 draw 先走正常的角色锁脸/画风识别；正文补回「出片」即可命中成片计划。
+      if (/^[#＃]\s*(?:出片|电影感)(?=$|\s|[^\x00-\x7F])/.test(String(p.raw ?? ''))) {
+        return runCapability('画', `出片${p.args ? ` ${p.args}` : ''}`, req)
+      }
       return runCapability('画', p.args, req)
+    }
     case '画状态':
       return runCapability('画状态', p.args, req)
     case '清显存':
@@ -320,8 +377,23 @@ export async function dispatch(req = {}) {
         return { handled: true, ok: false, code: 'no_recent_draw', say: '还没画过什么呢。先用 #画 说一句想画什么。' }
       }
       const extra = String(p.args ?? '').trim()
-      return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req)
+      return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req, { branch: last.branch || null })
     }
+    case '图生图':
+    case '参考图':
+    case '改图':
+    case '姿势':
+    case '深度':
+    case '动漫':
+    case '快动漫':
+    case '精修':
+    case '双人':
+    case '双人精修':
+    case '场景':
+    case '海报':
+    case '快画':
+    case '省显存':
+      return runCapability('画', p.args, req, { branch: DRAW_BRANCH_COMMANDS[p.name] })
 
     // ---- 定妆（她的脸）：全局资产，只给主人改 ----
     case '定妆':
@@ -387,14 +459,14 @@ export async function dispatch(req = {}) {
         if (!by.has(g)) by.set(g, [])
         by.get(g).push(x)
       }
-      const lines = ['能说的画风/风格（说了就自动补进提示词，不用记命令）：']
+      const lines = ['能说的画风/风格词（写在 #画 的描述里会自动补进提示词；不会单独触发出图）：']
       for (const [g, list] of by) {
         lines.push(`\n【${g}】`)
         for (const x of list) {
           lines.push(`${x.name}：${x.keywords.slice(0, 4).join('/')}${x.src === 'user' ? '（自定义）' : ''}`)
         }
       }
-      lines.push('\n直接说「日系水彩」「赛博夜景」「水墨风」「雪景」就会命中；想固定某个风格可以让我记住。')
+      lines.push('\n用法示例：#画 日系水彩，雨夜街角的少女。只发「日系水彩」不会开画。')
       return { handled: true, ok: true, say: lines.join('\n') }
     }
 
@@ -580,7 +652,7 @@ async function runPersona(name, args, req) {
  * 现在命令层只做三件事：拼参数、问注册表、把结果翻译成回复。
  * 没注册的能力要说「没接上」，而不是假装跑了一遍。
  */
-async function runCapability(name, args, req) {
+async function runCapability(name, args, req, opts = {}) {
   const ev = req.ev ?? {}
   const cfg = req.cfg ?? {}
   // #说话 是 #语音 的别名：别名在命令层归一，能力只认一个 id
@@ -600,15 +672,18 @@ async function runCapability(name, args, req) {
     双人: 'duo', duo: 'duo',
     场景: 'scene', scene: 'scene',
   })
-  let branch = null
+  let branch = opts.branch ?? null
   let body = text
-  if (id === '画') {
+  if (id === '画' && !branch) {
     const m = /^(\S+)\s+([\s\S]+)$/.exec(text)
     if (m && BRANCH_WORDS[m[1].toLowerCase()]) {
       branch = BRANCH_WORDS[m[1].toLowerCase()]
       body = m[2].trim()
     }
   }
+  // 「#图生图 0.3 …」的命令词被剥掉了，但强度解析要靠这个词。给它补回去，既保留 0.3 的写法，
+  // 也不让正文里出现「图生图」三个字时影响提示词——原来的自然说法本来就是这样传的。
+  if (id === '画' && branch === 'img2img' && !/图生图/i.test(body)) body = `图生图 ${body}`
 
   // 会话身份也要带给能力：存盘分类（群-<id>/私聊-<id>）靠 message scene/groupKey/userKey。
   // 2026-12-08 的坑：这三个没传，#画 出的图全落进「群-0」——
@@ -837,11 +912,11 @@ async function runPersonaLearn(action, arg, req) {
     const { distillPersona } = await import('./personaLearn.js')
     const r = await distillPersona({ cfg })
     if (!r.ok) return { handled: true, ok: false, say: '蒸馏没成：' + (r.reason ?? r.code ?? '未知原因') }
-    const added = r.candidates ?? 0
+    const added = Number(r.added ?? (Array.isArray(r.candidates) ? r.candidates.length : 0)) || 0
     return {
       handled: true,
       ok: true,
-      say: '蒸了一锅：从 ' + (r.lines ?? 0) + ' 句真话里提了 ' + added + ' 条候选，已写进候选区。要收哪条：「#人设 采纳 1」。',
+      say: '蒸了一锅：从 ' + Number(r.lines ?? 0) + ' 句真话里提了 ' + added + ' 条候选，已写进候选区。要收哪条：「#人设 采纳 1」，也可以到面板「学习与蒸馏」里点选。',
     }
   }
 

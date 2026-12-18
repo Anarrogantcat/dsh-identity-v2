@@ -55,6 +55,18 @@ export const SCHEMA = Object.freeze([
     hint: '关掉之后群里说「画你」不会画',
   },
   {
+    id: 'draw.mode',
+    group: 'draw',
+    type: 'enum',
+    label: '画图模式',
+    options: ['command', 'auto'],
+    optionLabels: {
+      command: '只用指令（#画 / #图生图 / #改图…）',
+      auto: '自然语言 + 工具 + 主动画图（旧行为）',
+    },
+    hint: 'command：只有 #画/#图生图/#参考图/#改图/#姿势/#深度/#重画 等指令才出图，聊天里的「画/改」不再误触；auto：兼容旧的自然语言、draw_image 工具和主动自画',
+  },
+  {
     id: 'draw.dmEnabled',
     group: 'draw',
     type: 'bool',
@@ -839,6 +851,16 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'llm.contextWindow',
+    group: 'chat',
+    type: 'number',
+    label: '模型上下文窗口（token）',
+    hint: '自动压缩旧历史/工具结果的预算；超过就裁旧留新，保住最近对话和人格底线。不是目标输出长度，默认 32000 是保守值，可按实际模型调大',
+    min: 1024,
+    max: 2_000_000,
+    int: true,
+  },
+  {
     id: 'llm.timeoutMs',
     group: 'chat',
     type: 'number',
@@ -1077,14 +1099,14 @@ export const SCHEMA = Object.freeze([
     group: 'learn',
     type: 'bool',
     label: '人格蒸馏（只出候选）',
-    hint: '从最近对话蒸出「口头禅/雷区/待人原则」候选；采纳由你发 #人设 采纳 N，模型不会自己改人设。数据在 D:/AI/大肥鱼/状态/persona-learn.json',
+    hint: '从最近对话蒸出「口头禅/雷区/待人原则」候选；可在面板「学习与蒸馏」点蒸一锅、采纳或不要（也支持 #人设 采纳 N 指令），模型不会自己改人设。数据在 D:/AI/大肥鱼/状态/persona-learn.json',
   },
   {
     id: 'persona.adopted',
     group: 'persona',
     type: 'list',
     label: '已采纳的说话习惯',
-    hint: '最多 5 条，由 #人设 采纳 写入；清空就回到纯内置人设',
+    hint: '最多 5 条，由面板「学习与蒸馏」点采纳或 #人设 采纳 写入；清空就回到纯内置人设',
   },
   {
     id: 'traits.minConfidence',

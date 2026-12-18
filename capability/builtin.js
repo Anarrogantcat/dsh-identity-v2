@@ -34,6 +34,7 @@
  * @returns {Array<object>} registry 能直接注册的条目
  */
 import { isOwnerEvent } from '../core/gate.js'
+import { history as drawHistory, formatHistory } from '../core/drawHistory.js'
 
 export function capabilityEntries() {
   return [
@@ -77,6 +78,9 @@ export function capabilityEntries() {
           cfg,
           ev,
           scene,
+          scope: params?.scope ?? ev?.scope,
+          source: params?.source ?? 'command',
+          target: params?.target,
           // 聊天里带的图 → 参考图/图生图（draw 内部转参考图目录并内置映射出口）。
           // 2026-12-08 主人问「小说角色一致」时发现：#画 命令路没转发媒体，
           // 只有自然语言那条路转发，带图说「#画 …」会被当纯文字画。
@@ -94,7 +98,7 @@ export function capabilityEntries() {
           return {
             ok: false,
             code: r?.code ?? 'error',
-            error: `画不出来：${r?.error ?? r?.diag?.say ?? '未知原因'}`,
+            error: `画不出来：${r?.error ?? r?.data?.say ?? r?.diag?.say ?? '未知原因'}`,
           }
         }
         // 图的字节不跨能力边界（data 会被注册表原样回传，太大）：
@@ -142,18 +146,16 @@ export function capabilityEntries() {
     {
       id: '画历史',
       provider: 'comfyui',
-      async run({ cfg }) {
-        const { history } = await import('./draw.js')
-        const h = typeof history === 'function' ? await history({ cfg, limit: 8 }) : null
-        const items = Array.isArray(h?.data?.items) ? h.data.items : []
-        if (!items.length) return { ok: true, data: { say: '还没画过呢，呜。' } }
-        const lines = ['最近画过：']
-        for (const [i, it] of items.entries()) {
-          lines.push(
-            `  ${i + 1}. ${String(it.text ?? '').slice(0, 40)}  ${it.at ? new Date(it.at).toLocaleString() : ''}`,
-          )
+      async run({ params }) {
+        const scope = String(params?.scope ?? params?.ev?.scope ?? '').trim()
+        const index = Math.max(0, Number(params?.index ?? String(params?.text ?? '').trim()) || 0)
+        const h = await drawHistory({ scope, limit: 8, index })
+        if (index > 0) {
+          if (!h.ok || !h.item) return { ok: true, data: { say: `没找到第 ${index} 张（最近这个会话共 ${h.count ?? 0} 张）。` } }
+          return { ok: true, data: { say: formatHistory({ item: h.item }) } }
         }
-        return { ok: true, data: { say: lines.join('\n') } }
+        if (!h.items?.length) return { ok: true, data: { say: '还没画过呢，呜。' } }
+        return { ok: true, data: { say: formatHistory({ items: h.items }) } }
       },
     },
     {

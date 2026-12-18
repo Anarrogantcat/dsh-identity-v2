@@ -12,7 +12,8 @@ const cfg = {
   llm: { timeoutMs: 3000 },
   scope: { enforce: false },
   roles: { owners: [] },
-  draw: { enabled: true, queue: { perUserDaily: 99, privatePerUserDay: 99 } },
+  // 这批回归锁的是旧的 auto 行为；command 模式见 test/draw-command-context.test.mjs。
+  draw: { enabled: true, mode: 'auto', queue: { perUserDaily: 99, privatePerUserDay: 99 } },
 }
 const media = [{ type: 'image', path: 'D:/tmp/edit-src.png', name: 'edit-src.png' }]
 const calls = []

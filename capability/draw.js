@@ -43,6 +43,8 @@ import { audit } from '../core/infra/audit.js'
 import { checkRoot, registerRoot, isAllowed } from '../core/privacy.js'
 import { checkImage, makePng } from '../core/imagecheck.js'
 import { loadLearn } from '../core/learnStore.js'
+import { recordDraw } from '../core/drawHistory.js'
+import { rememberDraw } from '../core/drawRecent.js'
 
 /** 包根（模板默认路径按它解析，不按进程 cwd） */
 const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -306,7 +308,7 @@ export function branchFromText(text) {
   if (anime) return quick ? 'animeFast' : 'anime'
   if (duo) return fine ? 'duoFine' : 'duo'
   if (/(分镜|文字场景|场景图|镜头脚本)/i.test(s)) return 'scene'
-  if (fine) return 'fine'
+  if (fine || CINEMATIC_RE.test(s)) return 'fine'
   return null
 }
 
@@ -1059,11 +1061,17 @@ async function drawOnce(input = {}) {
   // 写死目录的 LoadImages 模板提交给 ComfyUI（2026-12-10 的路径报错）。
   if (IMAGE_BRANCHES.has(branch) && !input.referenceDir) {
     const label = { depth: '深度', pose: '姿势', reference: '参考图', img2img: '图生图' }[branch] ?? branch
+    const error = branch === 'img2img'
+      ? '图生图要一张参考图：把图一起发来，再用 #图生图 <要求>。'
+      : branch === 'reference'
+        ? '参考图要一张图：把参考图一起发来，再用 #参考图 <描述>。'
+        : `${label}要一张参考图：把图一起发来，再用 #${label} <描述>。`
     return {
       ok: false,
       stage: 'input',
       code: `need_media_${branch}`,
-      error: `${label}分支要参考图，这次没带图；去掉「${label}」或补一张图再来。`,
+      error,
+      data: { say: error },
     }
   }
 
@@ -2127,6 +2135,8 @@ export function readImageDims(file) {
 }
 
 export async function draw(input = {}) {
+  // 历史里要留「用户原话」和「最终提示词」两份：后者在组装后可能被角色卡/LoRA 扩充。
+  const historyRequest = String(input.text ?? '').trim()
   // 带图：聊天里发来图 → 落到独立目录，供 reference/img2img 的 LoadImages 用
   // 2026-12-08 06:30：QQ 通道给的是 {type:'image', ref:'https://…'}（只有地址、没有 path），
   // 老判据只认 path/file → 带图说「#画 改成写实画风」被当纯文字画成风景。
@@ -2172,7 +2182,8 @@ export async function draw(input = {}) {
       ok: false,
       stage: 'input',
       code: 'need_media_depth',
-      data: { say: '深度控制要一张图：把参考图一起发来（或者直接发图说「按这个构图/景深画」），我再照着控制。' },
+      error: '深度控制要一张图：把参考图一起发来，再用 #深度 <描述>。',
+      data: { say: '深度控制要一张图：把参考图一起发来，再用 #深度 <描述>。' },
     }
   }
 
@@ -2182,7 +2193,8 @@ export async function draw(input = {}) {
       ok: false,
       stage: 'input',
       code: 'need_media_edit',
-      data: { say: '编辑要带原图：把要改的那张发来，再说「把外套换成白色连衣裙」「去掉背景里那个人」这种话，我按指令只改那一处、其他保持原样。' },
+      error: '改图要带原图：把要改的那张发来，再用 #改图 <要改什么>，我按说明改、其他尽量保持原样。',
+      data: { say: '改图要带原图：把要改的那张发来，再用 #改图 <要改什么>，我按说明改、其他尽量保持原样。' },
     }
   }
 
@@ -2192,7 +2204,8 @@ export async function draw(input = {}) {
       ok: false,
       stage: 'input',
       code: 'need_media_pose',
-      data: { say: '姿势控制要一张参考图：把想摆的姿势发来（或者直接发图说「摆成这个姿势/照着这个动作画」），我从图里抠骨架。' },
+      error: '姿势控制要一张参考图：把想摆的姿势发来，再用 #姿势 <描述>，我从图里抠骨架。',
+      data: { say: '姿势控制要一张参考图：把想摆的姿势发来，再用 #姿势 <描述>，我从图里抠骨架。' },
     }
   }
 
@@ -2272,7 +2285,55 @@ export async function draw(input = {}) {
     }
   }
   const r = await drawOnce(input)
-  if (r?.ok) return r
+  if (r?.ok) {
+    try {
+      const d = r.data ?? {}
+      // 显式命令的分支（如 #动漫）在出图时可能被 animeModel 改写成 fast 模板；
+      // 历史里要留用户点的那一档，重画时才能再次带上对应的风格 LoRA。
+      const wantedBranch = String(input.branch ?? '').trim()
+      const savedBranch = wantedBranch || String(d.branch ?? '')
+      const scope = String(input.scope ?? input.ev?.scope ?? '').trim()
+        || (String(input.groupKey ?? '').trim() ? `group:${String(input.groupKey).trim()}` : '')
+        || (String(input.userKey ?? input.who ?? '').trim() ? `dm:${String(input.userKey ?? input.who).trim()}` : 'web')
+      const at = Date.now()
+      const savedPath = String(d.saved?.path ?? '')
+      const historySaved = await recordDraw({
+        at,
+        scope,
+        scene: String(d.scene ?? input.scene ?? ''),
+        request: historyRequest,
+        prompt: String(d.prompt ?? ''),
+        negative: String(d.negative ?? ''),
+        seed: d.seed ?? null,
+        path: savedPath,
+        branch: savedBranch,
+        source: String(input.source ?? 'draw'),
+        target: String(input.target ?? 'none'),
+        variantIndex: Number(input.variantIndex) || 0,
+        variantTotal: Number(input.variantTotal) || 1,
+      })
+      if (!historySaved?.ok) {
+        void audit('draw.history.fail', {
+          stage: 'write',
+          code: String(historySaved?.code ?? historySaved?.error ?? 'unknown').slice(0, 120),
+          eventClass: 'decision',
+        })
+      }
+      // 工具/命令出图也要能说「重画一张」；不能只靠 mind 里旧的那次 rememberDraw。
+      if (historyRequest) {
+        rememberDraw(scope, {
+          text: historyRequest,
+          target: String(input.target ?? 'none'),
+          branch: savedBranch,
+          at,
+        })
+      }
+    } catch (err) {
+      // 历史写失败不能把已经画好的图弄丢，但留一条审计方便查。
+      void audit('draw.history.fail', { error: String(err?.message ?? err).slice(0, 160), eventClass: 'decision' })
+    }
+    return r
+  }
   // 已经带了 diag 就不重复算
   if (r?.diag) return r
   // 「没说要画什么」属于正常的追问，不判成故障
@@ -3749,11 +3810,6 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
-
-
-
-
-
 
 
 

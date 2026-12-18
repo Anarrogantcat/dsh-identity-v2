@@ -61,6 +61,7 @@ import * as relations from './relations.js'
 import * as interaction from './interaction.js'
 import * as thinking from './thinking.js'
 import { rememberDraw, redrawSpec, isRedrawAsk } from './drawRecent.js'
+import { isCommandOnlyDraw, effectiveAllowedTools } from './drawMode.js'
 import * as catchphrase from './catchphrase.js'
 import * as values from './values.js'
 import * as experience from './experience.js'
@@ -265,7 +266,9 @@ function askKeyOf(ev) {
  * 群聊：**必须 @ 她（或被点名/她主动）才画**；不 @ 就只能走 #画 / #生图 这类指令。
  * 这条只在自然语言这一层生效；命令层和主动画图（selfDraw/proactive）不受影响。
  */
-export function allowNaturalDraw(ev) {
+export function allowNaturalDraw(ev, cfg = null) {
+  // command 模式只认显式 #指令：自然语言画图、重画、带图编辑、自然锁脸都不再触发。
+  if (cfg && isCommandOnlyDraw(cfg)) return false
   const scope = String(ev?.scope ?? '')
   if (sceneOf(scope) !== 'group') return true
   return ev?.mentionsMe === true || ev?.toMe === true || ev?.proactive === true || ev?.selfDraw === true
@@ -405,6 +408,7 @@ async function replyDrawInBackground(ev, opts = {}) {
         target: opts.target,
         draw: opts.draw,
         style: authoredStyle || undefined,
+        branch: opts.branch || undefined,
         onTurn,
         // 「第一张…第二张…」这种一次多图：第 i 张只画它自己那句（draw.js 的 splitMultiDraw 拆）
         variantIndex: i,
@@ -472,7 +476,7 @@ async function replyDrawInBackground(ev, opts = {}) {
  * 不因为「接了模型」就悄悄获得执行能力。要开哪些，写进 cfg.llm.allowedTools。
  */
 function toolRunnerFor(cfg) {
-  const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === 'string' && x) : []
+  const allowed = effectiveAllowedTools(cfg).filter((x) => typeof x === 'string' && x)
   if (!allowed.length) return null
   // ev 必须透传：记忆类工具要靠 ev.scope 才知道该读写哪个群/私聊
   return async (name, args, ctx = {}) => {
@@ -509,7 +513,7 @@ function abilitiesTextSync() {
 
 /** 给她看的工具清单（ToolSchema 形状，v12 §8.3）。默认空 = 不给工具。 */
 async function toolsFor(cfg) {
-  const allowed = Array.isArray(cfg?.llm?.allowedTools) ? cfg.llm.allowedTools.filter((x) => typeof x === "string" && x) : []
+  const allowed = effectiveAllowedTools(cfg).filter((x) => typeof x === "string" && x)
   if (!allowed.length) return null
   const ab = await abilitiesMod()
   return ab ? ab.toolsFor(allowed) : null
@@ -548,6 +552,10 @@ async function runDraw(ev, opts = {}) {
       text: ev.text,
       cfg,
       scene,
+      scope: ev.scope,
+      source: 'mind',
+      target: opts.target,
+      branch: opts.branch || undefined,
       userKey,
       who: userKey,
       groupKey,
@@ -591,6 +599,10 @@ async function runDraw(ev, opts = {}) {
       text: ev.text,
       cfg,
       scene,
+      scope: ev.scope,
+      source: 'mind',
+      target: opts.target,
+      branch: opts.branch || undefined,
       userKey,
       who: userKey,
       groupKey,
@@ -681,8 +693,12 @@ async function runDraw(ev, opts = {}) {
           const retry = await draw({
             text: fix ? `${ev.text}，${fix}` : String(ev.text ?? ''),
             cfg,
-            scene,
-            userKey,
+      scene,
+      scope: ev.scope,
+      source: 'mind',
+      target: opts.target,
+      branch: opts.branch || undefined,
+      userKey,
             who: userKey,
             groupKey,
             style: opts.style,
@@ -720,7 +736,7 @@ async function runDraw(ev, opts = {}) {
 
   // 「画得不行，重画一张」不用让用户再把提示词说一遍：记下这次的原话，
   // 重画/再来一张走同一条链路。只记内存，见 core/drawRecent.js。
-  rememberDraw(ev.scope, { text: ev.text, target: opts.target })
+  rememberDraw(ev.scope, { text: ev.text, target: opts.target, branch: String(opts.branch || dFinal.branch || '') })
   void audit('draw.ok', {
     scope: ev.scope,
     scene,
@@ -1145,6 +1161,8 @@ async function handleInner(raw, opts = {}) {
   //       调度器决定「这次开口顺便自己画」后，提示词由题材库自己挑——没人给她题目。
   //       打游戏时会被排队层 busyguard 拦掉，这里不重复判断。
   if (ev.selfDraw === true) {
+    // command 模式没有「主动自画」：就算宿主绕过 proactive 直接塞 selfDraw 事件，也不出图。
+    if (isCommandOnlyDraw(cfg)) return { ok: true, data: null }
     const idea = pickIdea('')
     const n = Math.max(1, Math.min(3, Number(idea.count) || 1))
     // 2026-12-10 主人：「她想不出高质量的自然语言提示词、风格还很固定」。
@@ -1183,10 +1201,10 @@ async function handleInner(raw, opts = {}) {
   //
   // 生图依赖 capability/，但这里是**动态 import** —— core 静态依赖 capability
   // 会让「只用聊天」的部署也被迫带着 ComfyUI 那一摊。
-  if (ev.text) {
+  if (ev.text && allowNaturalDraw(ev, cfg)) {
     // 2026-12-11 20:46 主人：「画/生图相关除了私聊，群聊之类的必须 @ 才能触发或者 #指令」。
     // #画/#生图 命令层在更上面已经先走了；这里只管自然语言。群里没被点名就只聊天、不画。
-    const allowDraw = allowNaturalDraw(ev)
+    const allowDraw = allowNaturalDraw(ev, cfg)
     const askKey = askKeyOf(ev)
     const pend = drawAsk.get(askKey)
     const hasMedia = Array.isArray(ev.media) && ev.media.some((m) => m && m.type === 'image')
@@ -1238,6 +1256,7 @@ async function handleInner(raw, opts = {}) {
           cfg,
           at,
           target: lastDraw.target === 'none' ? undefined : lastDraw.target,
+          branch: lastDraw.branch || undefined,
           draw: opts.draw ?? impl.draw,
           deliver: opts.deliver,
           count: countOf(ev.text),

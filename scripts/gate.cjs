@@ -745,9 +745,9 @@ function checkG55(root = ROOT) {
   else bad('没有请求体上限，或错误码不是 too_large')
   if (/cache-control.*no-store/i.test(index)) ok('响应带 Cache-Control: no-store')
   else bad('响应没禁缓存 —— 面板会显示旧数据')
-  const actions = ['data', 'danger', 'settings', 'settings.save', 'audit']
+  const actions = ['data', 'danger', 'settings', 'settings.save', 'audit', 'persona.distill', 'persona.adopt', 'persona.reject']
   const lack = actions.filter((a) => !new RegExp(`['"]${a}['"]`).test(index))
-  if (!lack.length) ok('action 白名单：data / danger / settings / settings.save / audit')
+  if (!lack.length) ok('action 白名单：data / danger / settings / settings.save / audit / persona.distill|adopt|reject')
   else bad(`action 白名单缺：${lack.join(', ')}`)
   if (/panelPost\('data'\)/.test(client) && /panelPost\('settings.save'/.test(client) && /panelPost\('danger'/.test(client)) ok('客户端只走 panelPost(action) 一个通道')
   else bad('客户端没用统一的 panelPost(action)')

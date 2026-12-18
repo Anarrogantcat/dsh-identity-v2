@@ -23,7 +23,7 @@ process.env.IDENTITY_V2_DATA = TMP
 const { handle, install, health } = await import('../core/mind.js')
 const { createFakeChannel } = await import('../channels/fake.js')
 const { registerChannel, resetAll, snapshot } = await import('../core/registry.js')
-const { loadConfig, ensureConfigFile, resetConfigCache } = await import('../core/infra/config.js')
+const { loadConfig, saveConfig, ensureConfigFile, resetConfigCache } = await import('../core/infra/config.js')
 const { audit, readAudit, purgeAudit, selfTest: auditSelfTest, setAuditEnabled, REGISTERED_EVENTS } =
   await import('../core/infra/audit.js')
 const { selfTest: redactSelfTest } = await import('../core/infra/redact.js')
@@ -114,6 +114,9 @@ export async function createHarness(opts = {}) {
     if (cfg.video) {
       cfg.video.serviceUrl = 'http://127.0.0.1:1'
     }
+    if (!cfg.persona) cfg.persona = {}
+    if (!cfg.persona.distill) cfg.persona.distill = {}
+    cfg.persona.distill.file = join(TMP, 'persona-learn.json')
   } catch {
     /* 隔离配置失败也要继续测 */
   }
@@ -128,6 +131,13 @@ export async function createHarness(opts = {}) {
   // 真机上默认是开的，DEFAULTS 里就是 true。
   if (cfg.scope) cfg.scope.enforce = false
   else cfg.scope = { enforce: false }
+  // 上面是改内存里的 cfg；面板动作会 loadConfig({force:true}) 重读盘，
+  // 所以把隔离配置一并落进临时 config.json，避免测试碰真实 persona-learn/Pictures。
+  try {
+    await saveConfig(structuredClone(cfg))
+  } catch {
+    /* 写不进去也继续 */
+  }
 
   const llm = opts.llm ?? createMockLlm()
   install({ llm })
@@ -7297,6 +7307,16 @@ async function stage50Test() {
   console.log('\n[阶段 50] 面板 UI：单 POST 入口、设置并入主面板、成长/情绪字段、密钥不落面')
   const P = await import('../index.js')
   const { readFile } = await import('node:fs/promises')
+  const cfgMod = await import('../core/infra/config.js')
+  await cfgMod.ensureConfigFile()
+  // 面板动作会 force 重读 config，先把测试隔离配置落进临时 config.json。
+  await cfgMod.saveConfig({
+    scope: { enforce: false },
+    draw: { outDir: join(TMP, 'draws'), serviceUrl: 'http://127.0.0.1:1', directorLocalUrl: '', directorLocalModel: '' },
+    llm: { local: { enabled: false, chatEnabled: false, drawEnabled: false, baseUrl: 'http://127.0.0.1:1/v1' } },
+    video: { serviceUrl: 'http://127.0.0.1:1' },
+    persona: { distill: { file: join(TMP, 'persona-learn.json') } },
+  })
 
   const mkRes = () => ({
     code: 0,
@@ -7412,6 +7432,103 @@ async function stage50Test() {
     await h(mkReq('POST', JSON.stringify({ action: 'audit', tail: 5 })), res)
     j = JSON.parse(res.body)
     all = line(j.ok === true && Array.isArray(j.data), 'B7 audit 能读', j.code ?? '') && all
+
+    // 人格蒸馏：面板要给明细、能采纳/拒绝、能触发一锅；不再只能去群里发指令。
+    const http = await import('node:http')
+    const pl = await import('../core/personaLearn.js')
+    const exp = await import('../core/experience.js')
+    let cfgNow = await cfgMod.loadConfig({ force: true })
+    await pl.savePersona(cfgNow, {
+      candidates: [
+        { id: 'cand-a', kind: 'principle', text: '测试候选甲', evidence: '原话证据甲' },
+        { id: 'cand-b', kind: 'taboo', text: '测试候选乙', evidence: '原话证据乙' },
+      ],
+      adopted: [],
+      history: [],
+      lastDistillAt: 0,
+    })
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'data' })), res)
+    j = JSON.parse(res.body)
+    const pItems = j.data?.learning?.persona?.items ?? []
+    all = line(
+      j.ok === true && pItems.length === 2 && pItems[0].text === '测试候选甲' && pItems[0].evidence === '原话证据甲',
+      'B8 persona 候选明细进面板（带 kind/原话证据）',
+      JSON.stringify(pItems),
+    ) && all
+
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'persona.adopt', id: 'cand-a' })), res)
+    j = JSON.parse(res.body)
+    cfgNow = await cfgMod.loadConfig({ force: true })
+    const pAfterAdopt = (await pl.loadPersona(cfgNow)).data
+    all = line(
+      j.ok === true && cfgNow.persona.adopted.includes('测试候选甲')
+        && !pAfterAdopt.candidates.some((c) => c.id === 'cand-a')
+        && pAfterAdopt.adopted.some((c) => c.text === '测试候选甲'),
+      'B9 面板采纳：写进人设 adopted、移出候选区',
+      JSON.stringify({ code: j.code, adopted: cfgNow.persona?.adopted, candidates: pAfterAdopt.candidates.map((c) => c.id) }),
+    ) && all
+
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'persona.reject', id: 'cand-b' })), res)
+    j = JSON.parse(res.body)
+    cfgNow = await cfgMod.loadConfig({ force: true })
+    const pAfterReject = (await pl.loadPersona(cfgNow)).data
+    all = line(
+      j.ok === true && !pAfterReject.candidates.some((c) => c.id === 'cand-b') && pAfterReject.adopted.length === 1,
+      'B10 面板拒绝：移出候选区、不写进 adopted',
+      JSON.stringify({ code: j.code }),
+    ) && all
+
+    res = mkRes()
+    await h(mkReq('POST', JSON.stringify({ action: 'persona.adopt', id: 'missing-candidate' })), res)
+    j = JSON.parse(res.body)
+    all = line(j.ok === false && j.code === 'not_found', 'B11 面板采纳不存在的候选：如实 not_found', JSON.stringify(j)) && all
+
+    // 面板按钮触发真实蒸馏：用本地假模型服务器，不碰真机 Ollama。
+    const nowIso = Date.now()
+    for (let i = 0; i < 12; i++) {
+      await exp.record({
+        scope: 'group:panel-distill',
+        who: 'u1',
+        name: '测试群友',
+        text: `面板蒸馏证据第${i + 1}句`,
+        at: nowIso - 12000 + i,
+      })
+    }
+    const payload = JSON.stringify({
+      candidates: [{ kind: 'catchphrase', text: '面板蒸出的口头禅', evidence: '面板蒸馏证据第1句' }],
+    })
+    const fakeModel = http.createServer((req, res2) => {
+      let raw = ''
+      req.on('data', (c) => { raw += c })
+      req.on('end', () => {
+        res2.writeHead(200, { 'content-type': 'application/json' })
+        res2.end(JSON.stringify({ choices: [{ message: { content: payload } }] }))
+      })
+    })
+    await new Promise((resolve) => fakeModel.listen(0, '127.0.0.1', resolve))
+    const fakePort = fakeModel.address().port
+    try {
+      await cfgMod.saveConfig({
+        llm: { local: { baseUrl: `http://127.0.0.1:${fakePort}/v1`, model: 'fake-panel-model' } },
+      })
+      res = mkRes()
+      await h(mkReq('POST', JSON.stringify({ action: 'persona.distill' })), res)
+      j = JSON.parse(res.body)
+      const pAfterDistill = (await pl.loadPersona(await cfgMod.loadConfig({ force: true }))).data
+      all = line(
+        j.ok === true && j.data?.added >= 1 && j.data?.lines >= 12
+          && pAfterDistill.candidates.some((c) => c.text === '面板蒸出的口头禅')
+          && pAfterDistill.lastDistillAt > 0,
+        'B12 面板蒸一锅：真实调本地模型、写回候选区并返回新增数',
+        JSON.stringify({ code: j.code, data: j.data, err: j.error, candidates: pAfterDistill.candidates.map((c) => c.text) }),
+      ) && all
+    } finally {
+      await new Promise((resolve) => fakeModel.close(resolve))
+      await cfgMod.saveConfig({ llm: { local: { baseUrl: 'http://127.0.0.1:1/v1', model: '' } } })
+    }
   }
 
   /* ---- C 危险操作（danger + op）与只读执行器缺失 ---- */
@@ -7449,6 +7566,13 @@ async function stage50Test() {
     all = line(/relation/.test(code) && /moodSeven/.test(code) && /persona/.test(code), 'D6 页面渲染关系/七情/人格字段（接 v7 结构）') && all
     all = line(/idn7-root/.test(code) && /--dsw-alias-/.test(code), 'D7 用宿主 token + demo 作用域（idn7-root）') && all
     all = line(/读不到|未配置|没接上/.test(code), 'D8 接口缺失有明确提示') && all
+    all = line(
+      /const silent = Boolean\(opts && opts\.silent === true\)/.test(code)
+        && /if \(silent\) setRefreshing\(true\)\s*else setPhase\('loading'\)/.test(code)
+        && /return load\(\{ silent: true \}\)/.test(code)
+        && /await onRefresh\?\.\(\)/.test(code),
+      'D9 采纳后静默刷新：不切回骨架屏、保留卡片状态',
+    ) && all
   }
 
   if (all) console.log('[汇总] 阶段 50 全部通过')

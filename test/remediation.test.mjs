@@ -506,3 +506,96 @@ test('她自己的第一人称回复进入 judgment；两难取舍与理由回�
     mind.install({ intent: old.intent, reply: old.reply, catchphrase: old.catchphrase })
   }
 })
+
+test('后台人格蒸馏不再用旧 data 覆盖刚写回的候选', async () => {
+  const dir = await freshRoot()
+  const http = await import('node:http')
+  const exp = await import('../core/experience.js')
+  const pl = await import('../core/personaLearn.js')
+  const personaFile = path.join(dir, 'persona-learn.json')
+  const now = Date.now()
+  for (let i = 0; i < 12; i++) {
+    await exp.record({ scope: 'group:bg-distill', who: 'u1', name: '测试群友', text: `背景蒸馏证据${i + 1}`, at: now - 10000 + i })
+  }
+  const payload = JSON.stringify({ candidates: [{ kind: 'preference', text: '背景蒸出的偏好', evidence: '背景蒸馏证据1' }] })
+  const srv = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message: { content: payload } }] }))
+    })
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  const cfg = {
+    persona: { distill: { enabled: true, file: personaFile, intervalMs: 0, minLines: 4 }, adopted: [] },
+    llm: { local: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'fake-bg' } },
+  }
+  try {
+    const r = await pl.maybeDistillBackground(cfg)
+    assert.equal(r.ok, true, JSON.stringify(r))
+    const after = (await pl.loadPersona(cfg)).data
+    assert.ok(after.candidates.some((c) => c.text === '背景蒸出的偏好'))
+    assert.ok(after.lastDistillAt > 0)
+  } finally {
+    await new Promise((r) => srv.close(r))
+  }
+})
+
+test('draw_image 工具产出的图进入最终回复 media，而不是只剩一句文字', async () => {
+  await freshRoot()
+  const reply = await import('../core/reply.js')
+  let calls = 0
+  const llm = {
+    name: 'fake-tool-draw',
+    async generate() {
+      calls += 1
+      if (calls === 1) {
+        return {
+          ok: true,
+          data: {
+            text: '',
+            reasoning: '先画出来再回话',
+            toolCalls: [{ id: 'draw-1', name: 'draw_image', arguments: JSON.stringify({ text: '水手服少女' }) }],
+          },
+        }
+      }
+      return { ok: true, data: { text: '画好了，深蓝水手服那版，回头再看一眼喜不喜欢。', reasoning: '' } }
+    },
+  }
+  const seen = []
+  const r = await reply.compose({
+    ev: { scope: 'group:tool-draw', text: '画个水手服少女', channel: 'qq', at: Date.now() },
+    cfg: {},
+    persona: '人设',
+    llm,
+    tools: [{ name: 'draw_image', description: '画', parameters: { type: 'object', properties: { text: { type: 'string' } } } }],
+    toolRunner: async (name, args) => {
+      seen.push([name, args])
+      return { ok: true, text: '画好了', media: [{ kind: 'image', path: 'D:/tmp/tool-draw.png' }] }
+    },
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(seen, [['draw_image', { text: '水手服少女' }]])
+  assert.match(r.text, /画好了/)
+  assert.deepEqual(r.media, [{ kind: 'image', path: 'D:/tmp/tool-draw.png' }])
+})
+
+test('runTool(draw_image) 把落盘路径带出 media，不带 Buffer', async () => {
+  await freshRoot()
+  const registry = await import('../core/registry.js')
+  const { runTool } = await import('../capability/abilities.js')
+  registry.registerCapability({
+    id: '画',
+    timeoutMs: 1000,
+    run: async () => ({ ok: true, data: { say: '画好了，瞧瞧。', saved: { path: 'D:/tmp/tool-draw-2.png' }, bytes: Buffer.from('png') } }),
+  })
+  try {
+    const r = await runTool('draw_image', { text: '猫' }, { ev: { scope: 'group:tool-draw', who: 'u1' }, cfg: {} })
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.media, [{ kind: 'image', path: 'D:/tmp/tool-draw-2.png' }])
+    assert.equal(r.bytes, undefined)
+  } finally {
+    registry.unregisterCapability('画')
+  }
+})

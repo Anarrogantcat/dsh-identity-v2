@@ -15,6 +15,8 @@
 import { dataPath, listDir, readJson, writeJsonNow } from './infra/store.js'
 import { createLocalTransport } from '../llm/index.js'
 import { audit } from './infra/audit.js'
+import { withFileLock } from './infra/writequeue.js'
+import { similarity } from './weights.js'
 
 /** 蒸馏数据文件（与画图蒸馏同根，D 盘） */
 export const DEFAULT_PERSONA_FILE = 'D:/AI/大肥鱼/状态/persona-learn.json'
@@ -33,10 +35,11 @@ export const KINDS = Object.freeze({
 })
 
 export const DISTILL_SYSTEM = `你在帮一个群聊里的 AI 鲸鱼娘整理「她自己该记住的说话习惯」。
-只从对话证据里提炼，不许编；每条都要能指回原话。
+只从对话证据里提炼【反复出现的】习惯/原则/雷区/偏好；不要记录一次性的剧情、临时反应、对某个人的一次性评价。
+每条都要能指回原话，不许编；evidence 必须是下方对话里逐字出现过的半句话（不要用括号概括，不要改写）。
 输出 JSON：{"candidates":[{"kind":"principle|catchphrase|taboo|preference","text":"……","evidence":"原话摘录"}]}
-要求：3-5 条；text 6-40 字，是规则或口癖，不是剧情总结；evidence 必须是对话里出现过的半句话。
-没有足够证据就返回 {"candidates":[]}。`
+要求：3-5 条；text 6-40 字，是完整、可复用的规则或口癖，不是剧情总结，也不要留半句/冒号结尾。
+不要重复已有候选，也不要换个说法重复；没有足够证据就返回 {"candidates":[]}。`
 
 /** 文件路径：cfg 可覆盖，默认 D 盘 */
 export function personaFilePath(cfg) {
@@ -46,6 +49,39 @@ export function personaFilePath(cfg) {
 
 export function emptyPersona() {
   return { version: 1, candidates: [], adopted: [], history: [], lastDistillAt: 0 }
+}
+
+const normKey = (s) => String(s ?? '').replace(/[\s，。！？、,.!?~～“”"':：;；()（）]/g, '').toLowerCase()
+const normEvidence = (s) => String(s ?? '').replace(/\s+/g, '').toLowerCase()
+
+/** 模型有时会交回空壳/半句话/自己概括的「原话」；候选宁缺毋滥。 */
+function badCandidate(c) {
+  const text = String(c?.text ?? '').trim()
+  const evidence = String(c?.evidence ?? '').trim()
+  if (/[:：]$/.test(text)) return true
+  // 「（好友私聊会说话）」这类整段括号摘要不是原话；真正的半句括号像（歪头）通常夹在原话里。
+  if (/^[（(][^（）()]{1,40}[）)]$/.test(evidence)) return true
+  return false
+}
+
+/** 清理候选区：坏候选/同证据的回声/近义重复只留最新一条，上限照旧。 */
+function dedupeCandidates(list, adopted = []) {
+  const textSeen = new Set(adopted.map((c) => normKey(c?.text)).filter(Boolean))
+  const evidenceSeen = new Set(adopted.map((c) => normEvidence(c?.evidence)).filter((k) => k.length >= 8))
+  const kept = []
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i]
+    if (badCandidate(c)) continue
+    const key = normKey(c.text)
+    if (!key || textSeen.has(key)) continue
+    const ev = normEvidence(c.evidence)
+    if (ev.length >= 8 && evidenceSeen.has(ev)) continue
+    if (kept.some((x) => similarity(x.text, c.text) >= 0.62)) continue
+    textSeen.add(key)
+    if (ev.length >= 8) evidenceSeen.add(ev)
+    kept.push(c)
+  }
+  return kept.reverse().slice(-MAX_CANDIDATES)
 }
 
 export function normalizePersona(raw) {
@@ -65,14 +101,15 @@ export function normalizePersona(raw) {
       createdAt: Number(c.createdAt) || Date.now(),
     }
   }
+  const adopted = arr(raw.adopted)
+    .map(clean)
+    .filter(Boolean)
+    .slice(-MAX_ADOPTED)
+    .map((c) => ({ ...c, adoptedAt: Number(c.adoptedAt) || 0 }))
   return {
     version: 1,
-    candidates: arr(raw.candidates).map(clean).filter(Boolean).slice(-MAX_CANDIDATES),
-    adopted: arr(raw.adopted)
-      .map(clean)
-      .filter(Boolean)
-      .slice(-MAX_ADOPTED)
-      .map((c) => ({ ...c, adoptedAt: Number(c.adoptedAt) || 0 })),
+    candidates: dedupeCandidates(arr(raw.candidates).map(clean).filter(Boolean), adopted),
+    adopted,
     history: arr(raw.history).slice(-40),
     lastDistillAt: Number(raw.lastDistillAt) || 0,
   }
@@ -164,14 +201,20 @@ export function parseCandidates(text) {
 
 /** 去重 + 过滤掉已经采纳/已在候选里的 → 新候选（带 id/createdAt） */
 export function mergeCandidates(state, incoming, at = Date.now()) {
-  const norm = (s) => String(s ?? '').replace(/[\s，。！？、,.!?~～]/g, '').toLowerCase()
-  const seen = new Set([...(state.adopted ?? []), ...(state.candidates ?? [])].map((c) => norm(c.text)))
+  const old = [...(state.candidates ?? []), ...(state.adopted ?? [])]
+  const seen = new Set(old.map((c) => normKey(c.text)).filter(Boolean))
+  const evidenceSeen = new Set(old.map((c) => normEvidence(c.evidence)).filter((k) => k.length >= 8))
   const fresh = []
   for (const c of incoming) {
-    const key = norm(c.text)
+    if (badCandidate(c)) continue
+    const key = normKey(c.text)
     if (!key || seen.has(key)) continue
-    if (fresh.some((f) => norm(f.text) === key)) continue
+    const ev = normEvidence(c.evidence)
+    if (ev.length >= 8 && evidenceSeen.has(ev)) continue
+    if (old.some((x) => similarity(x.text, c.text) >= 0.62)) continue
+    if (fresh.some((f) => normKey(f.text) === key || similarity(f.text, c.text) >= 0.62)) continue
     seen.add(key)
+    if (ev.length >= 8) evidenceSeen.add(ev)
     fresh.push({
       id: `c_${at.toString(36)}_${fresh.length}`,
       kind: c.kind,
@@ -180,8 +223,9 @@ export function mergeCandidates(state, incoming, at = Date.now()) {
       createdAt: at,
     })
   }
-  const candidates = [...(state.candidates ?? []), ...fresh].slice(-MAX_CANDIDATES)
-  return { fresh, candidates }
+  const candidates = dedupeCandidates([...(state.candidates ?? []), ...fresh], state.adopted ?? [])
+  const freshIds = new Set(fresh.map((c) => c.id))
+  return { fresh: fresh.filter((c) => candidates.some((x) => freshIds.has(x.id) && x.id === c.id)), candidates }
 }
 
 /** 采纳一条候选（返回要写进 config.persona.adopted 的文本；不改配置文件本身） */
@@ -215,6 +259,7 @@ export function rejectCandidate(state, id, at = Date.now()) {
  * 只写「候选区」，不碰 persona.base / adopted。
  */
 export async function distillPersona({ cfg, now = Date.now() } = {}) {
+  return withFileLock(personaFilePath(cfg), async () => {
   const t0 = Date.now()
   const { file, data } = await loadPersona(cfg)
   const ev = await collectEvidence({ cfg })
@@ -223,11 +268,18 @@ export async function distillPersona({ cfg, now = Date.now() } = {}) {
   }
   const transport = createLocalTransport({ cfg })
   const model = cfg?.llm?.local?.model ?? ''
+  const existing = [...(data.adopted ?? []), ...(data.candidates ?? [])]
+    .map((c) => `${KINDS[c.kind] ?? c.kind}：${c.text}`)
+    .slice(-30)
   const res = await transport.chat({
     model,
     messages: [
       { role: 'system', content: DISTILL_SYSTEM },
-      { role: 'user', content: `下面是最近的群聊/私聊记录（冒号前是说话人）：\n${ev.lines.join('\n')}\n\n只输出 JSON。` },
+      {
+        role: 'user',
+        content: `下面是最近的群聊/私聊记录（冒号前是说话人）：\n${ev.lines.join('\n')}\n\n`
+          + `已有候选/已采纳（不要重复或换句话重复）：\n${existing.length ? existing.join('\n') : '（无）'}\n\n只输出 JSON。`,
+      },
     ],
     temperature: 0.5,
     maxTokens: 900,
@@ -258,13 +310,16 @@ export async function distillPersona({ cfg, now = Date.now() } = {}) {
     added: merged.fresh.length,
     candidates: merged.fresh,
     total: merged.candidates.length,
+    lines: ev.lines.length,
     ms: Date.now() - t0,
     saved: saved.ok,
   }
+  })
 }
 
 /** 采纳候选并把文字写进 config.persona.adopted（需要传 saveConfig） */
 export async function adoptAndPersist({ cfg, id, id2, saveConfig }) {
+  return withFileLock(personaFilePath(cfg), async () => {
   const { file, data } = await loadPersona(cfg)
   const r = adoptCandidate(data, id)
   if (!r.ok) return r
@@ -274,16 +329,19 @@ export async function adoptAndPersist({ cfg, id, id2, saveConfig }) {
   const wrote = await saveConfig({ persona: { adopted: nextAdopted } })
   await audit('persona.adopt', { ok: Boolean(wrote?.ok), id, kind: r.adopted.kind, file })
   return { ok: Boolean(wrote?.ok), adopted: r.adopted, file, saved: saved.ok, wrote }
+  })
 }
 
 /** 拒绝候选（只改候选区） */
 export async function rejectAndPersist({ cfg, id }) {
+  return withFileLock(personaFilePath(cfg), async () => {
   const { file, data } = await loadPersona(cfg)
   const r = rejectCandidate(data, id)
   if (!r.ok) return r
   const saved = await savePersona(cfg, r.state)
   await audit('persona.reject', { ok: true, id, file })
   return { ok: true, rejected: r.rejected, file, saved: saved.ok }
+  })
 }
 
 /** 采纳清单文案（给人看/给 system 拼） */
@@ -357,7 +415,8 @@ export function selfTest() {
   }
   // 8) 上限：候选超过 MAX 只留最新
   {
-    const many = Array.from({ length: 40 }, (_, i) => ({ kind: 'preference', text: `偏好编号${i}` }))
+    // 每条主题字不同，避免被「近义去重」折叠，专门验证上限本身。
+    const many = Array.from({ length: 40 }, (_, i) => ({ kind: 'preference', text: `喜欢星${String.fromCharCode(0x4e00 + i)}` }))
     const st = normalizePersona({ candidates: many.map((m, i) => ({ ...m, id: `k${i}` })) })
     c('候选上限 24', st.candidates.length === MAX_CANDIDATES, String(st.candidates.length))
   }
@@ -411,10 +470,11 @@ export async function maybeDistillBackground(cfg = {}) {
       return r
     }
     const fresh = Array.isArray(r.candidates) ? r.candidates : []
-    const next = normalizePersona(data)
-    await savePersona(cfg, next)
-    audit('persona.distill', { ok: true, added: r.added ?? fresh.length, total: r.total ?? next.candidates.length, phase: 'background' })
-    return { ok: true, data: { added: r.added ?? fresh.length, candidates: next.candidates.length } }
+    // distillPersona 已经写回候选区；这里绝不能再拿调用前的 data 覆盖，
+    // 否则刚蒸出的候选和 lastDistillAt 会被旧快照冲掉（2026-12-15 发现）。
+    const total = Number.isFinite(Number(r.total)) ? Number(r.total) : fresh.length
+    audit('persona.distill', { ok: true, added: r.added ?? fresh.length, total, phase: 'background' })
+    return { ok: true, data: { added: r.added ?? fresh.length, candidates: total } }
   } catch (err) {
     audit('persona.distill', { ok: false, code: 'error', message: String(err?.message ?? err).slice(0, 160) })
     return { ok: false, code: 'error' }

@@ -99,3 +99,24 @@ test('解析与去重（坏 JSON / 重复不给过）', () => {
   const ad = adoptCandidate(st, 'nope')
   assert.equal(ad.ok, false)
 })
+
+test('候选区清理：括号假原话、半句、同证据回声和近义重复不占位', () => {
+  const st = normalizePersona({
+    candidates: [
+      { id: 'bad-ev', kind: 'preference', text: '好友私聊时会说话', evidence: '（好友私聊会说话）' },
+      { id: 'bad-tail', kind: 'catchphrase', text: '叫我大肥鱼，我就来一句：', evidence: '喊我大肥鱼，我就来一句：省三十块，那顿得请他喝汤啊' },
+      { id: 'old-same', kind: 'catchphrase', text: '被叫大肥鱼就回一句：省三十块', evidence: '喊我大肥鱼，我就来一句：省三十块，那顿得请他喝汤啊' },
+      { id: 'new-same', kind: 'catchphrase', text: '被昵称为“大肥鱼”时有固定回应', evidence: '喊我大肥鱼，我就来一句：省三十块，那顿得请他喝汤啊' },
+      { id: 'near-1', kind: 'preference', text: '喜欢短句', evidence: '嗯' },
+      { id: 'near-2', kind: 'preference', text: '喜欢短句啊', evidence: '好' },
+    ],
+  })
+  assert.deepEqual(st.candidates.map((c) => c.id), ['new-same', 'near-2'])
+
+  const m = mergeCandidates(st, [
+    { kind: 'preference', text: '爱看小说', evidence: '我在看这本小说' },
+    { kind: 'preference', text: '爱吃辣', evidence: '（好友私聊会说话）' },
+  ])
+  assert.deepEqual(m.fresh.map((c) => c.text), ['爱看小说'])
+  assert.equal(m.candidates.some((c) => c.text === '爱吃辣'), false)
+})

@@ -354,6 +354,16 @@ export async function bootstrap(opts = {}) {
       }
     }
 
+    // 画图历史在磁盘上留了「用户原话」；启动时把 6 小时内的最近一张回填到内存，
+    // 这样重启后「重来一张，这张人体构造有点不行」仍能接上上一版。
+    try {
+      const { hydrateRecentDraws } = await import('./drawHistory.js')
+      const hydrated = await hydrateRecentDraws()
+      if (hydrated?.ok) started.push(`draw-history:${hydrated.count}`)
+    } catch (err) {
+      logger.warn?.('[boot] 画图历史回填失败', String(err?.message ?? err))
+    }
+
     if (typeof sched.startScheduler === 'function') {
       await sched.startScheduler({ cfg })
       started.push('scheduler:running')

@@ -19,6 +19,7 @@ import { loadConfig } from './infra/config.js'
 import { dataPath } from './infra/store.js'
 import { readFile } from 'node:fs/promises'
 import * as thinking from './thinking.js'
+import { normalizePersona } from './personaLearn.js'
 
 /** 关系好不好，用词不用分（G42：面板也不报数字） */
 function relationWord(score) {
@@ -241,6 +242,9 @@ export async function dashboardSummary(opts = {}) {
   const ownTraits = Array.isArray(tr?.data?.items)
     ? tr.data.items.filter((x) => x?.status === 'primary' && !x?.aboutWho).map((x) => x.topic)
     : null
+  const judgmentTraits = Array.isArray(tr?.data?.items)
+    ? tr.data.items.filter((x) => x?.type === 'judgment')
+    : []
   const layers = {
     order: ['you', 'alive', 'others', 'herMind'],
     you: {
@@ -281,6 +285,13 @@ export async function dashboardSummary(opts = {}) {
             behaviors: Array.isArray(valuesRes.data.behaviors) ? valuesRes.data.behaviors.length : 0,
             choices: Array.isArray(valuesRes.data.choices) ? valuesRes.data.choices.length : 0,
             tendency: tendencyRes?.data ?? null,
+            // 「自己的判断」必须是 traits 里她第一人称说出的判断，不能拿回话日志凑数。
+            judgments: judgmentTraits.length,
+            judgmentItems: judgmentTraits.slice(-3).reverse().map((x) => ({
+              topic: String(x.topic ?? '').slice(0, 40),
+              text: String(x.judgment ?? '').slice(0, 80),
+              status: x.status ?? null,
+            })),
           }
         : null,
     },
@@ -447,11 +458,19 @@ async function learningCard({ cfg }) {
     }
   }
   const drawFile = String(cfg?.draw?.learnFile ?? '').trim() || 'D:/AI/大肥鱼/状态/draw-learn.json'
-  const personaFile = 'D:/AI/大肥鱼/状态/persona-learn.json'
+  const personaFile = String(cfg?.persona?.distill?.file ?? '').trim() || 'D:/AI/大肥鱼/状态/persona-learn.json'
   const d = await readJson(drawFile)
-  const p = await readJson(personaFile)
+  const rawP = await readJson(personaFile)
+  // 走同一份 normalize：面板看到的候选与指令看到的一致（坏候选/回声已清掉）。
+  const p = rawP ? normalizePersona(rawP) : null
   const cnt = (a) => (Array.isArray(a) ? a.length : 0)
   const ts = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0)
+  const cleanCandidate = (c) => ({
+    id: String(c?.id ?? '').slice(0, 40),
+    kind: String(c?.kind ?? '').slice(0, 20),
+    text: String(c?.text ?? '').slice(0, 60),
+    evidence: String(c?.evidence ?? '').slice(0, 80),
+  })
   return {
     draw: {
       file: drawFile,
@@ -470,6 +489,14 @@ async function learningCard({ cfg }) {
       candidates: cnt(p?.candidates),
       adopted: cnt(p?.adopted),
       lastDistillAt: ts(p?.lastDistillAt),
+      // 面板要能直接采纳/拒绝，不能只知道条数；仍是只读快照，写动作走 POST action。
+      items: (Array.isArray(p?.candidates) ? p.candidates : []).map((c, index) => ({
+        ...cleanCandidate(c),
+        createdAt: ts(c?.createdAt),
+        // 指令 #人设 采纳 N 用的是存储顺序；面板展示可按时间排序，但编号仍要用它。
+        index,
+      })),
+      adoptedItems: (Array.isArray(p?.adopted) ? p.adopted : []).slice(-5).map(cleanCandidate),
     },
     ok: true,
   }
@@ -709,4 +736,3 @@ export function selfTest() {
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
-

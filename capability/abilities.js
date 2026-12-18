@@ -415,12 +415,47 @@ async function runToolInner(name, args, ctx = {}) {
     const mb = (Number(d.bytes || 0) / 1048576).toFixed(1)
     const cost = Math.round(Number(d.ms || 0) / 1000)
     const kind = d.mode === 'i2v' ? '图生视频' : '文生视频'
-    return { ok: true, text: `${kind}好了：${d.path}（${d.seconds ?? '?'} 秒 / ${d.width ?? '?'}×${d.height ?? '?'} / ${mb} MB / 用时 ${cost} 秒）` }
+    const path = String(d.path ?? '').trim()
+    return {
+      ok: true,
+      text: `${kind}好了：${path}（${d.seconds ?? '?'} 秒 / ${d.width ?? '?'}×${d.height ?? '?'} / ${mb} MB / 用时 ${cost} 秒）`,
+      ...(path ? { media: [{ kind: 'video', path }] } : {}),
+    }
   }
 
-  const r = await registry.runCapability(spec.cap, { params: spec.toParams(args) }, ctx)
+  const ev = ctx?.ev
+  const scene = ev?.scene
+  const r = await registry.runCapability(spec.cap, {
+    params: {
+      ...spec.toParams(args),
+      ...(ev ? {
+        ev,
+        scene,
+        scope: ev.scope,
+        userKey: ev.who,
+        groupKey: scene === 'group' ? String(ev.scope ?? '').replace(/^group:/, '') : '',
+      } : {}),
+      // 工具出图也走同一条历史/重画链路；source 只用于审计里区分来自指令还是模型工具。
+      source: 'tool',
+    },
+  }, ctx)
   if (r?.ok) {
-    const say = r.data?.say ?? r.data?.text ?? ''
+    const d = r.data ?? {}
+    const say = d.say ?? d.text ?? ''
+    // 工具结果不只回模型一句文字：能力层产出的媒体要原样带出，
+    // 由 reply.js 的工具循环累计到最终 Reply.media，再交给 sendOut。
+    // 图片/视频只带落盘路径，不带 Buffer/base64（避免被 JSON.stringify 塞回模型上下文）。
+    if (spec.cap === '画') {
+      const saved = String(d.saved?.path ?? '').trim()
+      return {
+        ok: true,
+        text: String(say || '画好了'),
+        ...(saved ? { media: [{ kind: 'image', path: saved }] } : {}),
+      }
+    }
+    if (spec.cap === '语音' && d.voice) {
+      return { ok: true, text: String(say || '语音准备好了'), voice: String(d.voice) }
+    }
     return { ok: true, text: String(say || '好了') }
   }
   return { ok: false, error: String(r?.error ?? r?.code ?? '执行失败') }

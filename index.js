@@ -221,6 +221,8 @@ export function mountRoutes(ctx, opts = {}) {
   const mount = (path, handler) => pending.push({ path, handler })
   const getSummary = opts.getSummary ?? dashboardSummary
   const getDanger = opts.getDanger ?? null
+  // 面板手动蒸馏可能跑很久（本机模型最多 3 分钟），同一时间只跑一锅。
+  let personaDistillBusy = false
 
   /** 每一路的真实结果，出问题靠它定位 */
   const attempts = []
@@ -307,7 +309,7 @@ export function mountRoutes(ctx, opts = {}) {
     /**
      * 面板唯一入口：POST + {action, ...}
      *
-     * action 白名单：data / danger / settings / settings.save / audit。
+     * action 白名单：data / danger / settings / settings.save / audit / skills* / presence.* / persona.*。
      * 未登记的 action 一律 not_registered —— 不猜、不静默成功。
      */
     mount(PANEL_PATH, async (req, res) => {
@@ -353,6 +355,79 @@ export function mountRoutes(ctx, opts = {}) {
             sendJson(res, 200, { ok: true, data: { ...r, line: presenceLine(cfg) } })
           } catch (err) {
             sendJson(res, 200, { ok: false, code: 'presence_failed', error: `像人开关没办成：${err?.message ?? err}` })
+          }
+          return
+        }
+        if (action === 'persona.distill') {
+          if (personaDistillBusy) {
+            sendJson(res, 200, { ok: false, code: 'busy', error: '已经有一锅在蒸了，稍等一下再看候选。' })
+            return
+          }
+          personaDistillBusy = true
+          try {
+            const cfg = await loadConfig({ force: true })
+            const pl = await import('./core/personaLearn.js')
+            const r = await pl.distillPersona({ cfg })
+            if (!r.ok) {
+              sendJson(res, 200, {
+                ok: false,
+                code: r.code ?? 'distill_failed',
+                error: r.reason || r.code || '蒸馏没成',
+              })
+              return
+            }
+            const after = await pl.loadPersona(cfg)
+            sendJson(res, 200, {
+              ok: true,
+              data: {
+                added: r.added ?? 0,
+                total: r.total ?? after.data.candidates.length,
+                lines: r.lines ?? 0,
+                ms: r.ms ?? 0,
+                lastDistillAt: after.data.lastDistillAt,
+              },
+            })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, code: 'error', error: `蒸馏失败：${err?.message ?? err}` })
+          } finally {
+            personaDistillBusy = false
+          }
+          return
+        }
+        if (action === 'persona.adopt' || action === 'persona.reject') {
+          const id = String(body?.id ?? '').trim().slice(0, 40)
+          if (!id) {
+            sendJson(res, 200, { ok: false, code: 'bad_request', error: '缺少候选 id' })
+            return
+          }
+          try {
+            const cfg = await loadConfig({ force: true })
+            const pl = await import('./core/personaLearn.js')
+            if (action === 'persona.adopt') {
+              const r = await pl.adoptAndPersist({ cfg, id, saveConfig })
+              if (!r.ok) {
+                sendJson(res, 200, {
+                  ok: false,
+                  code: r.code ?? 'not_saved',
+                  error: r.code === 'not_found' ? '这条候选已经不在候选区了，刷新再看' : (r.error ?? r.code ?? '没存进人设'),
+                })
+                return
+              }
+              sendJson(res, 200, { ok: true, data: { adopted: r.adopted } })
+            } else {
+              const r = await pl.rejectAndPersist({ cfg, id })
+              if (!r.ok) {
+                sendJson(res, 200, {
+                  ok: false,
+                  code: r.code ?? 'not_saved',
+                  error: r.code === 'not_found' ? '这条候选已经不在候选区了，刷新再看' : (r.error ?? r.code ?? '没删掉'),
+                })
+                return
+              }
+              sendJson(res, 200, { ok: true, data: { rejected: r.rejected } })
+            }
+          } catch (err) {
+            sendJson(res, 200, { ok: false, code: 'error', error: `候选操作失败：${err?.message ?? err}` })
           }
           return
         }

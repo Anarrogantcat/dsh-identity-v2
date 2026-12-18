@@ -61,6 +61,9 @@ export const DEFAULTS = Object.freeze({
     // 要按场景分档就去 effort.js 的 SCENE_EFFORT。
     maxTokens: 1200,
     timeoutMs: 15000,
+    // 自动压缩的上下文预算（token）。旧配置没有这个键时按默认值走：
+    // 历史/工具结果超过了就按预算裁旧留新，尽量保住最近对话和人格底线。
+    contextWindow: 32000,
   },
   mood: {
     // 七情半衰（小时）：正面留得短，负面留得长
@@ -262,6 +265,10 @@ export const DEFAULTS = Object.freeze({
   // 生图
   draw: {
     enabled: true,
+    // 出图触发方式：command = 只认显式 #画/#图生图/#参考图/#改图/#姿势/#深度 等指令；
+    // auto = 旧行为，自然语言（画/重画/编辑）、模型 draw_image 工具、主动自画全部放行。
+    // 默认 command：聊天里的「画/改/重画」不再误触发；需要旧体验的宿主可显式设成 auto。
+    mode: 'command',
     // 私聊里画不画。私聊是一对一，刷屏风险低，单独开关
     dmEnabled: true,
     // ComfyUI 地址

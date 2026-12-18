@@ -6,7 +6,7 @@
   :root{
     --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
     --line:#1e2a3c; --line2:#26344a;
-    --ink:#eaf1fb; --ink2:#b7c5d8; --ink3:#8496ad;
+    --ink:#edf4ff; --ink2:#b9c9dd; --ink3:#8799b1;
     --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
     --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
   }
@@ -15,37 +15,43 @@
     width:900px;background:
       radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
       radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      radial-gradient(circle at 1px 1px, rgba(151,187,231,.055) 1px, transparent 0) 0 0/22px 22px,
       var(--bg);
     color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-    padding:26px 24px 20px;font-size:13.2px;line-height:1.6;
+    padding:28px 26px 22px;font-size:13.2px;line-height:1.6;
   }
-  header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
-  .title{font-size:24px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:9px}
-  .sub{margin-top:5px;color:var(--ink3);font-size:12px}
+  header{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:20px;padding-bottom:14px}
+  header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:linear-gradient(90deg,rgba(95,211,232,.34),rgba(176,150,255,.17),transparent)}
+  .title{font-size:25px;font-weight:800;letter-spacing:.3px;display:flex;align-items:center;gap:9px;color:#f4f9ff;text-shadow:0 2px 24px rgba(95,211,232,.18)}
+  .sub{margin-top:6px;color:var(--ink3);font-size:12px}
   .sub b{color:var(--ink2);font-weight:600}
-  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
-  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:#111a26;white-space:nowrap}
-  .chip.hot{border-color:rgba(95,211,232,.5);color:#bfeffa;background:rgba(95,211,232,.10)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:rgba(17,26,38,.88);white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.55);color:#c7f2fb;background:rgba(95,211,232,.11);box-shadow:0 0 0 1px rgba(95,211,232,.06) inset}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:13px;align-items:start}
   .full{grid-column:1 / -1}
-  .card{background:linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);border:1px solid var(--line);border-radius:15px;padding:15px 16px 12px;position:relative;overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 8px 22px -18px rgba(0,0,0,.9)}
-  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:15px 0 0 15px;background:var(--acc,var(--line2));opacity:.85}
+  .card{position:relative;overflow:hidden;border:1px solid rgba(71,96,130,.72);border-radius:16px;padding:16px 18px 13px;
+    background:
+      radial-gradient(260px 130px at 102% -16%, color-mix(in srgb, var(--acc,var(--cyan)) 12%, transparent), transparent 65%),
+      linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 12px 28px -22px rgba(0,0,0,.95)}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:16px 0 0 16px;background:var(--acc,var(--line2));opacity:.9}
   .h{display:flex;align-items:center;gap:9px;margin-bottom:10px}
-  .idx{font-family:var(--mono);font-size:11px;font-weight:700;color:#0b0f17;background:var(--acc,var(--cyan));width:19px;height:19px;border-radius:6px;display:grid;place-items:center}
-  .h .t{font-size:14px;font-weight:700;color:var(--ink)}
-  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px}
-  .row{display:grid;grid-template-columns:118px 1fr;gap:10px;padding:5.5px 0;border-top:1px dashed rgba(38,52,74,.5)}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:800;color:#0b0f17;background:var(--acc,var(--cyan));width:20px;height:20px;border-radius:6px;display:grid;place-items:center;box-shadow:0 3px 10px -6px var(--acc,var(--cyan))}
+  .h .t{font-size:14.5px;font-weight:750;color:var(--ink);letter-spacing:.01em}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;background:rgba(9,17,28,.35)}
+  .row{display:grid;grid-template-columns:118px 1fr;gap:11px;padding:6px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
   .two > div{min-width:0}
-  .two > div + div{border-left:1px solid #ffffff14;padding-left:20px}
+  .two > div + div{border-left:1px solid #ffffff14;padding-left:22px}
   .two .row{grid-template-columns:100px 1fr}
   .row:first-of-type{border-top:0}
-  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:600;line-height:1.45;word-break:break-word}
-  .v{color:var(--ink2);font-size:12.3px}
-  .v b{color:var(--ink);font-weight:600}
+  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:650;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12.3px;line-height:1.62}
+  .v b{color:var(--ink);font-weight:650}
   .v em{color:var(--amber);font-style:normal}
-  .v code{font-family:var(--mono);font-size:11px;color:#cfe6ff;background:#0c1420;border:1px solid var(--line);border-radius:5px;padding:0 4px}
-  footer{margin-top:16px;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:space-between;color:var(--ink3);font-size:11px}
+  .v code{font-family:var(--mono);font-size:11px;color:#d6eaff;background:#0b1421;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:18px;padding-top:11px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;color:var(--ink3);font-size:11px}
   footer b{color:var(--ink2);font-weight:600}
 </style>
 </head>

@@ -5,23 +5,26 @@
  * 都要读它，而 mind 和 commands 互相依赖会成环。放这里两边都能 import，
  * 又不违反「core 不静态依赖 capability」那条规矩。
  *
- * 只记内存：进程重启就丢。故意的——重画的语义是「刚才那张」，
- * 隔天再"重画"本来就该让用户重说；也避免把提示词落盘变成隐私问题。
+ * 最近请求仍只记内存（6 小时内有效）；重启后由 core/drawHistory.js 用持久历史里的
+ * 「用户原话」回填，所以重画/纠错跨重启仍认得上一张。完整提示词留底在 draw-history.json，
+ * 按 scope 隔离。
  */
 const TTL_MS = 6 * 60 * 60 * 1000
 const MAX = 64
 
-/** 「重画 / 再来一张」这类说法（整句匹配，避免把「再画个猫」当重画）。 */
+/** 「重画 / 再来一张」这类说法。命令后必须有标点/空白/结尾，避免把「再画一张猫娘」当重画。 */
 export const REDRAW_RE =
-  /^(?:帮我|给我|再)?\s*(再画一次|再画一张|再来一张|再来一版|重画一张|重画|重来一张|换一版|重画吧)\s*[。！!.\s]*$/
+  /(?:帮我|给我)?\s*(再画一次|再画一张|再来一张|再来一版|重画一张|重来一张|重来一版|重画吧|重画|换一版)(?=$|[，,。！!？?\s])/
 
-/** @type {Map<string, {text:string, target:string, at:number}>} */
+const CORRECTION_HINT_RE = /(这|那|有点|不行|不对|不好|错|改|换|修|太|颜色|人体|姿势|脸|手|细节|背景|重新|怪|别扭|崩|歪|不像|别|腰|腿|眼|头发|衣服|画风)/
+
+/** @type {Map<string, {text:string, target:string, branch:string, at:number}>} */
 const recent = new Map()
 
 /**
  * 记一条最近画图请求。
  * @param {string} scope 会话（group:xxx / dm:xxx）
- * @param {{text:string, target?:string}} spec 用户原话 + 画风目标
+ * @param {{text:string, target?:string, branch?:string, at?:number}} spec 用户原话 + 画风目标 + 出图分支
  */
 export function rememberDraw(scope, spec) {
   const key = String(scope ?? '')
@@ -31,7 +34,12 @@ export function rememberDraw(scope, spec) {
     const oldest = recent.keys().next().value
     if (oldest !== undefined) recent.delete(oldest)
   }
-  recent.set(key, { text, target: String(spec?.target ?? 'none'), at: Date.now() })
+  recent.set(key, {
+    text,
+    target: String(spec?.target ?? 'none'),
+    branch: String(spec?.branch ?? ''),
+    at: Number(spec?.at) || Date.now(),
+  })
 }
 
 /**
@@ -65,9 +73,21 @@ export function clearDraws(scope) {
   return recent.delete(key) ? 1 : 0
 }
 
+function parseRedraw(text) {
+  const raw = String(text ?? '').trim()
+  const m = raw.match(REDRAW_RE)
+  if (!m) return null
+  const before = raw.slice(0, m.index).replace(/[，,。！!？?\s]+$/g, '').trim()
+  const after = raw.slice(m.index + m[0].length).replace(/^[，,。！!？?\s]+/g, '').trim()
+  const correction = [before, after].filter(Boolean).join('，')
+  // 整句只有「重画」= 纯重画；带修正描述才接受（如「重来一张，这张人体构造有点不行」）。
+  if (correction && !CORRECTION_HINT_RE.test(correction)) return null
+  return { command: m[1], correction }
+}
+
 /** 只是问「是不是重画说法」 */
 export function isRedrawAsk(text) {
-  return REDRAW_RE.test(String(text ?? '').trim())
+  return Boolean(parseRedraw(text))
 }
 
 /**
@@ -77,8 +97,12 @@ export function isRedrawAsk(text) {
  * @param {number} [now]
  */
 export function redrawSpec(scope, text, now = Date.now()) {
-  if (!REDRAW_RE.test(String(text ?? '').trim())) return null
-  return recallDraw(scope, now)
+  const parsed = parseRedraw(text)
+  if (!parsed) return null
+  const last = recallDraw(scope, now)
+  if (!last) return null
+  const textOut = parsed.correction ? `${last.text}。修改要求：${parsed.correction}` : last.text
+  return { ...last, text: textOut, correction: parsed.correction, command: parsed.command }
 }
 
 export function selfTest() {
@@ -99,7 +123,12 @@ export function selfTest() {
   c('「重画一张」取到上一张', redrawSpec('g4', '重画一张')?.text === '2K 画一只白猫')
   c('「再来一张」也认', redrawSpec('g4', '再来一张')?.text === '2K 画一只白猫')
   c('「再画个猫」不是重画', redrawSpec('g4', '再画个猫') === null)
+  c('「再画一张猫娘」不是重画', redrawSpec('g4', '再画一张猫娘') === null)
   c('没画过时重画给 null', redrawSpec('g5', '重画一张') === null)
+  const fix = redrawSpec('g4', '重来一张，这张人体构造有点不行')
+  c('带纠正的重画保留原请求并追加修改', fix?.text?.includes('2K 画一只白猫') && fix?.text?.includes('人体构造') && fix?.correction?.includes('人体构造'), JSON.stringify(fix))
+  rememberDraw('g6', { text: '旧请求', at: Date.now() - 7 * 3600 * 1000 })
+  c('过期（6 小时）后重画给 null', redrawSpec('g6', '重画一张') === null)
 
   return { ok: cases.every((x) => x.pass), cases, count: cases.length }
 }

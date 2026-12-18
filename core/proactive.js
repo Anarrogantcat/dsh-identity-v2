@@ -12,6 +12,7 @@
 import { loadConfig } from './infra/config.js'
 import { audit } from './infra/audit.js'
 import { capsOf } from './outbound.js'
+import { isCommandOnlyDraw, effectiveAllowedTools } from './drawMode.js'
 
 /** scope -> { lastEventAt, lastFireAt } */
 const state = new Map()
@@ -75,11 +76,12 @@ export function inNight(now = Date.now(), start = 23, end = 7) {
 /** 夜间配额还够不够 + 群最近还活着（12 小时内有人说过话）。 */
 export function nightDrawWanted({ cfg = {}, st = null, now = Date.now() } = {}) {
   const k = knobs(cfg)
+  if (isCommandOnlyDraw(cfg)) return { ok: false, reason: 'command-only' }
   if (!k.nightEnabled) return { ok: false, reason: 'night-off' }
   if (k.nightCount <= 0) return { ok: false, reason: 'night-count-0' }
   if (!inNight(now, k.nightStart, k.nightEnd)) return { ok: false, reason: 'not-night' }
   if (cfg.draw?.enabled === false) return { ok: false, reason: 'draw-off' }
-  const tools = Array.isArray(cfg.llm?.allowedTools) ? cfg.llm.allowedTools : []
+  const tools = effectiveAllowedTools(cfg)
   if (!tools.includes('draw_image')) return { ok: false, reason: 'no-draw-tool' }
   const last = Number(st?.lastEventAt) || 0
   if (!last || now - last > 12 * 60 * 60 * 1000) return { ok: false, reason: 'group-cold' }
@@ -122,12 +124,13 @@ export function noteDrawn(scope, at = Date.now()) {
  */
 export function selfDrawWanted({ cfg = {}, st = null, now = Date.now(), rng = Math.random } = {}) {
   const k = knobs(cfg)
+  if (isCommandOnlyDraw(cfg)) return { ok: false, reason: 'command-only' }
   if (!k.enabled) return { ok: false, reason: 'proactive-off' }
   // 夜间批量：不看概率、不看画图配额上限（它有自己的 nightCount），到点就画
   const night = nightDrawWanted({ cfg, st, now })
   if (night.ok) return night
   if (cfg.draw?.enabled === false) return { ok: false, reason: 'draw-off' }
-  const tools = Array.isArray(cfg.llm?.allowedTools) ? cfg.llm.allowedTools : []
+  const tools = effectiveAllowedTools(cfg)
   if (!tools.includes('draw_image')) return { ok: false, reason: 'no-draw-tool' }
   if (drawnToday(st, now) >= k.drawMaxPerDay) return { ok: false, reason: 'daily-quota' }
   if (k.drawChance <= 0 || rng() >= k.drawChance) return { ok: false, reason: 'not-lucky' }
