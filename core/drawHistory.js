@@ -38,9 +38,10 @@ function cleanItem(raw) {
     at: Number(raw.at) || 0,
     scope: text(raw.scope, 160) || 'global',
     scene: text(raw.scene, 20),
-    request: text(raw.request, 2000),
-    prompt: text(raw.prompt, 2400),
-    negative: text(raw.negative, 1200),
+    // 长/详细提示词不截断（仅防御异常大的脏数据）；历史详情与重画要能完整取回。
+    request: text(raw.request, 50000),
+    prompt: text(raw.prompt, 50000),
+    negative: text(raw.negative, 8000),
     seed: raw.seed == null ? null : Number(raw.seed),
     path: text(raw.path, 600),
     branch: text(raw.branch, 40),

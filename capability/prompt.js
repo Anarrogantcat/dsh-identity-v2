@@ -395,7 +395,8 @@ export function compose(input = {}) {
   const merged = [...uniq(head), ...uniq(quality), ...uniq(styleWords), ...uniq(triggers), ...uniq(guardWords), ...uniq(posGuards), ...uniq(matGuards)]
 
   const trimmed = trimByBudget(merged, {
-    maxTokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
+    // 详细/长提示词（或调用方明确要求保留）绝不按 token 预算裁剪。
+    maxTokens: input.preserveAll ? Number.MAX_SAFE_INTEGER : (input.maxTokens ?? DEFAULT_MAX_TOKENS),
     // 用户原话至少有前几段不许裁
     keepFirst: input.keepFirst ?? Math.min(main.length, 3),
   })
@@ -658,4 +659,3 @@ export function selfTest() {
 
   return { ok: cases.every((c) => c.pass), cases, count: cases.length }
 }
-

@@ -1397,8 +1397,10 @@ async function drawOnce(input = {}) {
     faceVary: shortPrompt && !sceneMode.on && !ambient.on && (PERSON_RE.test(text) || char.data.subject === 'her'),
     // 触发词已经在 char.data.prompt 里按正确位置放好了，这里不再重复塞
     triggers: [],
-    negative: [...(d.negative ?? []), ...(shortPrompt ? [...(cin.on ? cin.negative : []), ...singleSubjectNegative, ...ambient.negative, ...skill.negative] : [])],
+    // 所有引擎默认/自动负向都取消；只保留用户在设置里显式填的默认负向。
+    negative: Array.isArray(d.negative) ? [...d.negative] : (d.negative ? [d.negative] : []),
     maxTokens: Number(d.maxTokens) || undefined,
+    preserveAll: !shortPrompt,
     // 姿势写作规则（句首方位 / 单人 / 留白 / 双腿等长）：默认开；
     // 大场景/远景里「单人构图/人物完整可见」会把远景拉回人像，整组关掉（2026-12-10）
     poseRules: shortPrompt && d.poseRules !== false && !sceneMode.on,
@@ -1612,14 +1614,11 @@ async function drawOnce(input = {}) {
       const multiSay = /(双人|两人|两个人|三个人|多人|一群|合影|她们|她们俩)/.test(text)
       const singleSay = /(一位|单人|一个人|只有一人|独自|孤身)/.test(text)
       const singleSubjectGuard = shortPrompt && singleSay && !multiSay
-      const singleSubjectNegative = singleSubjectGuard
-        ? ['two people', 'multiple women', 'twin sisters', 'cloned face', 'duplicate person', 'extra person', 'crowd']
-        : []
       const negList = [
         ...(Array.isArray(d.negative) ? d.negative : built.data.negative ? [built.data.negative] : []),
         ...(Array.isArray(mossCfg.negative) ? mossCfg.negative : []),
       ]
-      const negText = [...negList, ...singleSubjectNegative].join(', ')
+      const negText = negList.join(', ')
       let mossPrompt = built.data.prompt
       const mossPromptAdd = []
       if (mossStyle && shortPrompt) {

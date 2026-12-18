@@ -6,6 +6,7 @@ import { buildMoss, MOSS_SPECTRUM_DEFAULTS, MOSS_4STEP_SIGMAS, semanticMossStyle
 import { validateWorkflow, analyze, applyTiledVae } from '../capability/workflow.js'
 import { catalog } from '../capability/lora-catalog.js'
 import { stripHashDrawPrefix, shouldEnrichPrompt } from '../capability/draw.js'
+import { compose } from '../capability/prompt.js'
 
 const TEMPLATE = JSON.parse(await readFile(new URL('../assets/comfyui/moss_base.json', import.meta.url), 'utf8'))
 const NOTES = JSON.parse(await readFile(new URL('../assets/comfyui/lora-notes.json', import.meta.url), 'utf8'))
@@ -140,6 +141,17 @@ test('M5: 自动补充/优化只对简短一句话自然语言生效', () => {
   assert.equal(shouldEnrichPrompt('masterpiece, 1girl, solo, best quality, long silver hair, snowy window, warm lamp', {}), false)
   assert.equal(shouldEnrichPrompt('一个女孩。一个男孩。两只猫。', {}), false)
   assert.equal(shouldEnrichPrompt('一位银发少女在雪夜窗边看书', { draw: { promptEnrich: false } }), false)
+})
+
+test('M5: 长/详细提示词 preserveAll 不按 token 预算截断，尾部仍完整', () => {
+  const many = Array.from({ length: 120 }, (_, i) => `细节词${i}`)
+  many[119] = '最后一缕光完整尾部'
+  const text = many.join('，')
+  const c = compose({ text, preserveAll: true, poseRules: false, materialRules: false, faceVary: false })
+  assert.equal(c.ok, true)
+  assert.equal(c.data.truncated, false)
+  assert.ok(c.data.prompt.includes('最后一缕光完整尾部'))
+  assert.equal(c.data.segments.length, 120)
 })
 
 test('M4: OOM 同档恢复可把 VAEDecode 换成 VAEDecodeTiled 且不降尺寸/步数', () => {
