@@ -44,6 +44,13 @@
 - 45 参数矩阵固定 Krea2 fast 种子×steps；未声称 cfg 维度。
 - 47 显存守卫是空闲显存余量阈值，不是 GPU 温度传感器。
 
-## 提交/部署（待执行后回填）
+## 提交/部署/部署副本复验
 
-（此处由发布步骤在实际执行后回填 commit、deploy 输出、部署副本校验与线上 GUI 复验结果。）
+- 提交：`7999b89e3d05b9b0c93c6d879000aec8b9cc959d` — `feat(draw): complete v2 drawing capabilities with verified workflows`（33 files changed, 3033 insertions, 52 deletions）。
+- `npm run deploy` 输出：`synced 777 files -> 3 targets` / `ok`，同步到：
+  1. `C:\Users\Ranmi\.dsh\plugins\dsh-identity-v2`
+  2. `C:\Users\Ranmi\.dsh\profiles\desktop\node_modules\dsh-identity-v2`
+  3. `C:\Users\Ranmi\.dsh\storages\installed-plugins\dsh-identity-v2`
+- 部署副本逐字节校验（`.tmp/p6/verify-deploy.mjs` → `.tmp/p6/deployed-verify.json`）：3 个目标各检查 259 个 tracked 文件（排除 runtime/storages）：**missing=0, mismatch=0**；三份 `assets/help/draw-help.png` SHA-256 均 `4ea10bcf...c99`（与仓库一致）。
+- 部署副本独立运行（从未被仓库路径 import，直接 `file:///C:/Users/Ranmi/.dsh/plugins/dsh-identity-v2/` 载入 `capability/builtin.js` / `core/commands.js`）：`COMMANDS` 98 条、builtin 能力全部注册；真实调用 `#抠图` + `.tmp/p2/source.png` → 4.1s 落盘 `D:\AI\大肥鱼\私聊-6\draw-1797630346663-1.png`（489,279B，PNG 魔数正确、colorType=6 RGBA）。证明部署副本包含完整新代码且能真实出图，不是仅文件拷贝。
+- 宿主进程（DSH Desktop 4392）在部署前启动；已启用的 `dsh-hmr` 可能已热重载，但本轮未侵入式重启宿主（会中断当前会话），线上已打开的旧页面如需最新 client 面板/帮助提示请刷新页面；部署副本的 host 代码已由独立真机调用证明。后续新会话/重启会直接加载部署副本。UI 页面截图/线上 QQ 消息未在本轮实测，明确留作说明。
