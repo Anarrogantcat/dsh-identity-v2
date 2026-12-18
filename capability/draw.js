@@ -34,7 +34,7 @@ import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, qwenBuilder, qwenEditBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { restoreFace } from './faceLock.js'
-import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, stripMossSpectrum, modelFile, MOSS_MODELS } from './moss.js'
+import { buildMoss, mossHint, MOSS_DEFAULTS, MOSS_4STEP_SIGMAS, semanticMossStyle, mossNsfwIntent, applyMossSecondPass, applyMossManualSigmas, stripMossSpectrum, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
 import { resolvePacks } from './promptPacks.js'
@@ -1493,11 +1493,13 @@ async function drawOnce(input = {}) {
       const fastWanted = mossFast(text, d, input)
       // MOSS 双采：说「双采/二采」或配置打开；双采必然走精档参数（8 步没有第 8 步可接）
       // 成片档（cinematic）也自动走双采：主人 23:1x 定「成片档 188s 可接受」
-      const mossTwoPass = mossCfg.twoPass === true || MOSS_TWO_PASS_RE.test(text) || Boolean(cin && cin.on)
+      let mossTwoPass = mossCfg.twoPass === true || MOSS_TWO_PASS_RE.test(text) || Boolean(cin && cin.on)
       const route = input.mossModel ? null : routeMossModel(text, mossCfg)
       // v2：MOSS 风格触发词（只在显式 #画 描述里识别）。自动只选一条主风格；
       // 作者要求 noAccel 的风格条强制非快档；手动 #lora 已选了主风格时不再自动叠第二条。
       const profileHint = String(input.mossProfile ?? mossCfg.profile ?? '').trim()
+      const forceNsfwFast = profileHint === 'moss.nsfw.fast'
+      if (forceNsfwFast) mossTwoPass = false
       const styleDefs = [
         { id: 'moss.style.niji', re: /@NJSW33T\b|niji\s*sweet\s*spot|niji\s*风/i, trigger: '@NJSW33T', lora: 'NSS_MOSS_v2.safetensors', strength: 0.7, helpers: [] },
         { id: 'moss.style.painterly', re: /@painterly\s*cine\b|油画湿润厚涂|nai5\s*其三/i, trigger: '@painterly cine', lora: 'Moss-nai5-其三.safetensors', strength: 1.2, helpers: ['nuanced lighting transitions', 'balanced visual hierarchy', 'moist glossy skin highlight'] },
@@ -1505,17 +1507,29 @@ async function drawOnce(input = {}) {
       ]
       const styleByHint = styleDefs.find((x) => x.id === profileHint || x.lora === profileHint)
       const manualStyle = overlay.some((x) => x?.engine === 'moss' && x?.role === 'style')
-      const forcedNonStyle = ['moss.official50', 'moss.nsfw.quality', 'moss.base.4step', 'moss.sft.4step'].includes(profileHint)
-      const mossStyle = (manualStyle || forcedNonStyle) ? null : (styleByHint ?? styleDefs.find((x) => x.re.test(text)) ?? null)
+      const forcedNonStyle = ['moss.official50', 'moss.nsfw.quality', 'moss.nsfw.fast', 'moss.base.4step', 'moss.sft.4step'].includes(profileHint)
+      const promptForIntent = String(built?.data?.prompt ?? '')
+      const explicitStyle = styleDefs.find((x) => x.re.test(text)) ?? null
+      const semanticStyle = semanticMossStyle(text, promptForIntent)
+      const semanticDef = semanticStyle.id ? styleDefs.find((x) => x.id === semanticStyle.id) ?? null : null
+      const chosenStyle = styleByHint ?? explicitStyle ?? semanticDef ?? null
+      const mossStyle = (manualStyle || forcedNonStyle) ? null : (chosenStyle
+        ? {
+            ...chosenStyle,
+            by: styleByHint ? 'profile' : explicitStyle ? 'trigger' : 'semantic',
+            matched: (!styleByHint && !explicitStyle) ? semanticStyle.matched : [],
+          }
+        : null)
       const accelDef = profileHint === 'moss.base.4step'
         ? { id: 'moss.base.4step', subBase: 'base', lora: 'moss_base_4step_chk27000_rank_64_lora_comfyui.safetensors' }
         : profileHint === 'moss.sft.4step'
           ? { id: 'moss.sft.4step', subBase: 'sft', lora: 'moss_sft_4step_chk60000_rank_64_lora_comfyui.safetensors' }
           : null
-      const forceNsfwQuality = profileHint === 'moss.nsfw.quality'
-      let mossModel = input.mossModel ?? (accelDef ? accelDef.subBase : mossStyle ? 'base' : route?.model ?? mossCfg.model ?? MOSS_DEFAULTS.model)
+      const nsfwIntent = mossNsfwIntent(text, promptForIntent)
+      const forceNsfwQuality = profileHint === 'moss.nsfw.quality' || forceNsfwFast || nsfwIntent.on
+      let mossModel = input.mossModel ?? (accelDef ? accelDef.subBase : (forceNsfwFast || mossStyle) ? 'base' : route?.model ?? mossCfg.model ?? MOSS_DEFAULTS.model)
       // 写实细节条只在「写实底模」上挂：BASE/SFT/MiaoMiao 是动漫底模，挂 RealisticSnapshot 会把二次元压成照片（2026-12-08 23:4x 实测）
-      const isRealMoss = String(mossModel) === String(mossCfg.model ?? MOSS_DEFAULTS.model)
+      const isRealMoss = modelFile(String(mossModel)).file === modelFile(String(mossCfg.model ?? MOSS_DEFAULTS.model)).file
       // mossCfg.loras 没配置时**不要**退回 loraList（那是 K2 的 7 条写实组，会把动漫底模压成照片）
       // 动漫档预设：路由到 animeModel 时，套官方推荐参数 + 默认挂 rda 动漫 lora（2026-12-09 00:4x）
       const animeModelRef = mossCfg.animeModel ?? MOSS_DEFAULTS.animeModel
@@ -1535,7 +1549,7 @@ async function drawOnce(input = {}) {
             (l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')),
           )
         : mossLoras
-      if (accelDef) mossLorasOut = []
+      if (accelDef || forceNsfwFast) mossLorasOut = []
       // v2 手动优先：overlay 里属于 MOSS 的条才进 MOSS；同名的默认/自动条让位。
       const archMapNow = await loadLoraArch()
       const manualMoss = overlay
@@ -1544,7 +1558,7 @@ async function drawOnce(input = {}) {
       const autoMoss = []
       if (mossStyle) autoMoss.push({ name: mossStyle.lora, strength: mossStyle.strength })
       if (accelDef) autoMoss.push({ name: accelDef.lora, strength: 1.0 })
-      if (forceNsfwQuality || (!mossStyle && !accelDef && /(?:^|\W)(?:nsfw|nude|naked|topless)(?:\W|$)|裸体|全裸|赤裸|情趣|成人/i.test(text))) {
+      if (forceNsfwQuality) {
         autoMoss.push({ name: 'moss_pussy_lora_v3.0.safetensors', strength: 1.0 })
       }
       const mossOverrideNames = new Set([...manualMoss, ...autoMoss].map((x) => x.name))
@@ -1559,7 +1573,7 @@ async function drawOnce(input = {}) {
       const fastOk = !fastModels.length || fastModels.includes(String(mossModel))
       // 多人/复杂动作/肢体纠缠在 8 步快档下最容易出多头多腿（2026-12-08 23:3x 主人反馈）→ 自动升精档
       const riskMulti = MULTI_RISK_RE.test(text)
-      const fast = (mossTwoPass ? false : fastWanted) && fastOk && !riskMulti && !mossStyle && !manualStyle && !accelDef
+      const fast = forceNsfwFast || ((mossTwoPass ? false : fastWanted) && fastOk && !riskMulti && !mossStyle && !manualStyle && !accelDef)
       // 双采：一采按目标尺寸 ÷ 放大倍率 起步（1536×2048 目标 → 一采 1024×1365，二段 1.5× 正好落回目标）
       const tpScale = Number(mossCfg.twoPassScale ?? 1.5)
       const pass1W = mossTwoPass ? Math.round(buildCanvas.width / tpScale / 8) * 8 : buildCanvas.width
@@ -1585,7 +1599,7 @@ async function drawOnce(input = {}) {
         }
         if (mossPromptAdd.length) mossPrompt = `${mossPrompt}, ${mossPromptAdd.join(', ')}`
       }
-      const mossProfileId = accelDef ? accelDef.id : fast ? 'moss.fast' : mossTwoPass ? 'moss.two-pass' : mossStyle
+      const mossProfileId = accelDef ? accelDef.id : forceNsfwFast ? 'moss.nsfw.fast' : fast ? 'moss.fast' : mossTwoPass ? 'moss.two-pass' : mossStyle
         ? mossStyle.id
         : manualStyle ? 'moss.style.manual'
           : animePreset ? 'moss.anime50'
@@ -1633,7 +1647,7 @@ async function drawOnce(input = {}) {
           // MOSS 底模只认 moss/flux2/未登记；krea2 专用条挂上会串味（2026-12-09 00:5x 实测）
           return !arch || arch === 'flux2' || arch === 'moss'
         }),
-        style: accelDef ? false : (mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style),
+        style: (accelDef || mossStyle || manualStyle) ? false : (mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style),
         slg: accelDef ? false : (mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg),
         // v2 官方 50 步质量档：非 fast、非二采时用 Spectrum 缓存（默认开，可在配置关）。
         spectrum: mossProfileId === 'moss.official50' && mossCfg.spectrum !== false
@@ -1644,9 +1658,17 @@ async function drawOnce(input = {}) {
         return { ok: false, stage: 'workflow', code: 'not_configured', error: m.error, data: { prompt: built.data.prompt, canvas } }
       }
       workflow = m.workflow
+      let manualSigmas = null
+      if (accelDef) {
+        const ms = applyMossManualSigmas(workflow, { sigmas: MOSS_4STEP_SIGMAS, sampler: 'euler', cfg: 1, seed })
+        if (ms.ok) manualSigmas = { sigmas: ms.sigmas, sampler: ms.sampler, cfg: ms.cfg }
+      }
       const mossDetail = {
         engine: 'moss', ...m.detail, profile: mossProfileId,
         promptAdd: mossPromptAdd,
+        ...(manualSigmas ? { manualSigmas } : {}),
+        ...(mossStyle ? { styleIntent: { id: mossStyle.id, by: mossStyle.by, matched: mossStyle.matched } } : {}),
+        ...(nsfwIntent.on ? { nsfwIntent } : {}),
         loras: mossLorasFinal.filter((l) => {
           const e = catEntries.find((x) => x?.name === l.name) ?? {}
           const arch = String(e.arch ?? '').toLowerCase()
@@ -2483,6 +2505,7 @@ export async function draw(input = {}) {
           text: historyRequest,
           target: String(input.target ?? 'none'),
           branch: savedBranch,
+          plan: d.plan ?? null,
           at,
         })
       }

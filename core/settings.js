@@ -245,13 +245,14 @@ export const SCHEMA = Object.freeze([
     type: 'enum',
     label: 'MOSS Profile',
     hint: 'auto=按描述触发词自动；official50=默认 50 步官方档；base.4step/sft.4step=只配对应子底模的 4 步加速（不叠 noAccel 风格）；niji/painterly/neoanime=风格；nsfw.quality=NSFW 身体条（不设过滤）',
-    options: ['auto', 'moss.official50', 'moss.base.4step', 'moss.sft.4step', 'moss.nsfw.quality', 'moss.style.niji', 'moss.style.painterly', 'moss.style.neoanime'],
+    options: ['auto', 'moss.official50', 'moss.base.4step', 'moss.sft.4step', 'moss.nsfw.fast', 'moss.nsfw.quality', 'moss.style.niji', 'moss.style.painterly', 'moss.style.neoanime'],
     optionLabels: {
       auto: 'auto · 按描述自动',
       'moss.official50': 'official50 · Dirty 50步 + Spectrum',
       'moss.base.4step': 'moss.base.4step · Base 4步加速',
       'moss.sft.4step': 'moss.sft.4step · SFT 4步加速',
       'moss.nsfw.quality': 'moss.nsfw.quality · NSFW 50步',
+      'moss.nsfw.fast': 'moss.nsfw.fast · NSFW 8步快档',
       'moss.style.niji': 'moss.style.niji · Niji Sweet Spot',
       'moss.style.painterly': 'moss.style.painterly · 油画湿润厚涂',
       'moss.style.neoanime': 'moss.style.neoanime · 半写实CG',
@@ -448,7 +449,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'enum',
     label: '动漫档采样器',
-    hint: '官方推荐 er_sde；euler 更"干净"',
+    hint: 'v2 默认 euler（与 MOSS 官方 50 步参考一致）；er_sde 仅旧动漫风格可选',
     options: ['er_sde', 'euler', 'heunpp2', 'dpmpp_2m'],
     optionLabels: {
       er_sde: 'er_sde（官方推荐）',
@@ -462,7 +463,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'enum',
     label: '动漫档调度器',
-    hint: '官方推荐 beta；normal 也行',
+    hint: 'v2 默认 sgm_uniform（官方 50 步参考）；beta 仅旧动漫画风可选',
     options: ['beta', 'normal', 'simple', 'sgm_uniform', 'linear_quadratic'],
     optionLabels: {
       beta: 'beta（官方推荐）',

@@ -296,7 +296,7 @@ const cards = {
       { wide: true, acc: 'cyan', tag: '引擎不同、组不同', head: '默认组挂什么', rows: [
         ['Krea2 默认', '默认底模 <b>Muse V4 fp8</b>；只挂 Krea2 条。默认组超过 4 条时只保留优先级最高的 4 条并报告丢弃原因'],
         ['MOSS 默认', '默认底模 <b>Dirty-MossV2</b>；普通默认走 50 步官方档；K2 条自动被架构过滤'],
-        ['新 MOSS 风格条', 'NSS_MOSS_v2 / Moss-nai5其三 / mossE794…：显式描述里带触发词或手动 #lora；作者标 noAccel 的不叠 4 步加速'],
+        ['新 MOSS 风格条', 'NSS_MOSS_v2 / Moss-nai5其三 / mossE794…：整段自然语言语义命中（油画厚涂/半写实CG/电影感数字插画…）即自动替换风格槽，也可写触发词或手动 #lora；作者标 noAccel 的不叠 4 步加速'],
         ['加速条', 'moss_base_4step → 仅 MOSS Base；moss_sft_4step → 仅 MOSS SFT；普通 #lora 不能裸挂，必须走 profile 同时改步数/scheduler'],
         ['额度', '<code>maxTotal</code> 超了从低优先级丢；每张审计 <code>draw.loraDrop</code> 指出谁被谁挤掉，不静默改强度'],
         ['在哪改', '设置 → LoRA / MOSS 引擎 / 引擎与底模；新增 LoRA 用 #lora 扫描 → 试 → 采用，不靠余额'],

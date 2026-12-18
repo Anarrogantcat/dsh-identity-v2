@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { DEFAULTS } from '../core/infra/config.js'
-import { buildMoss, MOSS_SPECTRUM_DEFAULTS, stripMossSpectrum } from '../capability/moss.js'
+import { buildMoss, MOSS_SPECTRUM_DEFAULTS, MOSS_4STEP_SIGMAS, semanticMossStyle, mossNsfwIntent, stripMossSpectrum, applyMossManualSigmas } from '../capability/moss.js'
 import { validateWorkflow, analyze } from '../capability/workflow.js'
 import { catalog } from '../capability/lora-catalog.js'
 
@@ -84,6 +84,28 @@ test('M0: 去掉 Spectrum 时恢复 KSampler 模型链与 SLG 0–0.5，50 步�
   assert.equal(String(ks.inputs.model?.[0] ?? '').startsWith('sp'), false)
   const slg = Object.values(r.workflow).find((n) => n.class_type === 'SkipLayerGuidanceDiTSimple')
   assert.equal(slg.inputs.end_percent, 0.5)
+})
+
+test('M3b: 4step profile 可注入 metadata sigmas（ManualSigmas + SamplerCustomAdvanced）', () => {
+  const r = buildMoss(TEMPLATE, { prompt: 'test', negative: 'bad', width: 1024, height: 1280, seed: 7, model: 'base', fast: false, steps: 4, cfg: 1, sampler: 'euler', scheduler: 'normal', spectrum: false, loras: [] })
+  assert.equal(r.ok, true)
+  const ms = applyMossManualSigmas(r.workflow, { sigmas: MOSS_4STEP_SIGMAS, sampler: 'euler', cfg: 1, seed: 7 })
+  assert.equal(ms.ok, true)
+  assert.equal(Object.values(r.workflow).some((n) => n.class_type === 'KSampler'), false)
+  assert.ok(Object.values(r.workflow).some((n) => n.class_type === 'SamplerCustomAdvanced'))
+  assert.equal(Object.values(r.workflow).find((n) => n.class_type === 'ManualSigmas').inputs.sigmas, MOSS_4STEP_SIGMAS)
+  const decode = Object.values(r.workflow).find((n) => n.class_type === 'VAEDecode')
+  assert.equal(String(decode.inputs.samples[0]), ms.samplerId)
+  assert.equal(validateWorkflow(r.workflow).ok, true)
+})
+
+test('M3b: 自然语言长句语义自动选 MOSS 风格（不要求 @触发词）', () => {
+  assert.equal(semanticMossStyle('画成油画那种厚涂质感，油彩笔触明显，湿润的古典氛围', '').id, 'moss.style.painterly')
+  assert.equal(semanticMossStyle('半写实CG动画渲染，游戏立绘，PBR皮肤材质，眼睛有高光', '').id, 'moss.style.neoanime')
+  assert.equal(semanticMossStyle('电影感数字插画，戏剧性光影，发光眼神，浅景深', '').id, 'moss.style.niji')
+  assert.equal(semanticMossStyle('窗边自然光，写实摄影，一位成年女性的半身肖像', '').id, null)
+  assert.equal(mossNsfwIntent('她赤裸上身，露点，要求真实皮肤纹理和乳头细节', '').on, true)
+  assert.equal(mossNsfwIntent('她穿米白色针织衫站在窗前，自然光', '').on, false)
 })
 
 test('M0: 单次关 Spectrum 或快档时不插 Spectrum，也不改默认 50 步', () => {

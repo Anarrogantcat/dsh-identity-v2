@@ -68,6 +68,56 @@ export const MOSS_SPECTRUM_DEFAULTS = Object.freeze({
   warn_unverified_sampler: false,
 })
 
+/** 4 步蒸馏 LoRA 的 metadata sigmas（MOSS-Base/SFT Distill 4step 共用）。 */
+export const MOSS_4STEP_SIGMAS = '1.0000,0.9100,0.7170,0.0240,0.0000'
+
+/**
+ * 本地 MOSS 风格语义匹配（不依赖 LLM/余额）：给一整段自然语言描述 + 最终提示词打分。
+ * 不是要求用户写 @触发词；强/弱线索命中后自动替换默认风格槽。
+ */
+export function semanticMossStyle(text = '', prompt = '') {
+  const s = `${text}\n${prompt}`.toLowerCase()
+  const cues = [
+    {
+      id: 'moss.style.painterly',
+      strong: [/油画/, /厚涂/, /油彩/, /印象派/, /painterly/, /impasto/, /oil\s*painting/, /thick\s*paint/],
+      weak: [/湿润/, /湿画法/, /笔触/, /画布肌理/, /古典/, /厚颜料/],
+      need: 2,
+    },
+    {
+      id: 'moss.style.neoanime',
+      strong: [/半写实\s*cg/i, /游戏\s*cg/i, /游戏立绘/, /动画渲染/, /三渲二/, /neoanime/, /pbr\s*(?:皮肤|材质)/i, /cg\s*渲染/i],
+      weak: [/半写实/, /哑光/, /高光眼睛/, /发光眼睛/, /电影级材质/, /\bcg\b/i, /材质渲染/],
+      need: 2,
+    },
+    {
+      id: 'moss.style.niji',
+      strong: [/niji\s*sweet\s*spot/i, /@njsw33t/i, /高保真数字渲染/, /数字电影感/, /电影感数字插画/, /发光.*眼.*(电影|浅景深|梦幻)/],
+      weak: [/电影感/, /浅景深/, /戏剧性.*光/, /眼神高光/, /数字插画/, /半写实插画/, /光影层次/, /niji/i],
+      need: 3,
+    },
+  ]
+  const scored = cues.map((c) => {
+    const hits = []
+    let score = 0
+    for (const re of c.strong) { if (re.test(s)) { score += 2; hits.push(String(re).slice(1, -1)) } }
+    for (const re of c.weak) { if (re.test(s)) { score += 1; hits.push(String(re).slice(1, -1)) } }
+    // 强线索命中即足够；否则需要累计多个弱线索，避免普通“电影感/可爱”误切风格。
+    const strongHit = c.strong.some((re) => re.test(s))
+    return { id: c.id, score, matched: hits, ok: strongHit || score >= c.need }
+  }).filter((x) => x.ok).sort((a, b) => b.score - a.score)
+  const best = scored[0] ?? null
+  return best ? { id: best.id, score: best.score, matched: [...new Set(best.matched)] } : { id: null, score: 0, matched: [] }
+}
+
+/** NSFW 语义触发（不做内容过滤/拒答，仅决定是否启用身体细节 LoRA）。 */
+export function mossNsfwIntent(text = '', prompt = '') {
+  const s = `${text}\n${prompt}`
+  const re = /(?:^|\W)(?:nsfw|nude|naked|topless|pussy|nipple|areola)(?:\W|$)|裸体|全裸|赤裸|半裸|露点|露乳|乳头|乳晕|下体|阴部|性爱|做爱|口交|自慰|色情|成人私房/i
+  const m = s.match(re)
+  return { on: Boolean(m), matched: m ? [...new Set(m.map((x) => String(x).trim()))] : [] }
+}
+
 /** 文本里的 MOSS 意图：'dirty' / 'sft' / 'miao' / 'moss' 泛称，其余返回 null。 */
 export function mossHint(text = '') {
   const s = String(text || '')
@@ -86,7 +136,10 @@ export function mossHint(text = '') {
 
 /** 把别名解析成真实文件名；认不出就回默认（并回报别名）。 */
 export function modelFile(alias) {
-  const key = String(alias || '').toLowerCase()
+  const raw = String(alias || '')
+  // 已传完整服务器文件名（例如重画复用 plan、或面板选了文件名）时直接认，不再回默认。
+  if (Object.values(MOSS_MODELS).includes(raw)) return { alias: '', file: raw }
+  const key = raw.toLowerCase()
   const hit = MOSS_MODELS[key]
   return { alias: hit ? key : MOSS_DEFAULTS.model, file: hit ?? MOSS_MODELS[MOSS_DEFAULTS.model] }
 }
@@ -224,6 +277,48 @@ export function stripMossSpectrum(wf) {
     }
   }
   return { ok: removed > 0, removed }
+}
+
+/**
+ * 把 KSampler 改为 SamplerCustomAdvanced + ManualSigmas，真正使用加速 LoRA 元数据的 sigmas
+ * （4 步蒸馏不能用普通 KSampler scheduler 的近似）。只用于显式 4step profile。
+ */
+export function applyMossManualSigmas(wf, o = {}) {
+  const info = analyze(wf)
+  const samplerId = (info.samplers ?? [])[0]
+  if (!samplerId) return { ok: false, reason: '没有主采样器' }
+  const s = wf[samplerId]
+  if (!s || s.class_type !== 'KSampler') return { ok: false, reason: '主采样器不是 KSampler，无法注入手动 sigmas' }
+  const ins = s.inputs ?? {}
+  const used = new Set(Object.keys(wf))
+  const idOf = (prefix) => {
+    for (let n = 1; n < 10000; n++) {
+      const id = `${prefix}${n}`
+      if (!used.has(id)) { used.add(id); return id }
+    }
+    return null
+  }
+  const noiseId = idOf('rn'); const guiderId = idOf('cg'); const selId = idOf('ks'); const sigId = idOf('ms'); const customId = idOf('sc')
+  if (!noiseId || !guiderId || !selId || !sigId || !customId) return { ok: false, reason: '节点编号耗尽' }
+  wf[noiseId] = { class_type: 'RandomNoise', inputs: { noise_seed: Number(o.seed ?? ins.seed ?? 0) } }
+  wf[guiderId] = { class_type: 'CFGGuider', inputs: { model: ins.model, positive: ins.positive, negative: ins.negative, cfg: Number(o.cfg ?? ins.cfg ?? 1) } }
+  wf[selId] = { class_type: 'KSamplerSelect', inputs: { sampler_name: String(o.sampler ?? ins.sampler_name ?? 'euler') } }
+  wf[sigId] = { class_type: 'ManualSigmas', inputs: { sigmas: String(o.sigmas ?? MOSS_4STEP_SIGMAS) } }
+  wf[customId] = {
+    class_type: 'SamplerCustomAdvanced',
+    inputs: {
+      noise: [noiseId, 0], guider: [guiderId, 0], sampler: [selId, 0],
+      sigmas: [sigId, 0], latent_image: ins.latent_image,
+    },
+  }
+  for (const node of Object.values(wf)) {
+    if (!node?.inputs) continue
+    for (const [k, v] of Object.entries(node.inputs)) {
+      if (Array.isArray(v) && v.length === 2 && String(v[0]) === String(samplerId)) node.inputs[k] = [customId, 0]
+    }
+  }
+  delete wf[samplerId]
+  return { ok: true, samplerId: customId, sigmas: wf[sigId].inputs.sigmas, sampler: wf[selId].inputs.sampler_name, cfg: wf[guiderId].inputs.cfg }
 }
 
 /**

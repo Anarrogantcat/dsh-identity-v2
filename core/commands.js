@@ -377,7 +377,7 @@ export async function dispatch(req = {}) {
         return { handled: true, ok: false, code: 'no_recent_draw', say: '还没画过什么呢。先用 #画 说一句想画什么。' }
       }
       const extra = String(p.args ?? '').trim()
-      return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req, { branch: last.branch || null })
+      return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req, { branch: last.branch || null, plan: last.plan || null })
     }
     case '图生图':
     case '参考图':
@@ -673,6 +673,19 @@ async function runCapability(name, args, req, opts = {}) {
     场景: 'scene', scene: 'scene',
   })
   let branch = opts.branch ?? null
+  // #重画 复用的上一张 plan：只带回可跨配置保持的引擎/profile/底模/画布，
+  // 不把旧 LoRA 账本硬塞回来（否则会绕过当前手动/自动预算）。
+  const reuse = opts.plan && typeof opts.plan === 'object' ? opts.plan : null
+  const planArgs = reuse
+    ? {
+        ...(['krea2', 'moss', 'qwen'].includes(String(reuse.engine || '')) ? { engine: String(reuse.engine) } : {}),
+        ...(reuse.moss?.model ? { mossModel: String(reuse.moss.model) } : {}),
+        ...(reuse.moss?.profile && reuse.moss.profile !== 'auto' ? { mossProfile: String(reuse.moss.profile) } : {}),
+        ...(Number(reuse.canvas?.width) && Number(reuse.canvas?.height)
+          ? { canvas: { width: Number(reuse.canvas.width), height: Number(reuse.canvas.height), why: '重画复用上一张 plan 画布' } }
+          : {}),
+      }
+    : {}
   let body = text
   if (id === '画' && !branch) {
     const m = /^(\S+)\s+([\s\S]+)$/.exec(text)
@@ -692,7 +705,7 @@ async function runCapability(name, args, req, opts = {}) {
   const userKey = String(ev.who ?? '')
   const groupKey = scene === 'group' ? String(ev.scope ?? '').replace(/^group:/, '') : ''
 
-  const r = await runRegisteredCapability(id, { text: body, ev, scene, userKey, groupKey, branch }, { cfg })
+  const r = await runRegisteredCapability(id, { text: body, ev, scene, userKey, groupKey, branch, ...planArgs }, { cfg })
   if (!r?.ok) {
     return { handled: true, ok: false, code: r?.code ?? 'error', say: r?.error ?? `能力「${id}」没跑成。` }
   }

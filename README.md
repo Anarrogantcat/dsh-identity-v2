@@ -62,7 +62,7 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 - 默认 3:4 画布 **1536×2048**。Krea2 用 two-stage；MOSS 默认单采 50 步直出 2K，二采/成片才放大二段。面板可在 **设置 → 引擎与底模 / MOSS 引擎** 切换引擎、底模、MOSS 50 步与 Spectrum。
 - LoRA 最多 **4 条非滑块生效**；手动 > 角色 > Recipe/风格 > 自动 > 面板默认；超限丢弃低优先级并说明，不压缩强度。`#lora` 按引擎校验，MOSS 条可直接手动叠。
 - 新 LoRA 放 `models/loras`：`#lora 扫描` → `#lora 文本` 找序号 → `#lora 试 N`（本地 A/B，无云端）→ `#lora 采用/拒绝 N`；本地登记在数据目录 `loras.local.json`，不写回随包 notes。**未采用/待验收不进自动匹配**。
-- MOSS 新风格条可用触发词自动匹配：`@NJSW33T`（Niji）、`@painterly cine`（油画厚涂）、`@neoanime`（半写实 CG）；`Moss-nai5` 和 `mossE794` 不叠加速条。NSFW 不设内容过滤/拒答。
+- MOSS 默认 LoRA 组保持启用；同时读取整段自然语言描述 + 最终提示词做本地语义匹配（如油画厚涂、半写实 CG、电影感数字插画），自动替换 MOSS 风格槽并启用对应条，不要求写 `@触发词`。触发词 `@NJSW33T` / `@painterly cine` / `@neoanime` 仍兼容；`Moss-nai5` 和 `mossE794` 不叠加速条。NSFW 不设内容过滤/拒答。
 - 架构/实现细节见 `docs/draw-workflow-v2-proposal-20261219.md`；帮助卡由 `docs/help/*.html` 生成 PNG。
 
 ## 环境要求

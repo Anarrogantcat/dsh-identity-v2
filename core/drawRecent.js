@@ -38,6 +38,7 @@ export function rememberDraw(scope, spec) {
     text,
     target: String(spec?.target ?? 'none'),
     branch: String(spec?.branch ?? ''),
+    plan: spec?.plan && typeof spec.plan === 'object' ? spec.plan : null,
     at: Number(spec?.at) || Date.now(),
   })
 }

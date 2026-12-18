@@ -107,7 +107,7 @@ export async function hydrateRecentDraws({ now = Date.now() } = {}) {
     latest.set(it.scope, it)
   }
   for (const it of latest.values()) {
-    rememberDraw(it.scope, { text: it.request, target: it.target, branch: it.branch, at: it.at })
+    rememberDraw(it.scope, { text: it.request, target: it.target, branch: it.branch, plan: it.plan || null, at: it.at })
   }
   return { ok: true, count: latest.size }
 }

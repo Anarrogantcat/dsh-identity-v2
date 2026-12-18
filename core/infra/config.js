@@ -459,8 +459,8 @@ export const DEFAULTS = Object.freeze({
         loras: [{ name: 'rda moss base1.0.safetensors', strength: 1.1 }],
         steps: 50,
         cfg: 3,
-        sampler: 'er_sde',
-        scheduler: 'beta',
+        sampler: 'euler',
+        scheduler: 'sgm_uniform',
       },
       // 明确要负向（给负向词/说「负向/排除」）又要快时的档：12 步 + cfg 2.5，负向才生效
       negFastSteps: 12,
@@ -790,9 +790,12 @@ function repairLegacy(cfg) {
   }
   // 动漫/国风预设的旧 30 步默认也统一到 50 步；混搭过的保留。
   const ap = m?.animePreset
-  if (ap && Number(ap.steps) === 30 && Math.abs(Number(ap.cfg) - 3) < 1e-9 &&
-      ap.sampler === 'er_sde' && ap.scheduler === 'beta') {
+  if (ap && Math.abs(Number(ap.cfg) - 3) < 1e-9 &&
+      ap.sampler === 'er_sde' && ap.scheduler === 'beta' &&
+      (Number(ap.steps) === 30 || Number(ap.steps) === 50)) {
     ap.steps = 50
+    ap.sampler = 'euler'
+    ap.scheduler = 'sgm_uniform'
     repaired = true
   }
   if (Number(cfg?.draw?.loras?.max) > 4) {

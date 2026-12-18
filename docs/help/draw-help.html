@@ -133,7 +133,7 @@
       <div class="row"><span class="k">4 槽上限</span><span class="v">最多 <b>4 条生效的非滑块 LoRA</b>；手动 &gt; 角色 &gt; Recipe/风格 &gt; 自动 &gt; 面板默认。超限按优先级让位并报告，<b>不压缩强度</b></span></div>
       <div class="row"><span class="k">#lora / 序号 0.7</span><span class="v"><code>#lora</code> 列本机清单（编号 + 引擎/角色 + 状态）；<code>#lora 序号 0.7</code> 按该条所属引擎叠一条（MOSS 条让下一张 <code>#画</code> 走 MOSS）</span></div>
       <div class="row"><span class="k">新 LoRA</span><span class="v">文件放进 <code>models/loras</code> → <code>#lora 扫描</code> 本地登记待验收 → <code>#lora 试 序号</code> 真跑 A/B → <code>#lora 采用 序号</code> 才进自动；不合意 <code>#lora 拒绝 序号</code>；<code>#lora 清空</code> 撤手动层</span></div>
-      <div class="row"><span class="k">自动挂与 NSFW</span><span class="v">自动只在显式 <code>#画</code> 描述里触发；未 tested 不进自动。NSFW 不做内容过滤/拒答，<code>moss_pussy_lora_v3.0</code> 可自动或手动</span></div>
+      <div class="row"><span class="k">自动挂与 NSFW</span><span class="v">自动只在显式 <code>#画</code> 描述里触发：会读整段自然语言 + 最终提示词语义（油画厚涂 / 半写实CG / 电影感数字插画）自动替换 MOSS 风格槽；NSFW 不做内容过滤/拒答，<code>moss_pussy_lora_v3.0</code> 可自动或手动</span></div>
       <div class="row"><span class="k">加速条禁忌</span><span class="v"><code>moss_base_4step / moss_sft_4step</code> 是加速条，不能普通 <code>#lora</code> 裸挂（要对应 profile）；<code>Moss-nai5</code> / <code>mossE794</code> 等 noAccel 风格条不叠加速</span></div>
   </div>
 
