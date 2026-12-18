@@ -1814,6 +1814,26 @@ async function drawOnce(input = {}) {
           }
           return { ...retry, ok: false, error: `Spectrum 回退也无成功：${retry?.error ?? '未知原因'}（首错：${String(first.error ?? '').slice(0, 200)}）` }
         }
+        // OOM 最小恢复：释放 ComfyUI 缓存模型后，同画布/同步数重试一次；不降尺寸、不降步、不静默。
+        if (!first?.ok && /(out of memory|cuda.*memory|allocation.*fail|显存不足)/i.test(String(first?.error ?? ''))) {
+          try {
+            if (typeof fetch === 'function' && client.baseUrl) {
+              await fetch(`${String(client.baseUrl).replace(/\/+$/, '')}/free`, {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ unload_models: true, free_memory: true }),
+                signal: AbortSignal.timeout(15000),
+              }).catch(() => {})
+            }
+          } catch { /* 释放失败也继续做同档重试 */ }
+          const retry = await client.run({ workflow, timeoutMs })
+          if (retry?.ok) {
+            const recovery = { reason: 'cuda_oom', freed: true, attempt: 2, stepsKept: inj?.steps ?? null, note: '已 /free 后同画布同档重试；未自动降尺寸/步数' }
+            if (inj && typeof inj === 'object') inj.oomRecovery = recovery
+            if (drawPlan) drawPlan.oomRecovery = recovery
+            return retry
+          }
+          return { ...retry, ok: false, error: `显存不足；已 /free 后同档重试仍失败：${retry?.error ?? '未知原因'}` }
+        }
         return first
       },
     })
