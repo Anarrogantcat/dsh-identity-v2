@@ -67,6 +67,17 @@
       <span class="chip">#图生图</span>
       <span class="chip">#参考图</span>
       <span class="chip">#改图</span>
+      <span class="chip">#换装</span>
+      <span class="chip">#局部重绘</span>
+      <span class="chip">#扩图</span>
+      <span class="chip">#抠图</span>
+      <span class="chip">#三视图</span>
+      <span class="chip">#群像</span>
+      <span class="chip">#电脑壁纸</span>
+      <span class="chip">#轻小说封面</span>
+      <span class="chip">#九宫格</span>
+      <span class="chip">#批量任务</span>
+      <span class="chip">#多图参考</span>
       <span class="chip">#重画 [改法]</span>
       <span class="chip">#画状态</span>
       <span class="chip">#画历史</span>
@@ -110,7 +121,16 @@
       <div class="row"><span class="k">#图生图</span><span class="v">把参考图当底图 <b>重新画</b>：保留大致构图，按你的文字改内容/风格；默认强度 0.45</span></div>
       <div class="row"><span class="k">#参考图</span><span class="v">把参考图只当 <b>参考</b>（人物/画风/要素），重新构图出一张新图；更像灵感板，不是直接描底</span></div>
       <div class="row"><span class="k">#改图</span><span class="v">Qwen-Image 原生<b>按说明编辑</b>：改你指定的地方，脸和整体构图尽量保持（实测 21–28s）；别名 <code>#编辑 #修图 #p图</code></span></div>
+      <div class="row"><span class="k">换装 / 换背景 / 换天气</span><span class="v">带原图：<code>#换装 &lt;服装要求&gt;</code> · <code>#换背景 &lt;背景描述&gt;</code> · <code>#换天气 &lt;天气/季节&gt;</code>；只改指定部分，人物身份/姿势/构图保持，换装和换背景已真机验收</span></div>
+      <div class="row"><span class="k">消除 / 修手 / 修脸 / 修丝袜</span><span class="v">带原图：<code>#消除 &lt;要去掉的东西&gt;</code> · <code>#修手</code> · <code>#修脸</code> · <code>#修丝袜</code>（后面可加要求）。再带第二张<b>同尺寸 mask（白=改，黑=留）</b>就走严格局部重绘：mask 外回贴原像素；实测可去水印、修手部划痕糊块、修脸部斑点、修丝袜勾丝</span></div>
+      <div class="row"><span class="k">重打光 / 老图修复</span><span class="v">带原图：<code>#重打光 &lt;光影要求&gt;</code>（如黄昏金色侧逆光）· <code>#老图修复 [补充]</code>（去划痕/泛黄/噪点）；已验证只改光线或恢复照片、不锁回旧脸</span></div>
       </div><div>
+      <div class="row"><span class="k">#局部重绘</span><span class="v">带<b>两张图</b>：第一张原图，第二张 mask（白色=要改，黑色=保留，同尺寸）。<code>#局部重绘 &lt;改动描述&gt;</code>；只改白色区域，黑色区域逐像素回贴原图（已测 mask 外 0 改动）</span></div>
+      <div class="row"><span class="k">#扩图 / #抠图</span><span class="v"><code>#扩图 16:9|16:10|4:3|3:2|1:1|3:4|2:3|9:16|21:9 [延伸描述]</code> 带原图：按画幅向两侧补全，不裁原图；<b>原图内部像素保持</b>，仅 32px 接缝羽化。<code>#抠图</code> 带原图：RMBG-2.0 输出透明底 RGBA PNG</span></div>
+      <div class="row"><span class="k">#线稿上色 / #边缘锁 / #区域</span><span class="v"><b>仅 SD15 专用</b>（不冒充 Krea2/MOSS）：<code>#线稿上色 &lt;描述&gt;</code> 带线稿/草图；<code>#边缘锁 &lt;描述&gt;</code> 带参考原图走 Canny；<code>#区域 &lt;左描述&gt; | &lt;右描述&gt; [| 公共场景]</code> 左右分区提示（注意力引导，非精确逐像素）</span></div>
+      <div class="row"><span class="k">#细节增强</span><span class="v">带原图 + 同尺寸 mask（白改黑留）：<code>#细节增强 &lt;细节要求&gt;</code> 只改白区细节，mask 外回贴原像素（实测区外 0 改动）</span></div>
+      <div class="row"><span class="k">#三视图 / #群像</span><span class="v"><code>#三视图 &lt;角色描述&gt;</code> 单张 F/B/H 整板；<code>#群像 2|3|4|5 &lt;公共场景&gt; | &lt;角色1&gt; | &lt;角色2&gt; ...</code> 用 <code>|</code> 分段；2–3 人 Composer，4–5 人五色 BBOX</span></div>
+      <div class="row"><span class="k">#街景群像 / #主次景深</span><span class="v"><code>#街景群像 N ...</code> 街景+路人背景群像；<code>#主次景深 &lt;场景&gt; | &lt;前景主角&gt; | &lt;后景配角&gt;</code> 前景大而清晰、后景小且柔化（Free boxes + 浅景深）</span></div>
       <div class="row"><span class="k">#姿势</span><span class="v">例：<code>#姿势 让她坐在窗边</code> + 一张姿势参考图（OpenPose 骨架）</span></div>
       <div class="row"><span class="k">#深度</span><span class="v">例：<code>#深度 换成雨夜街道</code> + 一张参考图（DepthAnything 深度/构图控制）；说「浅景深」这类摄影词不算深度控制</span></div>
       <div class="row"><span class="k">图怎么给</span><span class="v">先把图发出来，再用对应指令 + 描述；QQ 图片地址会自动下载。带图命令没带图会直说，不会乱切分支</span></div>
@@ -125,6 +145,15 @@
       <div class="row"><span class="k">MOSS / Qwen</span><span class="v">MOSS：默认 <b>Dirty-MossV2 50 步 euler/sgm_uniform + Spectrum 缓存加速</b>（KSampler 仍 50 步）；轻量档 25 步，常规只分 <b>50 / 25</b>。Qwen 9 步，<code>#海报</code> 用它写中文标题</span></div>
       <div class="row"><span class="k">风格帮助卡</span><span class="v">发 <code>#画风</code> / <code>#风格</code> / <code>#帮助 画风</code> 看风格帮助图卡（19 套词表 + 使用说明）；<code>#画风 文字</code> 看文字版词表；只发风格词不会开画</span></div>
       <div class="row"><span class="k">场景帮助卡</span><span class="v">发 <code>#场景帮助</code> / <code>#场景 帮助</code> / <code>#场景目录</code> / <code>#帮助 场景</code> 看<b>场景能力目录</b>：每个场景带使用说明和示例指令；<code>#场景 &lt;描述&gt;</code> 仍正常出分镜/场景图</span></div>
+      <div class="row"><span class="k">批量 / 差分</span><span class="v"><code>#矩阵 101,202,303,404 &lt;描述&gt;</code> 固定提示词按多个种子真实出 2–6 张（逐张落盘/历史）；<code>#差分 表情|动作|服装 &lt;带「画你」或角色名的描述&gt;</code> 同 seed 出 4 张表情/动作/服装差分</span></div>
+      <div class="row"><span class="k">模板 / 画幅</span><span class="v"><code>#电脑壁纸 &lt;描述&gt;</code> 2560×1440 · <code>#手机壁纸 &lt;描述&gt;</code> 1536×2048 · <code>#电影宽银幕 &lt;描述&gt;</code> 2520×1080(21:9) · <code>#卡牌立绘 &lt;描述&gt;</code> 1024×1536；均已真机落盘</span></div>
+      <div class="row"><span class="k">封面 / 卡牌排版</span><span class="v"><code>#轻小说封面 &lt;书名&gt; | &lt;作者&gt; | &lt;画面描述&gt;</code>、<code>#卡牌排版 &lt;角色名&gt; | &lt;描述&gt;</code>：Krea2 生成无字插画 + 本地固定版式渲染中文标题/作者/SSR/名字牌（1024×1536，实测中文清晰）</span></div>
+      <div class="row"><span class="k">九宫格 / 超分</span><span class="v"><code>#九宫格 &lt;描述&gt;</code>：SD15 一次 9 格不同图 + ImageGridComposite3x3 合成 1536×1536 单张；<code>#超分</code> 带原图：4x-UltraSharp 放大 4 倍（512×768→2048×3072 已测）</span></div>
+      <div class="row"><span class="k">无字净图 / 材质</span><span class="v"><code>#无字净图 [补充]</code> 带带字原图：去文字/水印、补全背景（实测 WATERMARK 清除）；<code>#材质 黑丝|金属|皮革|丝绸|战损|真实皮肤 &lt;描述&gt;</code>：材质专项模板（真实皮肤有同 seed with/without 对照）</span></div>
+      <div class="row"><span class="k">参数矩阵 / 批量任务表</span><span class="v"><code>#参数矩阵 101,202 | 4,6 &lt;描述&gt;</code> 种子×步数二维真跑（2×2=4 张已验）；<code>#批量任务 &lt;描述1&gt; ; &lt;描述2&gt;</code> 提交任务表；每项落盘、自动归档到 <code>outDir/archive/&lt;任务id&gt;/</code>，重试 1 次；<code>#任务表 [id]</code> 查状态/路径/错误</span></div>
+      <div class="row"><span class="k">暂停 / 断点续跑</span><span class="v">批量任务开头逐项检查：<code>draw.taskQueue.nightPause {from,to}</code> 夜间静默、<code>minFreeVramMb</code> 显存余量阈值；命中则标 paused 且不偷跑。解除后 <code>#续跑 [id]</code> 跳过已完成、只跑 pending/failed；重启中断的 running 自动回 pending（均已真机/单测验证）</span></div>
+      <div class="row"><span class="k">多图参考 / 风格</span><span class="v"><code>#多图参考 &lt;融合要求&gt;</code> 带 2–4 张图（图1人物+图2服装/场景，Qwen GH image_01..）；<code>#风格迁移 &lt;目标风格&gt;</code> 带原图（水彩实机）；<code>#风格混合 &lt;描述&gt;</code> 固定同时挂 Flat_anime_Krea + 电影胶片 TJFilm 两条 Krea2 风格 LoRA（两条均已验证生效）</span></div>
+      <div class="row"><span class="k">白模渲染 / 概念图</span><span class="v"><code>#白模渲染 &lt;描述&gt;</code> 带白模/灰模图：<b>仅 SD15 Canny ControlNet</b>（低阈值 40/100 更贴白模）；<code>#室内概念</code> / <code>#产品概念</code> / <code>#建筑概念 &lt;描述&gt;</code>：均为概念设计效果图，不是精确 3D、工程图或施工图</span></div>
       <div class="row"><span class="k">切引擎 / 底模</span><span class="v">设置 → 引擎与底模 → 出图引擎；或 <code>#引擎 moss</code> / <code>#引擎 k2</code> / <code>#引擎 qwen</code>；MOSS 子底模可在同处选 <code>Dirty / SFT / Base…</code></span></div>
       <div class="row"><span class="k">尺寸 / 二采</span><span class="v">描述里写 <code>2560x1440 / 16:9 / 电脑壁纸 / 1K / 草稿 / 特写 / 全身</code>；Krea2 two-stage 默认开；MOSS 默认单采 50 步直出 2K，只有二采/成片才放大二段</span></div>
       <div class="row"><span class="k">材质 / 姿势</span><span class="v"><b>仅简短一句话自然语言</b>：丝袜/皮革自动补「哑光尼龙、无塑料反光」；方位写「画面左右」并说清单人；只写姿势自动补「人物完整可见、头顶脚下留白、双腿等长」。长句/多句/详细提示词不自动补，原样保留且<b>不按 token 预算截断</b></span></div>

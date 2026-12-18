@@ -44,6 +44,47 @@ export const COMMANDS = Object.freeze([
   { name: '图生图', alias: ['img2img'], usage: '#图生图 <要求>（带一张参考图）', desc: '带图重绘：保留大致构图，按新要求重新画' },
   { name: '参考图', alias: ['reference', '垫图'], usage: '#参考图 <描述>（带一张参考图）', desc: '带一张图作参考，画出新图' },
   { name: '改图', alias: ['编辑', '修图', 'p图'], usage: '#改图 <要改什么>（带原图）', desc: '按说明编辑原图（只改指定的地方，脸和构图尽量保持）' },
+  { name: '换装', alias: ['换衣服', '换衣'], usage: '#换装 <服装要求>（带原图）', desc: '只换衣服：人脸、发型、姿势和构图保持' },
+  { name: '换背景', alias: ['换场景'], usage: '#换背景 <背景描述>（带原图）', desc: '只换背景：前景人物保持，边缘光影自然融合' },
+  { name: '换天气', alias: ['换季节'], usage: '#换天气 <天气/季节>（带原图）', desc: '换天气/季节氛围：保持主体人物与构图' },
+  { name: '消除', alias: ['去杂物', '去除'], usage: '#消除 <要去掉的东西>（带原图；可再带 mask）', desc: '去掉杂物/路人/文字等并按 mask 自然补全' },
+  { name: '修手', alias: ['修手部'], usage: '#修手 [要求]（带原图；可再带 mask）', desc: '局部修复手部；不重画整个人' },
+  { name: '修脸', alias: ['修面部'], usage: '#修脸 [要求]（带原图；可再带 mask）', desc: '修复脸部细节，保持人物身份' },
+  { name: '修丝袜', alias: ['修袜'], usage: '#修丝袜 [要求]（带原图；可再带 mask）', desc: '修复丝袜纹理/边缘/破损，局部修改' },
+  { name: '重打光', alias: ['打光', '改光'], usage: '#重打光 <光影要求>（带原图）', desc: '重新打光/改色温：只改光线，保持人物与构图' },
+  { name: '老图修复', alias: ['老照片修复', '修复老图'], usage: '#老图修复 [补充要求]（带原图）', desc: '去划痕/噪点/泛黄，恢复色彩与细节' },
+  { name: '局部重绘', alias: ['局部修改', '重绘局部'], usage: '#局部重绘 <改动描述>（带两张图：原图 + 白改黑留的 mask）', desc: '只改白色 mask 区域，mask 外回贴原像素' },
+  { name: '扩图', alias: ['扩画幅'], usage: '#扩图 16:9|16:10|4:3|3:2|1:1|3:4|2:3|9:16|21:9 [延伸描述]（带原图）', desc: '把原图向外扩到指定画幅，保持原区像素并自然延伸' },
+  { name: '抠图', alias: ['透明底'], usage: '#抠图（带原图）', desc: 'RMBG 抠图，输出带 alpha 的透明底 PNG' },
+  { name: '线稿上色', alias: ['草图上色', '线稿'], usage: '#线稿上色 <描述>（带线稿/草图；仅 SD15）', desc: 'SD15 线稿 ControlNet 上色（仅 SD15 专用，不冒充 Krea2/MOSS）' },
+  { name: '边缘锁', alias: ['边缘控制', 'canny'], usage: '#边缘锁 <描述>（带参考原图；仅 SD15）', desc: 'SD15 Canny ControlNet 锁边缘/构图（仅 SD15 专用）' },
+  { name: '区域', alias: ['区域提示', '分区提示', '分色框'], usage: '#区域 <左区描述> | <右区描述> [| 公共场景]（SD15 专用）', desc: '左右两区独立提示的 RegionalSampler（已验证，非像素级约束）' },
+  { name: '细节增强', alias: ['分块细节'], usage: '#细节增强 <细节要求>（原图 + 白改黑留 mask）', desc: '只增强白色 mask 区域细节，mask 外回贴原像素' },
+  { name: '三视图', alias: ['角色三视图'], usage: '#三视图 <角色描述>', desc: '固定角色 F/B/H 三视图整板（应用 yusu-tri-view 提示包，单张输出）' },
+  { name: '群像', alias: ['多人合影', '多人群像'], usage: '#群像 2|3|4|5 <公共场景> | <角色1> | <角色2> ...', desc: '2–3 人 Krea2 Composer / 4–5 人 BBOX Element Framing；人数与站位可控' },
+  { name: '街景群像', alias: ['街景路人', '路人群像'], usage: '#街景群像 2|3|4|5 <街景> | <角色1> | ...', desc: '街景/路人背景的群像专用入口（Composer/BBOX）' },
+  { name: '主次景深', alias: ['景深分离'], usage: '#主次景深 <场景> | <前景主角> | <后景配角>', desc: '双人 Composer Free boxes + 浅景深：前景清晰主角、后景小配角' },
+  { name: '电脑壁纸', alias: ['桌面壁纸', 'pc壁纸'], usage: '#电脑壁纸 <描述>', desc: '固定 2560×1440 2K 电脑壁纸模板（落盘/历史）' },
+  { name: '手机壁纸', alias: ['竖屏壁纸', 'phone壁纸'], usage: '#手机壁纸 <描述>', desc: '固定 1536×2048 2K 手机壁纸模板（落盘/历史）' },
+  { name: '电影宽银幕', alias: ['宽银幕', '电影画幅'], usage: '#电影宽银幕 <描述>', desc: '2520×1080 21:9 电影宽银幕模板' },
+  { name: '卡牌立绘', alias: ['角色卡牌'], usage: '#卡牌立绘 <角色描述>', desc: '1024×1536 卡牌比例立绘，提示留标题/属性区' },
+  { name: '轻小说封面', alias: ['小说封面', '封面排版'], usage: '#轻小说封面 <书名> | <作者> | <画面描述>', desc: '插画 + 本地固定版式中文书名/作者排版（1024×1536）' },
+  { name: '卡牌排版', alias: ['卡牌标题'], usage: '#卡牌排版 <角色名> | <描述>', desc: '卡牌立绘 + 本地边框/SSR/名字牌固定版式（1024×1536）' },
+  { name: '九宫格', alias: ['九宫格分镜', '分镜九宫格'], usage: '#九宫格 <画面描述>', desc: 'SD15 一次 9 格不同图 + ImageGridComposite3x3 合成 1536×1536 单张' },
+  { name: '超分', alias: ['放大', '4x超分'], usage: '#超分（带原图）', desc: '4x-UltraSharp 超分放大 4 倍，落盘/历史' },
+  { name: '无字净图', alias: ['去字', '无字'], usage: '#无字净图 [补充要求]（带带字原图）', desc: '去除图中文字/水印并自然补全，保留主体与构图' },
+  { name: '材质', alias: ['材质专项'], usage: '#材质 黑丝|金属|皮革|丝绸|战损|真实皮肤 <描述>', desc: '材质专项模板（含黑丝尼龙/真实皮肤/金属/皮革/丝绸/战损）' },
+  { name: '参数矩阵', alias: ['扫参数', '步骤矩阵'], usage: '#参数矩阵 <种子列表> | <步数列表> <描述>', desc: '种子×步数二维参数矩阵，逐张真跑、命名任务、自动归档，可续跑' },
+  { name: '批量任务', alias: ['批处理', '任务批量'], usage: '#批量任务 <描述1> ; <描述2> [; ...]', desc: '提交 1–10 条任务表，逐条落盘/可查状态；失败重试/断点续跑/自动归档' },
+  { name: '任务表', alias: ['任务状态', 'tasks'], usage: '#任务表 [id]', desc: '查看最近或指定批量任务表的状态、结果路径、归档路径与错误' },
+  { name: '续跑', alias: ['继续任务', 'resume'], usage: '#续跑 [id]', desc: '跳过已完成，只续跑 pending/failed 任务；遇夜间/显存阈值守卫会保持暂停' },
+  { name: '多图参考', alias: ['多参考', '参考融合'], usage: '#多图参考 <融合要求>（带 2–4 张参考图）', desc: 'Qwen 2.1 GH 同时接多张图（image_01..），真机融合人物/服装' },
+  { name: '风格迁移', alias: ['转画风', '画风迁移'], usage: '#风格迁移 <目标风格>（带原图）', desc: '保留人物/构图，只改画风笔触色彩（Qwen 编辑）' },
+  { name: '风格混合', alias: ['混合风格', '风格双拼'], usage: '#风格混合 <描述>', desc: 'Krea2 同时挂两条风格 LoRA（Flat_anime_Krea + 电影胶片 TJFilm）真机混合' },
+  { name: '白模渲染', alias: ['白模转渲染'], usage: '#白模渲染 <描述>（带白模/灰模图；SD15 Canny 概念）', desc: 'SD15 Canny ControlNet 结构渲染；仅概念，非精确3D' },
+  { name: '室内概念', alias: ['室内设计概念'], usage: '#室内概念 <描述>', desc: '室内设计概念效果图（仅概念，不保证精确3D/施工结构）' },
+  { name: '产品概念', alias: ['产品设计概念'], usage: '#产品概念 <描述>', desc: '产品设计概念渲染图（仅概念，不是工程图）' },
+  { name: '建筑概念', alias: ['建筑效果概念'], usage: '#建筑概念 <描述>', desc: '建筑外观概念效果图（仅概念，不是施工图/精确3D）' },
   { name: '姿势', alias: ['pose', '动作'], usage: '#姿势 <描述>（带姿势参考图）', desc: '照参考图的姿势/动作画一张' },
   { name: '深度', alias: ['depth', '景深'], usage: '#深度 <描述>（带参考图）', desc: '用参考图的深度/构图控制画一张' },
   { name: '动漫', alias: ['二次元', 'anime'], usage: '#动漫 <描述>', desc: '动漫/二次元画风' },
@@ -60,6 +101,7 @@ export const COMMANDS = Object.freeze([
   { name: '抽卡', alias: ['gacha'], usage: '#抽卡', desc: '说明：抽卡不是这个 bot 的功能' },
   { name: '重画', alias: ['redraw'], usage: '#重画 [修改要求]', desc: '照上一张接着画；后面可写「这张人体不行，改自然点」' },
   { name: '矩阵', alias: ['种子矩阵', 'seedmatrix'], usage: '#矩阵 101,202,303,404 <描述>', desc: '固定提示词/参数，按多个种子真实出图（2–6 张，逐张落盘，不绕过队列/历史）' },
+  { name: '差分', alias: ['角色差分', 'variants'], usage: '#差分 表情|动作|服装 <带角色锁定的描述>', desc: '固定角色生成 4 张表情/动作/服装差分（同 seed、逐张落盘）' },
   { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看队列、引擎、MOSS 50 步/Spectrum、LoRA 与降档' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史 [N]', desc: '最近画过的图/提示词；#画历史 N 看第 N 张' },
   { name: '好图', alias: ['像了', '好评'], usage: '#好图', desc: '上一张「像」：进经验库，导演下次当少样本' },
@@ -161,6 +203,47 @@ const HELP_CARDS = Object.freeze({
   '图生图': 'draw-help.png',
   '参考图': 'draw-help.png',
   '改图': 'draw-help.png',
+  '换装': 'draw-help.png',
+  '换背景': 'draw-help.png',
+  '换天气': 'draw-help.png',
+  '消除': 'draw-help.png',
+  '修手': 'draw-help.png',
+  '修脸': 'draw-help.png',
+  '修丝袜': 'draw-help.png',
+  '重打光': 'draw-help.png',
+  '老图修复': 'draw-help.png',
+  '局部重绘': 'draw-help.png',
+  '扩图': 'draw-help.png',
+  '抠图': 'draw-help.png',
+  '线稿上色': 'draw-help.png',
+  '边缘锁': 'draw-help.png',
+  '区域': 'draw-help.png',
+  '细节增强': 'draw-help.png',
+  '三视图': 'draw-help.png',
+  '群像': 'draw-help.png',
+  '街景群像': 'draw-help.png',
+  '主次景深': 'draw-help.png',
+  '电脑壁纸': 'draw-help.png',
+  '手机壁纸': 'draw-help.png',
+  '电影宽银幕': 'draw-help.png',
+  '卡牌立绘': 'draw-help.png',
+  '轻小说封面': 'draw-help.png',
+  '卡牌排版': 'draw-help.png',
+  '九宫格': 'draw-help.png',
+  '超分': 'draw-help.png',
+  '无字净图': 'draw-help.png',
+  '材质': 'draw-help.png',
+  '参数矩阵': 'draw-help.png',
+  '批量任务': 'draw-help.png',
+  '任务表': 'draw-help.png',
+  '续跑': 'draw-help.png',
+  '多图参考': 'draw-help.png',
+  '风格迁移': 'draw-help.png',
+  '风格混合': 'draw-help.png',
+  '白模渲染': 'draw-help.png',
+  '室内概念': 'draw-help.png',
+  '产品概念': 'draw-help.png',
+  '建筑概念': 'draw-help.png',
   '姿势': 'draw-help.png',
   '深度': 'draw-help.png',
   '动漫': 'draw-help.png',
@@ -387,22 +470,52 @@ export async function dispatch(req = {}) {
       const extra = String(p.args ?? '').trim()
       return runCapability('画', `${last.text}${extra ? `，${extra}` : ''}`, req, { branch: last.branch || null, plan: last.plan || null })
     }
-    case '矩阵': {
-      const { parseSeedMatrixArgs, runSeedMatrix } = await import('../capability/drawMatrix.js')
-      const parsed = parseSeedMatrixArgs(p.args)
-      if (!parsed.ok) return { handled: true, ok: false, code: 'matrix_args', say: parsed.error }
-      const ev = req.ev ?? {}
-      const scene = ev.scene ?? sceneOf(ev.scope)
-      const userKey = String(ev.who ?? 'matrix')
-      const groupKey = scene === 'group' ? String(ev.scope ?? '').replace(/^group:/, '') : ''
-      const r = await runSeedMatrix({ seeds: parsed.seeds, prompt: parsed.prompt, cfg, scene, userKey, groupKey })
-      if (!r.ok) return { handled: true, ok: false, code: 'matrix_failed', say: `种子矩阵失败：${r.error || '未知原因'}`, media: r.media ?? [] }
-      return {
-        handled: true, ok: true,
-        say: `种子矩阵完成：${r.okCount}/${r.results.length} 张成功（种子 ${r.results.map((x) => x.seed).join(', ')}）${r.failCount ? `，${r.failCount} 张失败` : ''}。`,
-        media: r.media,
-      }
-    }
+    case '矩阵':
+    case '差分':
+      // 与 #画 一样只问能力注册表；具体解析/批量执行/落盘留档都在 capability 层。
+      return runCapability(p.name, p.args, req)
+    case '换装':
+    case '换背景':
+    case '换天气':
+    case '消除':
+    case '修手':
+    case '修脸':
+    case '修丝袜':
+    case '重打光':
+    case '老图修复':
+    case '局部重绘':
+    case '扩图':
+    case '抠图':
+    case '线稿上色':
+    case '边缘锁':
+    case '区域':
+    case '细节增强':
+    case '三视图':
+    case '群像':
+    case '街景群像':
+    case '主次景深':
+    case '电脑壁纸':
+    case '手机壁纸':
+    case '电影宽银幕':
+    case '卡牌立绘':
+    case '轻小说封面':
+    case '卡牌排版':
+    case '九宫格':
+    case '超分':
+    case '无字净图':
+    case '材质':
+    case '参数矩阵':
+    case '批量任务':
+    case '任务表':
+    case '续跑':
+    case '多图参考':
+    case '风格迁移':
+    case '风格混合':
+    case '白模渲染':
+    case '室内概念':
+    case '产品概念':
+    case '建筑概念':
+      return runCapability(p.name, p.args, req)
     case '图生图':
     case '参考图':
     case '改图':

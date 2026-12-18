@@ -36,6 +36,10 @@
 import { isOwnerEvent } from '../core/gate.js'
 import { history as drawHistory, formatHistory } from '../core/drawHistory.js'
 
+// 单张/批量出图都可能遇到大画布、MOSS 50 步或排队；注册表超时不能比实际主链更早误杀。
+const DRAW_SINGLE_TIMEOUT_MS = 15 * 60_000
+const DRAW_SERIES_TIMEOUT_MS = 60 * 60_000
+
 export function capabilityEntries() {
   return [
     {
@@ -53,7 +57,7 @@ export function capabilityEntries() {
       id: '画',
       provider: 'comfyui',
       // 生图比普通能力慢得多（排队 + ComfyUI 出图），默认 30s 会误杀
-      timeoutMs: 180_000,
+      timeoutMs: DRAW_SINGLE_TIMEOUT_MS,
       async run({ cfg, params }) {
         const text = String(params?.text ?? '').trim()
         if (!text) return { ok: false, code: 'bad_request', error: '用法：#画 <想画什么>' }
@@ -106,6 +110,114 @@ export function capabilityEntries() {
         return { ok: true, data: { say: r.data?.say ?? '画好了，瞧瞧。', saved: r.data?.saved ?? null } }
       },
     },
+    {
+      id: '矩阵',
+      provider: 'comfyui',
+      timeoutMs: DRAW_SERIES_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const { parseSeedMatrixArgs, runSeedMatrix } = await import('./drawMatrix.js')
+        const parsed = parseSeedMatrixArgs(params?.text ?? '')
+        if (!parsed.ok) return { ok: false, code: 'matrix_args', error: parsed.error }
+        const r = await runSeedMatrix({
+          seeds: parsed.seeds, prompt: parsed.prompt, cfg,
+          scene: params?.scene ?? 'web',
+          userKey: params?.userKey ?? 'matrix',
+          groupKey: params?.groupKey ?? '',
+        })
+        if (!r.ok) return { ok: false, code: 'matrix_failed', error: `种子矩阵失败：${r.error || '未知原因'}` }
+        return {
+          ok: true,
+          data: {
+            say: `种子矩阵完成：${r.okCount}/${r.results.length} 张成功（种子 ${r.results.map((x) => x.seed).join(', ')}）${r.failCount ? `，${r.failCount} 张失败` : ''}。`,
+            media: r.media,
+          },
+        }
+      },
+    },
+    {
+      id: '差分',
+      provider: 'comfyui',
+      timeoutMs: DRAW_SERIES_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const { parseVariantArgs, runVariantSheet } = await import('./drawVariants.js')
+        const parsed = parseVariantArgs(params?.text ?? '')
+        if (!parsed.ok) return { ok: false, code: 'variant_args', error: parsed.error }
+        const r = await runVariantSheet({
+          type: parsed.type, prompt: parsed.prompt, cfg,
+          scene: params?.scene ?? 'web',
+          userKey: params?.userKey ?? 'variants',
+          groupKey: params?.groupKey ?? '',
+        })
+        if (!r.ok) return { ok: false, code: 'variants_failed', error: `角色差分失败：${r.error || '未知原因'}` }
+        return {
+          ok: true,
+          data: {
+            say: `角色${parsed.type}差分：${r.okCount}/${r.results.length} 张成功${r.failCount ? `，${r.failCount} 张失败` : ''}。`,
+            media: r.media,
+          },
+        }
+      },
+    },
+    // P2 编辑与修复：指令类复用 draw edit；mask/扩图/抠图走同一队列+落盘+历史出口。
+    ...['换装', '换背景', '换天气', '消除', '修手', '修脸', '修丝袜', '重打光', '老图修复', '局部重绘', '扩图', '抠图'].map((id) => ({
+      id,
+      provider: 'comfyui',
+      timeoutMs: DRAW_SINGLE_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const { runEditCommand } = await import('./drawEdit.js')
+        return runEditCommand(id, cfg, params)
+      },
+    })),
+    // P3 控制/三视图/分块细节/群像/主次景深。
+    ...['线稿上色', '边缘锁', '区域', '细节增强', '三视图', '群像', '街景群像', '主次景深'].map((id) => ({
+      id,
+      provider: 'comfyui',
+      timeoutMs: DRAW_SINGLE_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const { runP3Command } = await import('./drawP3.js')
+        return runP3Command(id, cfg, params)
+      },
+    })),
+    // P4 模板/排版/高清/材质。
+    ...['电脑壁纸', '手机壁纸', '电影宽银幕', '卡牌立绘', '轻小说封面', '卡牌排版', '九宫格', '超分', '无字净图', '材质'].map((id) => ({
+      id,
+      provider: 'comfyui',
+      timeoutMs: DRAW_SINGLE_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const { runTemplateCommand } = await import('./drawTemplates.js')
+        return runTemplateCommand(id, cfg, params)
+      },
+    })),
+    // P5 批量与自动化：参数矩阵/批量任务/任务表/续跑。
+    ...['参数矩阵', '批量任务', '续跑'].map((id) => ({
+      id,
+      provider: 'comfyui',
+      timeoutMs: DRAW_SERIES_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const q = await import('./taskQueue.js')
+        const fn = id === '参数矩阵' ? q.runMatrixCommand : id === '批量任务' ? q.runBatchCommand : q.resumeCommand
+        return fn(cfg, params)
+      },
+    })),
+    {
+      id: '任务表',
+      provider: 'comfyui',
+      timeoutMs: DRAW_SINGLE_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const q = await import('./taskQueue.js')
+        return q.taskTableCommand(cfg, params)
+      },
+    },
+    // P6 收口：多图参考/风格迁移/风格混合/白模渲染/概念图。
+    ...['多图参考', '风格迁移', '风格混合', '白模渲染', '室内概念', '产品概念', '建筑概念'].map((id) => ({
+      id,
+      provider: 'comfyui',
+      timeoutMs: DRAW_SINGLE_TIMEOUT_MS,
+      async run({ cfg, params }) {
+        const { runExtraCommand } = await import('./drawExtras.js')
+        return runExtraCommand(id, cfg, params)
+      },
+    })),
     {
       id: '画状态',
       provider: 'comfyui',
@@ -372,13 +484,16 @@ export function capabilityEntries() {
         const { dataPath } = await import('../core/infra/store.js')
         const { saveConfig } = await import('../core/infra/config.js')
         const { registerRoot } = await import('../core/privacy.js')
+        const { characterKeyOf } = await import('./draw.js')
 
         const all = Array.isArray(cfg?.draw?.characters) ? cfg.draw.characters : []
         const roots = () => (Array.isArray(cfg?.privacy?.fileRoots) ? cfg.privacy.fileRoots : [])
         const slug = (n) => String(n).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 32)
+        const meKey = characterKeyOf(cfg, me, ev.scope)
+        const isMine = (c) => String(c?.owner ?? '') === meKey || String(c?.owner ?? '') === me
         // 自己看得见的：自己的 + 主人锁的公共角色
-        const visible = all.filter((c) => !c.owner || String(c.owner) === me)
-        const canEdit = (c) => (c.owner ? String(c.owner) === me : isOwner)
+        const visible = all.filter((c) => !c.owner || isMine(c))
+        const canEdit = (c) => (c.owner ? isMine(c) : isOwner)
 
         // 列表：她 + 自己可见的角色
         if (/^(列表|名单|ls)$/i.test(text)) {
@@ -396,7 +511,7 @@ export function capabilityEntries() {
         // 全部清空：主人清全部（含她自己的脸）；别人只清自己的角色
         if (/^(全部清空|清空全部|都清掉|全都忘了)$/.test(text)) {
           if (!isOwner) {
-            const left = all.filter((c) => String(c.owner) !== me)
+            const left = all.filter((c) => !c.owner || !isMine(c))
             const r = await saveConfig({ draw: { characters: left } })
             return r?.ok
               ? { ok: true, data: { say: '好，你自己的角色脸都清掉了（公共角色还在）。' } }
@@ -521,8 +636,9 @@ export function capabilityEntries() {
         }
 
         // 角色分库：主人锁的是公共角色（owner 空，谁都能画），群友锁的是自己的（只有自己看得见）
-        const owner = isOwner ? '' : me
-        const left = all.filter((c) => !(c.name === name && String(c.owner ?? '') === owner))
+        // 与 draw.characterKeyOf 同口径：characterPerScope=true 时必须存带 scope 的 owner，否则之后选不中。
+        const owner = isOwner ? '' : meKey
+        const left = all.filter((c) => !(c.name === name && (owner ? isMine(c) : !c.owner)))
         left.push({ name, path: dst, at: Date.now(), owner })
         const r = await saveConfig({ draw: { characters: left }, privacy: { fileRoots: roots() } })
         if (!r?.ok) return { ok: false, code: 'save_failed', error: '记住了图，但配置没写进去（下次还得再定一次）' }

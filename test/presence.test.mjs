@@ -4,7 +4,8 @@ import { state, quietNow, demo, clearDemo, maybeWander, line, PRESENCE_DEFAULTS,
 
 /** 造一个干净配置（不等于默认，方便断言改动） */
 function cfg(patch = {}) {
-  return { presence: { ...PRESENCE_DEFAULTS, ...patch } }
+  // 这些用例验证 demo/away/enabled 状态机，不应随真实凌晨睡眠窗口抖动；把 nap 显式关掉。
+  return { presence: { ...PRESENCE_DEFAULTS, napFrom: 24, napTo: 24, ...patch } }
 }
 
 test('关着的时候从不安静（随时回）', () => {

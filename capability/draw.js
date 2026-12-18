@@ -2450,11 +2450,13 @@ export async function draw(input = {}) {
     const isOwner = owners.length > 0 && owners.includes(whoRaw)
     const whoKey = characterKeyOf(input.cfg, whoRaw, input.scope)
     let role = pickCharacter(text, chars, whoKey)
+    // 兼容历史未带 scope 前缀的 owner：characterPerScope=true 时也认裸 who。
+    if (!role && whoKey !== whoRaw) role = pickCharacter(text, chars, whoRaw)
     // 群友说「画我」→ 用他自己最近锁的那张脸；没有就明确要他去锁，别按描述瞎画
     if (!role && !isOwner && wantsOwnFace(text)) {
       // 一位群友可以锁多个角色（#定妆 名字 可以锁很多条）。
       // 「画我」如果只锁了一个 → 就用它；锁了多个又没点名 → 让他选，别默默挑"最近那个"（会画错人）。
-      const mine = myCharacters(chars, whoKey)
+      const mine = [...myCharacters(chars, whoKey), ...(whoKey !== whoRaw ? myCharacters(chars, whoRaw) : [])]
       if (mine.length > 1) {
         return {
           ok: false,

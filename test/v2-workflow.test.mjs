@@ -8,6 +8,7 @@ import { catalog } from '../capability/lora-catalog.js'
 import { stripHashDrawPrefix, shouldEnrichPrompt } from '../capability/draw.js'
 import { compose } from '../capability/prompt.js'
 import { parseSeedMatrixArgs } from '../capability/drawMatrix.js'
+import { parseVariantArgs, runVariantSheet } from '../capability/drawVariants.js'
 
 const TEMPLATE = JSON.parse(await readFile(new URL('../assets/comfyui/moss_base.json', import.meta.url), 'utf8'))
 const NOTES = JSON.parse(await readFile(new URL('../assets/comfyui/lora-notes.json', import.meta.url), 'utf8'))
@@ -165,6 +166,45 @@ test('P5: 种子矩阵参数解析（范围、去重、2–6 张限制）', () =
   assert.equal(a.prompt, '一位银发少女在窗边看书')
   assert.equal(parseSeedMatrixArgs('101 只有一张').ok, false)
   assert.equal(parseSeedMatrixArgs('1,2,3,4,5,6,7 太多了').ok, false)
+})
+
+test('P3: 角色差分参数解析要求固定角色并映射四变体', () => {
+  const face = parseVariantArgs('表情 画你：坐在窗边看书')
+  assert.equal(face.ok, true)
+  assert.equal(face.type, '表情')
+  assert.equal(face.prompt, '画你：坐在窗边看书')
+  assert.equal(face.variants.length, 4)
+  assert.deepEqual(parseVariantArgs('服装 画我：在樱花树下').variants, [
+    '穿着白色连衣裙', '穿着黑色皮夹克', '穿着米色针织衫', '穿着深蓝色制服',
+  ])
+  assert.equal(parseVariantArgs('表情 一位银发少女').ok, false)
+  assert.equal(parseVariantArgs('姿势 画你：站立').ok, false)
+  assert.equal(parseVariantArgs('动作').ok, false)
+})
+
+test('P3: 差分通过现有 draw 主链逐张跑完，同 seed、4 张独立结果且不吞失败', async () => {
+  const calls = []
+  const runDraw = async (input) => {
+    calls.push(input)
+    if (calls.length === 2) return { ok: false, error: '模拟失败' }
+    return { ok: true, data: { saved: { path: `out-${calls.length}.png` }, ms: calls.length * 10 } }
+  }
+  const r = await runVariantSheet({
+    type: '动作', prompt: '画你：在窗边', cfg: { x: 1 }, scene: 'web', userKey: 'u', seed: 777,
+    canvas: { width: 512, height: 768 }, runDraw,
+  })
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls.map((c) => c.seed), [777, 777, 777, 777])
+  assert.deepEqual(calls.map((c) => c.source), ['variant-sheet', 'variant-sheet', 'variant-sheet', 'variant-sheet'])
+  assert.equal(calls[0].text, '#画 画你：在窗边，安静地站着')
+  assert.deepEqual(calls[0].canvas, { width: 512, height: 768 })
+  assert.equal(r.ok, true)
+  assert.equal(r.okCount, 3)
+  assert.equal(r.failCount, 1)
+  assert.equal(r.results[1].ok, false)
+  assert.equal(r.results[1].error, '模拟失败')
+  assert.equal(r.media.length, 3)
+  assert.equal(r.media[0].name, '动作-1.png')
 })
 
 test('M4: OOM 同档恢复可把 VAEDecode 换成 VAEDecodeTiled 且不降尺寸/步数', () => {

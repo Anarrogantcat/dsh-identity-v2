@@ -1,4 +1,5 @@
 import { draw } from './draw.js'
+import { runDrawSeries } from './drawSeries.js'
 
 /** 解析 "#矩阵 101,202-203 ..."：返回去重 seed 列表和提示词。只做纯解析，方便单测。 */
 export function parseSeedMatrixArgs(args = '') {
@@ -31,32 +32,10 @@ export async function runSeedMatrix({ seeds = [], prompt = '', cfg = {}, scene =
   if (list.length < 2) return { ok: false, error: '需要 2–6 个种子' }
   const body = String(prompt ?? '').trim()
   if (!body) return { ok: false, error: '缺少描述' }
-  const media = []
-  const results = []
-  for (const seed of list) {
-    let r
-    try {
-      r = await runDraw({
-        text: `#画 ${body}`, cfg, seed, scene, userKey, groupKey,
-        source: 'seed-matrix', ...(canvas ? { canvas } : {}),
-      })
-    } catch (err) {
-      r = { ok: false, error: String(err?.message ?? err) }
-    }
-    if (r?.ok && r.data?.saved?.path) {
-      media.push({ type: 'image', path: String(r.data.saved.path), name: `seed-${seed}.png` })
-      results.push({ seed, ok: true, path: r.data.saved.path, ms: r.data.ms ?? null, planId: r.data.plan?.planId ?? null })
-    } else {
-      results.push({ seed, ok: false, error: r?.error ?? '未知错误' })
-    }
-  }
-  const okCount = results.filter((x) => x.ok).length
-  return {
-    ok: okCount > 0,
-    media,
-    results,
-    okCount,
-    failCount: results.length - okCount,
-    error: okCount ? null : (results[0]?.error ?? '全部失败'),
-  }
+  const jobs = list.map((seed) => ({
+    text: `#画 ${body}`, seed,
+    source: 'seed-matrix', ...(canvas ? { canvas } : {}),
+    fileName: `seed-${seed}.png`, meta: { seed },
+  }))
+  return runDrawSeries({ jobs, cfg, scene, userKey, groupKey, runDraw })
 }
