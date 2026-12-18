@@ -61,6 +61,7 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 - 一套显式 `#` 指令入口、三个引擎：Krea2（默认 Muse V4 fp8）、MOSS（默认 Dirty-MossV2，默认 50 步 euler/sgm_uniform + Spectrum 缓存，可关）、Qwen（海报/带字/已验收的编辑）。
 - 默认 3:4 画布 **1536×2048**。Krea2 用 two-stage；MOSS 默认单采 50 步直出 2K，二采/成片才放大二段。面板可在 **设置 → 引擎与底模 / MOSS 引擎** 切换引擎、底模、MOSS 50 步与 Spectrum。
 - LoRA 最多 **4 条非滑块生效**；手动 > 角色 > Recipe/风格 > 自动 > 面板默认；超限丢弃低优先级并说明，不压缩强度。`#lora` 按引擎校验，MOSS 条可直接手动叠。
+- Krea2 默认组只留文本融合、体态、细节；**写实风格条（RealisticSnapshot / photoreal / realism_engine）不默认**，由 `loraRules` + `resolveIntents` 按提示词自动选（写实/超写实/照片感/电影感/国风等）；动漫自动走动漫分支/底模。
 - 新 LoRA 放 `models/loras`：`#lora 扫描` → `#lora 文本` 找序号 → `#lora 试 N`（本地 A/B，无云端）→ `#lora 采用/拒绝 N`；本地登记在数据目录 `loras.local.json`，不写回随包 notes。**未采用/待验收不进自动匹配**。
 - 帮助卡：`#画风` / `#风格` / `#帮助 画风` 看风格帮助卡（`#画风 文字` 看词表）；`#场景帮助` / `#场景目录` / `#场景 帮助` / `#帮助 场景` 看场景能力目录（每个场景带使用说明和使用指令）。
 - MOSS 默认 LoRA 组保持启用；同时读取整段自然语言描述 + 最终提示词做本地语义匹配（如油画厚涂、半写实 CG、电影感数字插画），自动替换 MOSS 风格槽并启用对应条，不要求写 `@触发词`。触发词 `@NJSW33T` / `@painterly cine` / `@neoanime` 仍兼容；`Moss-nai5` 和 `mossE794` 不叠加速条。NSFW 不设内容过滤/拒答。

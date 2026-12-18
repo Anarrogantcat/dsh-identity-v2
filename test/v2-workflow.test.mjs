@@ -26,6 +26,9 @@ test('M0: 内置默认是 Muse V4 fp8 / Dirty 50 步官方参数', () => {
   assert.ok(DEFAULTS.draw.moss.loras.some((x) => x.name === 'moss_pussy_lora_v3.0.safetensors'))
   assert.equal(DEFAULTS.draw.negative.length, 0)
   assert.equal(DEFAULTS.draw.moss.negative.length, 0)
+  const k2Defs = DEFAULTS.draw.loras.defaults.map((x) => x.name)
+  assert.equal(k2Defs.some((n) => /RealisticSnapshotKrea2V2|photoreal_epoch_10e9|realism_engine_krea2/.test(n)), false)
+  assert.ok(k2Defs.includes('Detailer-KREA2.safetensors'))
 })
 
 test('M0: NSS/moss_pussy 不再误标成 zimage；6 个新 LoRA 已登记', () => {

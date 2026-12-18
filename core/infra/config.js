@@ -539,13 +539,12 @@ export const DEFAULTS = Object.freeze({
       // B=下列精简组（RealisticSnapshot@1 + TextFusion@1 + photoreal@0.4 + bodyFIT@0.5 +
       //   Detailer@0.45 + realism_engine@0.35）→ 大腿可见毛孔、皮肤更哑光，脸仍柔但明显没那么塑料。
       // 被移出的风格/身材条进 banned，防止旧配置/模板回流；要恢复随时从 banned 删掉。
+      // v2 最终口径：Krea2 的写实风格条（RealisticSnapshot / photoreal / realism_engine）
+      // 不再默认启用；由 loraRules/resolveIntents 按提示词自动选。默认组只留文本融合、体态、细节。
       defaults: [
-        { name: 'RealisticSnapshotKrea2V2.safetensors', strength: 1.0 },
         { name: 'Krea2_TextFusion_Refusal_Reduction.safetensors', strength: 1.0 },
-        { name: 'photoreal_epoch_10e9.safetensors', strength: 0.4 },
         { name: 'bodyFIT_Krea2_FINAL_LoRA.safetensors', strength: 0.5 },
         { name: 'Detailer-KREA2.safetensors', strength: 0.45 },
-        { name: 'realism_engine_krea2_v3.1.safetensors', strength: 0.35 },
       ],
       // 画她时角色 LoRA 自带画风，风格底子让位，免得 5 条+1 超上限后被静默砍
       characterReplaces: ['krea2-Cc风情万种-风格.safetensors'],
@@ -714,6 +713,19 @@ function repairLegacy(cfg) {
       legacyLoras.defaults = structuredClone(DEFAULTS.draw.loras.defaults)
       legacyLoras.maxTotal = DEFAULTS.draw.loras.maxTotal
       legacyLoras.characterReplaces = [...DEFAULTS.draw.loras.characterReplaces]
+      repaired = true
+    }
+  }
+  // v2 最终口径：Krea2 写实风格条不默认；从旧默认组清出，之后由 loraRules/intents 按提示词自动挂。
+  const k2StyleDefaults = new Set([
+    'RealisticSnapshotKrea2V2.safetensors',
+    'photoreal_epoch_10e9.safetensors',
+    'realism_engine_krea2_v3.1.safetensors',
+  ])
+  if (Array.isArray(cfg?.draw?.loras?.defaults)) {
+    const kept = cfg.draw.loras.defaults.filter((x) => !k2StyleDefaults.has(String(x?.name ?? '')))
+    if (kept.length !== cfg.draw.loras.defaults.length) {
+      cfg.draw.loras.defaults = kept
       repaired = true
     }
   }

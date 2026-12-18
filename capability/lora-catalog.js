@@ -282,6 +282,7 @@ const CATALOG_INTENTS = [
   { re: /超写实|毛孔|皮肤质感|超清晰|细节拉满|最像照片|照片级/i, label: '超写实 v6', strength: 0.5, why: '要超写实/毛孔级质感' },
   // 「超写实」里也含「写实」：泛写实这条用负向断言避开，别把超写实挤掉
   { re: /(?<!超)写实|真实感|照片感|真人感|快照|像照片|实拍感/i, label: '写实快照 V2', strength: 0.5, why: '要写实照片感' },
+  { re: /写实摄影|摄影质感|照片级光影|photoreal/i, label: 'photoreal epoch 10e9', strength: 0.4, why: '要写实摄影/照片级光影' },
   { re: /硬光|高对比|光线硬|硬核|打光硬/i, label: '硬核写实 LITE', strength: 0.4, why: '要硬光/高对比' },
   { re: /质感母版|大师质感|质感升级|质感好/i, label: '质感母版 v5.1', strength: 0.5, why: '要质感母版' },
   { re: /平涂|赛璐璐|动漫|二次元|卡通|番剧|日漫/i, label: '平涂动漫', strength: 0.6, why: '要平涂动漫' },
