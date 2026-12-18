@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#0b0f17; --card:#121a27; --card2:#0e1520;
+    --line:#1e2a3c; --line2:#26344a;
+    --ink:#edf4ff; --ink2:#b9c9dd; --ink3:#8799b1;
+    --cyan:#5fd3e8; --pink:#f0a0b8; --amber:#f2c078; --violet:#b5a7f7; --green:#8fd694;
+    --mono:"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:900px;background:
+      radial-gradient(900px 420px at 8% -6%, #16263c 0%, transparent 60%),
+      radial-gradient(760px 380px at 96% 0%, #231a2e 0%, transparent 55%),
+      radial-gradient(circle at 1px 1px, rgba(151,187,231,.055) 1px, transparent 0) 0 0/22px 22px,
+      var(--bg);
+    color:var(--ink);font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+    padding:28px 26px 22px;font-size:13.2px;line-height:1.6;
+  }
+  header{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:20px;padding-bottom:14px}
+  header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:linear-gradient(90deg,rgba(95,211,232,.34),rgba(176,150,255,.17),transparent)}
+  .title{font-size:25px;font-weight:800;letter-spacing:.3px;display:flex;align-items:center;gap:9px;color:#f4f9ff;text-shadow:0 2px 24px rgba(95,211,232,.18)}
+  .sub{margin-top:6px;color:var(--ink3);font-size:12px}
+  .sub b{color:var(--ink2);font-weight:600}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+  .chip{font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);background:rgba(17,26,38,.88);white-space:nowrap}
+  .chip.hot{border-color:rgba(95,211,232,.55);color:#c7f2fb;background:rgba(95,211,232,.11);box-shadow:0 0 0 1px rgba(95,211,232,.06) inset}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:13px;align-items:start}
+  .full{grid-column:1 / -1}
+  .card{position:relative;overflow:hidden;border:1px solid rgba(71,96,130,.72);border-radius:16px;padding:16px 18px 13px;
+    background:
+      radial-gradient(260px 130px at 102% -16%, color-mix(in srgb, var(--acc,var(--cyan)) 12%, transparent), transparent 65%),
+      linear-gradient(180deg,var(--card) 0%, var(--card2) 100%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 12px 28px -22px rgba(0,0,0,.95)}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:16px 0 0 16px;background:var(--acc,var(--line2));opacity:.9}
+  .h{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .idx{font-family:var(--mono);font-size:11px;font-weight:800;color:#0b0f17;background:var(--acc,var(--cyan));width:20px;height:20px;border-radius:6px;display:grid;place-items:center;box-shadow:0 3px 10px -6px var(--acc,var(--cyan))}
+  .h .t{font-size:14.5px;font-weight:750;color:var(--ink);letter-spacing:.01em}
+  .h .tag{margin-left:auto;font-size:10px;color:var(--ink3);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;background:rgba(9,17,28,.35)}
+  .row{display:grid;grid-template-columns:118px 1fr;gap:11px;padding:6px 0;border-top:1px dashed rgba(38,52,74,.55)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+  .two > div{min-width:0}
+  .two > div + div{border-left:1px solid #ffffff14;padding-left:22px}
+  .two .row{grid-template-columns:100px 1fr}
+  .row:first-of-type{border-top:0}
+  .k{font-family:var(--mono);font-size:11.8px;color:var(--acc,var(--cyan));font-weight:650;line-height:1.45;word-break:break-word}
+  .v{color:var(--ink2);font-size:12.3px;line-height:1.62}
+  .v b{color:var(--ink);font-weight:650}
+  .v em{color:var(--amber);font-style:normal}
+  .v code{font-family:var(--mono);font-size:11px;color:#d6eaff;background:#0b1421;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+  footer{margin-top:18px;padding-top:11px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;color:var(--ink3);font-size:11px}
+  footer b{color:var(--ink2);font-weight:600}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>画风 / 风格词帮助</div>
+    <div class="sub">大肥鱼 v2 · 写在 #画 描述里的风格词；<b>短句才自动补</b>，长/详细提示词原样保留</div>
+    <div class="chips">
+      <span class="chip hot">#画风</span>
+      <span class="chip">#风格</span>
+      <span class="chip">#画风 文字</span>
+      <span class="chip">#帮助 画风</span>
+    </div>
+  </div>
+</header>
+
+<div class="grid">
+
+  <div class="card full" style="--acc:var(--cyan)">
+    <div class="h"><span class="idx">1</span><span class="t">怎么查看、怎么使用</span><span class="tag">先看这</span></div>
+      <div class="row"><span class="k">查看图卡</span><span class="v"><code>#画风</code> / <code>#风格</code> / <code>#帮助 画风</code> → 发这张图卡</span></div>
+      <div class="row"><span class="k">文字目录</span><span class="v"><code>#画风 文字</code>（或 <code>#画风 列表</code>）→ 列出当前启用的全部词条</span></div>
+      <div class="row"><span class="k">怎么用</span><span class="v">写在 <code>#画 描述</code> 里，例如 <code>#画 雨夜霓虹，一位撑伞的少女</code>。只发词不会开画</span></div>
+      <div class="row"><span class="k">短句 / 长句</span><span class="v"><b>简短一句话自然语言</b>（单句 ≤36 字、最多 4 个逗号段）才自动补风格词；长句、多句、详细提示词、英文 tag 一律原样保留（也不按 token 截断）</span></div>
+      <div class="row"><span class="k">两个出口</span><span class="v"><code>#画 ...</code> 通用出图；<code>#场景 ...</code> 走分镜/场景专用模板；<code>#出片 / #电影感 ...</code> 走成片档</span></div>
+      <div class="row"><span class="k">相关帮助</span><span class="v"><code>#画帮助</code> 生图全卡；<code>#场景帮助</code> 场景能力目录；<code>#帮助 lora</code> LoRA 管理与验收</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--violet)">
+    <div class="h"><span class="idx">2</span><span class="t">整套画风（鱼酥口径）</span><span class="tag">整套画风</span></div>
+      <div class="row"><span class="k">三视图 · F/B/H（鱼酥版）</span><span class="v"><b>三视图 / 设定图 / 人物卡 / 角色卡 / 立绘三面 / F/B/H / 转面图</b><br>角色设定图：横向 3:2，左 26% 无头正面全身、中 26% 完整 180° 背面、右 48% 正面头胸特写，整板只许两处头部。</span></div>
+      <div class="row"><span class="k">写实摄影（鱼酥·接触印相）</span><span class="v"><b>摄影 / 写真 / 照片 / 实拍 / 人像照 / 拍一张</b><br>纪实人像/写真：自然光、浅景深、真实皮肤与布料的可见质感，少用形容词堆砌。</span></div>
+      <div class="row"><span class="k">2.5D 半厚涂（资产卡口径）</span><span class="v"><b>2.5D / 半厚涂 / 厚涂 / 游戏插画 / 游戏立绘 / 概念插画</b><br>游戏插画/半厚涂：硬边切明暗、亮笔扫发丝、材质分层，避免「半写实怪图」。</span></div>
+      <div class="row"><span class="k">电影感构图（八段补全）</span><span class="v"><b>电影感 / 出片 / 海报 / 大片 / 镜头感 / 壁纸</b><br>「出片/电影感/海报」时补构图、光位、镜头、调色，和 cinematicPlan 互补。</span></div>
+      <div class="row"><span class="k">胶片质感</span><span class="v"><b>胶片 / 复古 / 怀旧 / 老照片 / 胶卷</b><br>胶片/复古/怀旧：颗粒、轻漏光、暖调低饱和。</span></div>
+      <div class="row"><span class="k">概念设定（原画）</span><span class="v"><b>概念设计 / 原画 / 设定 / 机甲 / 世界观 / 工业设计</b><br>机甲/世界观/概念设计：结构清楚、材质对比强、笔刷利落。</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--pink)">
+    <div class="h"><span class="idx">3</span><span class="t">画风词</span><span class="tag">画风</span></div>
+      <div class="row"><span class="k">二次元平涂</span><span class="v"><b>二次元 / 动漫 / 赛璐璐 / 平涂 / 动画风 / 日系动画</b><br>日系动画/动漫：干净线稿、赛璐璐上色。</span></div>
+      <div class="row"><span class="k">国风水墨</span><span class="v"><b>水墨 / 国风 / 工笔 / 写意 / 宣纸</b><br>水墨/工笔/写意：宣纸、墨色层次、留白。</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--amber)">
+    <div class="h"><span class="idx">4</span><span class="t">构图 / 镜头 / 光线</span><span class="tag">构图/镜头/光</span></div>
+      <div class="row"><span class="k">近景半身</span><span class="v"><b>近景 / 半身 / 特写 / 大头照 / 上半身</b><br>人像近景/半身：85mm 中长焦、浅景深、眼睛合焦。</span></div>
+      <div class="row"><span class="k">大场景留白</span><span class="v"><b>大场景 / 远景 / 环境人像 / 空景 / 空镜</b><br>远景/环境人像：极远景、广角、人物占画面很小、大量留白。</span></div>
+      <div class="row"><span class="k">85mm 长焦</span><span class="v"><b>长焦 / 85mm / 135mm / 压缩感 / 85 毫米 / 中长焦</b><br>长焦压缩：85mm/135mm、背景压缩、浅景深。</span></div>
+      <div class="row"><span class="k">24mm 广角</span><span class="v"><b>广角 / 超广角 / 24mm / 24 毫米 / 16mm / 透视感</b><br>广角透视：24mm、夸张纵深、前景引导线。</span></div>
+      <div class="row"><span class="k">黄金时刻</span><span class="v"><b>黄昏 / 日落 / 夕阳 / 黄金时刻 / 傍晚 / 落日</b><br>黄昏/日落：低角度暖金侧逆光、长阴影。</span></div>
+      <div class="row"><span class="k">霓虹夜景</span><span class="v"><b>霓虹 / 夜市 / 雨夜 / 赛博夜景 / 夜拍 / 灯牌</b><br>夜市/雨夜/赛博夜景：多色光源、湿面反光、冷青与品红对比。</span></div>
+      <div class="row"><span class="k">窗光柔光</span><span class="v"><b>窗光 / 自然光 / 柔光 / 阴天 / 窗边</b><br>窗光/自然光/阴天：柔光源、低对比、皮肤通透。</span></div>
+  </div>
+
+  <div class="card full" style="--acc:var(--green)">
+    <div class="h"><span class="idx">5</span><span class="t">材质 / 题材</span><span class="tag">材质/题材</span></div>
+      <div class="row"><span class="k">金属硬表面</span><span class="v"><b>金属 / 机甲 / 工业 / 锈迹 / 机械 / 硬表面</b><br>机甲/工业/锈迹：硬表面反射、锈蚀与划痕可见。</span></div>
+      <div class="row"><span class="k">布料质感</span><span class="v"><b>布料 / 丝绸 / 棉麻 / 针织 / 皮革 / 服装质感</b><br>服装材质：织纹、褶皱、分层，避免塑料衣。</span></div>
+      <div class="row"><span class="k">生活街拍</span><span class="v"><b>日常 / 街拍 / 随拍 / 生活照 / 抓拍</b><br>日常/街拍/随拍：真实环境、抓拍感、轻微颗粒。</span></div>
+      <div class="row"><span class="k">雪景冷调</span><span class="v"><b>雪景 / 下雪 / 雪山 / 冬季 / 雪地</b><br>雪/冬季/雪山：冷白调、雪雾、逆光雪粒。</span></div>
+  </div>
+
+</div>
+
+<footer><span>风格词只加「你想要什么」；<b>长/详细提示词不会自动追加任何词</b></span><span><b>大肥鱼 v2 · <b>#画风</b> 图卡 · <b>#画风 文字</b> 清单</b></span></footer>
+</body></html>

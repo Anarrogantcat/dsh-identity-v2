@@ -1617,6 +1617,68 @@ window.__ModuleLoader__.load({
           className: `idn7-tab${tab === 'settings' ? ' on' : ''}`,
           role: 'tab', 'aria-selected': tab === 'settings', onClick: () => setTab('settings'),
         }, '设置'),
+        h('button', {
+          className: `idn7-tab${tab === 'lora' ? ' on' : ''}`,
+          role: 'tab', 'aria-selected': tab === 'lora', onClick: () => setTab('lora'),
+        }, 'LoRA 验收'),
+      )
+    }
+
+    function LoraIntakePanel({ data }) {
+      const d = data && !data.__error ? data : null
+      if (!d) return h('div', { className: 'idn7-section', style: { marginTop: 16 } },
+        h('h2', null, 'LoRA Intake 独立列表', h('span', { className: 'cite' }, '只读列表')),
+        h('div', { className: 'idn7-notice' }, 'LoRA Intake 暂时读不到；发 #lora 可查看指令清单。'),
+      )
+      const items = Array.isArray(d.items) ? d.items : []
+      const c = d.count ?? {}
+      const statusLabel = { pending: '待验收', tested: '已采用', rejected: '已拒绝' }
+      const roleLabel = { style: '风格', accel: '加速条', nsfw_body: 'NSFW 身体', helper: '辅助', character: '角色', body: '身材' }
+      const fmtMs = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? `${(Number(n) / 1000).toFixed(1)}s` : '—')
+      const pill = (text) => h('span', { className: 'idn7-pill' }, text)
+      return h('div', { className: 'idn7-section', style: { marginTop: 16 } },
+        h('h2', null, 'LoRA Intake 独立列表', h('span', { className: 'cite' }, '只读列表 · 扫描/试跑/采用仍走 #lora 指令')),
+        h('div', { className: 'idn7-pills', style: { marginBottom: 12 } },
+          pill(`全部 ${c.total ?? items.length}`),
+          pill(`待验收 ${c.pending ?? 0}`),
+          pill(`已采用 ${c.tested ?? 0}`),
+          pill(`已拒绝 ${c.rejected ?? 0}`),
+        ),
+        !items.length
+          ? h('div', { className: 'idn7-notice' }, '本地还没有 LoRA Intake 记录；先发 #lora 扫描 登记新文件。')
+          : h('div', { className: 'idn7-card' },
+              h('table', { className: 'idn7-table' },
+                h('thead', null, h('tr', null,
+                  h('th', null, '状态'), h('th', null, 'LoRA'), h('th', null, '引擎/底模'),
+                  h('th', null, '角色'), h('th', null, '触发词/强度'), h('th', null, 'A/B'),
+                )),
+                h('tbody', null, items.map((it) => h('tr', { key: it.name },
+                  h('td', null, statusLabel[it.status] ?? it.status),
+                  h('td', null,
+                    h('div', null, it.label || it.name),
+                    it.label && it.label !== it.name ? h('div', { className: 'idn7-settings-id' }, h('code', null, it.name)) : null,
+                    it.desc ? h('div', { className: 'idn7-settings-why', style: { width: 'auto', marginTop: 4 } }, it.desc) : null,
+                  ),
+                  h('td', null, [it.engine || '—', it.subBase || ''].filter(Boolean).join(' / ')),
+                  h('td', null, roleLabel[it.role] ?? it.role ?? '—'),
+                  h('td', null, [
+                    it.triggers?.length ? it.triggers.join(' ') : '无触发词',
+                    it.suggestedStrength != null ? `强度 ${it.suggestedStrength}` : '',
+                    it.noAccel ? 'noAccel' : '',
+                  ].filter(Boolean).join(' · ')),
+                  h('td', null, it.ab
+                    ? `base ${fmtMs(it.ab.baseMs)} / +LoRA ${fmtMs(it.ab.plusMs)}`
+                    : '未试'),
+                ))),
+              ),
+            ),
+        h('div', { className: 'idn7-notice', style: { marginTop: 12 } },
+          h('b', null, '怎么看/怎么操作：'), ' ',
+          '发 ', h('code', null, '#lora'), ' 看完整编号；',
+          h('code', null, '#lora 扫描'), ' 登记新文件；',
+          h('code', null, '#lora 试 N'), ' 本机 A/B；',
+          h('code', null, '#lora 采用 N'), ' / ', h('code', null, '#lora 拒绝 N'), ' 仅主人可用（N 是 #lora 清单里的序号）。',
+        ),
       )
     }
 
@@ -1852,6 +1914,8 @@ window.__ModuleLoader__.load({
         body = h(ErrorBox, { onRetry: load }, `面板数据读不到：${err}`)
       } else if (tab === 'settings') {
         body = h(SettingsBody, { key: `s${nonce}` })
+      } else if (tab === 'lora') {
+        body = h(LoraIntakePanel, { data: sum?.loraIntake })
       } else {
         body = h(Overview, { sum, onDetail: setDetail, onRefresh: refresh })
       }

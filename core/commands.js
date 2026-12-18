@@ -52,6 +52,7 @@ export const COMMANDS = Object.freeze([
   { name: '双人', alias: ['duo'], usage: '#双人 <描述>', desc: '双人构图' },
   { name: '双人精修', alias: ['duofine', '双人高清'], usage: '#双人精修 <描述>', desc: '双人精修档' },
   { name: '场景', alias: ['分镜', 'scene'], usage: '#场景 <描述>', desc: '分镜/场景图' },
+  { name: '场景帮助', alias: ['场景目录', '场景能力', 'scenehelp'], usage: '#场景帮助', desc: '场景能力目录帮助卡（带使用说明和指令）' },
   { name: '海报', alias: ['qwen', '文字海报'], usage: '#海报 <标题/描述>', desc: '带中文标题的海报/封面（Qwen-Image 文字引擎）' },
   { name: '快画', alias: ['快速', '快出', '草稿', 'fast'], usage: '#快画 <描述>', desc: '快速档，先出张草稿看感觉' },
   { name: '省显存', alias: ['nvfp4', '低显存'], usage: '#省显存 <描述>', desc: '省显存档（NVFP4 底模）' },
@@ -70,7 +71,7 @@ export const COMMANDS = Object.freeze([
   { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 扫描｜#lora 试/采用/拒绝 <序号>｜#lora 清空', desc: '看/叠/扫描/验收本机 LoRA（按引擎）' },
   { name: '底模', alias: ['model'], usage: '#底模｜#底模 jib ｜#底模 redmix', desc: '看/切底模（MOSS: dirty/sft/base/miao/jib/yogi；K2: redmix）' },
   { name: '引擎', alias: ['engine'], usage: '#引擎 moss｜#引擎 k2', desc: '切换生图引擎（也可以一次请求里说「用 MOSS 画」）' },
-  { name: '画风', alias: ['风格', 'style', 'styles'], usage: '#画风', desc: '看能说什么画风/风格（说了自动补进提示词）' },
+  { name: '画风', alias: ['风格', 'style', 'styles'], usage: '#画风 [文字]', desc: '画风/风格帮助图卡；#画风 文字 看完整词表' },
 
   // ---- 视频（2026-12-11：文生视频 / 图生视频，Wan 2.2 I2V GGUF 引擎）----
   { name: '视频', alias: ['video', '出视频', '生成视频'], usage: '#视频 <描述>｜带图发「#视频 让她眨眼」= 图生视频', desc: '文生视频/图生视频：默认 5 秒横屏，约 3 分钟' },
@@ -166,12 +167,17 @@ const HELP_CARDS = Object.freeze({
   '精修': 'draw-help.png',
   '双人': 'draw-help.png',
   '双人精修': 'draw-help.png',
-  '场景': 'draw-help.png',
+  '场景': 'scene-help.png',
+  '场景帮助': 'scene-help.png',
+  '场景目录': 'scene-help.png',
+  '场景能力': 'scene-help.png',
+  'scenehelp': 'scene-help.png',
   '快画': 'draw-help.png',
   '省显存': 'draw-help.png',
   '海报': 'draw-help.png',
   '画帮助': 'draw-help.png',
-  '画风': 'draw-help.png',
+  '画风': 'style-help.png',
+  '画风帮助': 'style-help.png',
   '重画': 'draw-help.png',
   '画图': 'draw-help.png',
   '生图': 'draw-help.png',
@@ -186,7 +192,8 @@ const HELP_CARDS = Object.freeze({
   '画状态': 'draw-help.png',
   '画历史': 'draw-help.png',
   '种子': 'draw-help.png',
-  '风格': 'draw-help.png',
+  '风格': 'style-help.png',
+  '风格帮助': 'style-help.png',
   '张数': 'draw-help.png',
   '去噪': 'draw-help.png',
   '负面': 'draw-help.png',
@@ -389,11 +396,24 @@ export async function dispatch(req = {}) {
     case '精修':
     case '双人':
     case '双人精修':
-    case '场景':
     case '海报':
     case '快画':
     case '省显存':
       return runCapability('画', p.args, req, { branch: DRAW_BRANCH_COMMANDS[p.name] })
+
+    // ---- 场景：允许 #场景 帮助 / #场景 目录 看场景能力卡；其余才走场景图分支 ----
+    case '场景': {
+      if (/^(帮助|help|目录|能力|教程|用法|怎么用)$/i.test(String(p.args ?? '').trim())) {
+        const card = helpCard('场景帮助')
+        if (card) return { handled: true, ok: true, say: '', media: [card] }
+      }
+      return runCapability('画', p.args, req, { branch: 'scene' })
+    }
+    case '场景帮助': {
+      const card = helpCard('场景帮助')
+      if (card) return { handled: true, ok: true, say: '', media: [card] }
+      return { handled: true, ok: true, say: '场景帮助图卡还没生成，先发 #画帮助 或 #帮助 看总图。' }
+    }
 
     // ---- 定妆（她的脸）：全局资产，只给主人改 ----
     case '定妆':
@@ -450,6 +470,11 @@ export async function dispatch(req = {}) {
 
     // ---- 画风/风格清单（#画风）：不判断命中，只列「能说什么」 ----
     case '画风': {
+      const arg = String(p.args ?? '').trim()
+      if (!/^(文字|列表|list|text|词表)$/i.test(arg)) {
+        const card = helpCard('画风')
+        if (card) return { handled: true, ok: true, say: '', media: [card] }
+      }
       const { viewPacks } = await import('../capability/promptPacks.js')
       const packs = viewPacks(cfg?.draw?.promptPacks ?? []).filter((x) => x.enabled !== false)
       const GROUP = { comp: '构图', light: '光线', lens: '镜头', mat: '材质', style: '画风', theme: '题材', yusu: '整套画风' }
@@ -467,6 +492,7 @@ export async function dispatch(req = {}) {
         }
       }
       lines.push('\n用法示例：#画 日系水彩，雨夜街角的少女。只发「日系水彩」不会开画。')
+      lines.push('提示：短句才自动补风格词；长/详细提示词原样保留。看图形版发 #画风（不带文字）。')
       return { handled: true, ok: true, say: lines.join('\n') }
     }
 

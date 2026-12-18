@@ -8,6 +8,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { viewPacks } from '../../capability/promptPacks.js'
 
 const css = `
   :root{
@@ -77,6 +78,19 @@ try {
 
 const FISH = '<svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>'
 
+const escHtml = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+const BUILTIN_PACKS = viewPacks([])
+const packOf = (id) => BUILTIN_PACKS.find((p) => p.id === id)
+const packRow = (id, example) => {
+  const p = packOf(id)
+  if (!p) return null
+  return [
+    escHtml(p.name),
+    `<b>${escHtml(p.keywords.slice(0, 8).join(' / '))}</b><br>${example ? `示例 <code>${escHtml(example)}</code><br>` : ''}${escHtml(p.desc)}`,
+  ]
+}
+const rowsOf = (ids, examples = {}) => ids.map((id) => packRow(id, examples[id])).filter(Boolean)
+
 const cards = {
   'help-main': {
     emoji: '🐋',
@@ -98,7 +112,8 @@ const cards = {
         ['#画 &lt;描述&gt;', '画图只认指令：默认 Krea2 / Muse V4 fp8；MOSS 默认 Dirty 50 步 + Spectrum；描述里可写风格词，详见 <code>#帮助 画</code>'],
         ['#图生图 / #参考图', '带图重绘 / 带图参考出新图；另有 <code>#改图</code> <code>#姿势</code> <code>#深度</code>'],
         ['#改图 / #重画', '带图改一处走 Qwen 原生编辑；<code>#重画 [修改要求]</code> 带上一张提示词重画，6 小时内有效'],
-        ['#画风', '看 19 套预设（构图/光线/镜头/材质/画风/题材）；只有<strong>简短一句话自然语言</strong>里写关键词才自动补进提示词，详细/长提示词原样保留'],
+        ['#画风', '风格帮助图卡（<code>#画风 文字</code> 看 19 套预设词表）；只有<strong>简短一句话自然语言</strong>里写关键词才自动补进提示词，详细/长提示词原样保留'],
+        ['#场景帮助', '场景能力目录帮助卡：每个场景带使用说明和使用指令；也可发 <code>#场景 帮助</code> / <code>#帮助 场景</code>'],
         ['#引擎 / #底模', '切 krea2（Muse）/ moss（Dirty 等子底模）/ qwen；设置 → 引擎与底模也能点'],
         ['#视频 / #视频 帮助', '文生视频、图生视频（发张图 = 当首帧），默认 5 秒横屏'],
         ['#定妆 / #角色', '锁脸参考图 / 存人设卡（画「林月」自动拼人设）；角色卡主人建公共、群友建私有'],
@@ -114,7 +129,7 @@ const cards = {
         ['面板 · 右上角', '「像人一样」= 30 秒先不接自然搭话（@ 她照回）；「关掉像人」立刻恢复；「刷新」重读数据'],
         ['面板 · 设置', '生图 / 记忆 / 人设 / 模型 / 通道 / 危险操作集中改，改完点底部「保存」'],
         ['面板 · 危险', '清空记忆 / 重置性格 / 清审计 / 取消承诺：都要输入「确认」才执行'],
-        ['更多图卡', '发 <code>#帮助 画 / lora / 记忆 / 人设 / 视频 / 状态</code> 看对应主题'],
+        ['更多图卡', '发 <code>#帮助 画 / lora / 画风 / 场景 / 记忆 / 人设 / 视频 / 状态</code> 看对应主题'],
       ] },
       { wide: true, acc: 'amber', tag: '群管理', head: '群管理与排查', rows: [
         ['#状态 / #诊断', '在线状态、插件版本、模型/通道/ComfyUI 三面'],
@@ -286,6 +301,7 @@ const cards = {
       ] },
       { acc: 'violet', tag: '最多 4 条非滑块', head: '手动叠层与验收', rows: [
         ['#lora', '本机清单：编号 + 引擎/角色 + 状态（待验收/已采用）'],
+        ['面板列表', '主面板第三个标签「LoRA 验收」：全部/待验收/已采用/已拒绝计数 + 每条引擎/底模/角色/触发词/建议强度/A-B 秒数；只读，采用仍走 <code>#lora 采用 N</code>'],
         ['#lora 序 0.7', '按该条所属引擎叠一条：K2 条进 K2；MOSS 条让下一张 #画 走 MOSS（硬改图/海报除外）'],
         ['#lora 扫描', '读 models/loras 新文件的元数据/哈希，登记 pending；不调用 LLM，不需要余额'],
         ['#lora 试 N', '本地 A/B：固定 prompt/seed，无候选 vs +候选各一张；证据留本地'],
@@ -406,6 +422,82 @@ const cards = {
     footLeft: '画图只认 <b>描述 + 画风 + 细节</b>，越具体越稳',
     footRight: '大肥鱼 v2 · <b>三引擎</b> · 发 <b>#画帮助</b> 随时看',
   },
+}
+
+// v2 风格帮助卡：从 promptPacks 的同一份内置目录生成，词表不会和 #画风 漂移。
+cards['style-help'] = {
+  emoji: '🎨',
+  title: '画风 / 风格词帮助',
+  sub: '大肥鱼 v2 · 写在 #画 描述里的风格词；<b>短句才自动补</b>，长/详细提示词原样保留',
+  chips: ['#画风', '#风格', '#画风 文字', '#帮助 画风'],
+  h: 1800,
+  blocks: [
+    { wide: true, acc: 'cyan', tag: '先看这', head: '怎么查看、怎么使用', rows: [
+      ['查看图卡', '<code>#画风</code> / <code>#风格</code> / <code>#帮助 画风</code> → 发这张图卡'],
+      ['文字目录', '<code>#画风 文字</code>（或 <code>#画风 列表</code>）→ 列出当前启用的全部词条'],
+      ['怎么用', '写在 <code>#画 描述</code> 里，例如 <code>#画 雨夜霓虹，一位撑伞的少女</code>。只发词不会开画'],
+      ['短句 / 长句', '<b>简短一句话自然语言</b>（单句 ≤36 字、最多 4 个逗号段）才自动补风格词；长句、多句、详细提示词、英文 tag 一律原样保留（也不按 token 截断）'],
+      ['两个出口', '<code>#画 ...</code> 通用出图；<code>#场景 ...</code> 走分镜/场景专用模板；<code>#出片 / #电影感 ...</code> 走成片档'],
+      ['相关帮助', '<code>#画帮助</code> 生图全卡；<code>#场景帮助</code> 场景能力目录；<code>#帮助 lora</code> LoRA 管理与验收'],
+    ] },
+    { wide: true, acc: 'violet', tag: '整套画风', head: '整套画风（鱼酥口径）', rows: rowsOf([
+      'yusu-tri-view', 'yusu-photo', 'yusu-25d', 'yusu-cinematic', 'yusu-film', 'yusu-concept',
+    ]) },
+    { wide: true, acc: 'pink', tag: '画风', head: '画风词', rows: rowsOf(['style-anime2d', 'style-ink']) },
+    { wide: true, acc: 'amber', tag: '构图/镜头/光', head: '构图 / 镜头 / 光线', rows: rowsOf([
+      'comp-closeup', 'comp-wide', 'lens-tele', 'lens-wide', 'light-golden', 'light-neon', 'light-window',
+    ]) },
+    { wide: true, acc: 'green', tag: '材质/题材', head: '材质 / 题材', rows: rowsOf(['mat-metal', 'mat-fabric', 'theme-daily', 'theme-snow']) },
+  ],
+  footLeft: '风格词只加「你想要什么」；<b>长/详细提示词不会自动追加任何词</b>',
+  footRight: '大肥鱼 v2 · <b>#画风</b> 图卡 · <b>#画风 文字</b> 清单',
+}
+
+// 场景能力目录：每个场景都带使用说明 + 可直接复制的使用指令。
+const SCENE_EXAMPLES = {
+  'comp-wide': '#画 雨夜港口，大远景，一位撑伞的少女，环境人像',
+  'light-golden': '#画 黄昏海边，一位少女回头，黄金时刻',
+  'light-neon': '#画 雨夜街头，霓虹夜市，一位撑伞的少女',
+  'light-window': '#画 窗边看书，窗光柔光，一位银发少女',
+  'theme-daily': '#画 街边咖啡店，日常街拍，一位少女',
+  'theme-snow': '#画 雪山脚下，雪景冷调，一位少女',
+  'yusu-photo': '#画 窗边写真，自然光，真实皮肤，写实摄影',
+  'yusu-cinematic': '#出片 雨夜街角，撑伞的少女，电影感，蓝橙对比',
+  'yusu-concept': '#画 机甲工业场景，概念设定，锈迹金属，原画',
+  'style-ink': '#画 江南水乡，国风水墨，细雨',
+  'style-anime2d': '#画 放学后的教室，二次元平涂，夕阳',
+}
+cards['scene-help'] = {
+  emoji: '🏞️',
+  title: '场景能力目录帮助',
+  sub: '大肥鱼 v2 · 每个场景都带使用说明和使用指令；<b>#场景帮助</b> 随时查看',
+  chips: ['#场景', '#场景帮助', '#场景 帮助', '#帮助 场景', '#出片', '#海报'],
+  h: 1900,
+  blocks: [
+    { wide: true, acc: 'cyan', tag: '指令', head: '场景相关指令与用法', rows: [
+      ['#场景 &lt;描述&gt;', '分镜 / 场景专用模板。例：<code>#场景 雨夜街角，霓虹灯下撑伞的少女，远景环境叙事</code>；<code>#场景 帮助</code> 看本卡'],
+      ['#画 &lt;描述&gt;', '通用出图，描述里带场景关键词即可。短句会自动补对应的构图/光线/景深；长句原样保留'],
+      ['#出片 / #电影感', '成片档：补构图、光位、镜头、调色；短句才补八段，长句原样；K2 默认二采（twoStage=true）'],
+      ['#海报 &lt;标题/描述&gt;', '带中文标题的海报/封面，走 Qwen 文字引擎（不是 Krea2/MOSS）'],
+      ['#画风 / #画风 文字', '看风格词帮助图卡 / 看完整文字词表'],
+      ['#场景帮助 / #场景目录', '发本卡（别名 <code>#场景能力</code>、<code>#scenehelp</code>、<code>#帮助 场景</code>）'],
+      ['#场景 帮助', '<code>#场景 帮助</code> 或 <code>#场景 目录</code> 只出帮助卡，不会误出图'],
+      ['短句 / 长句', '只有<b>简短一句话自然语言</b>（单句 ≤36 字、最多 4 个逗号段）才自动补场景词；长/详细提示词原样交给模型，且不按 token 截断'],
+    ] },
+    { wide: true, acc: 'amber', tag: '场景预设', head: '场景 / 环境 / 光线 / 题材（写到 #画 或 #场景 的描述里）', rows: rowsOf(Object.keys(SCENE_EXAMPLES), SCENE_EXAMPLES) },
+    { wide: true, acc: 'violet', tag: '怎么选', head: '选择建议与边界', rows: [
+      ['大远景 / 壁纸', '用 <code>#画 雨夜港口，大远景，一位撑伞的少女，环境人像</code>；说了大远景/远景/壁纸等会自动补极远景构图，未指定比例时大场景自动横图'],
+      ['环境人像', '用 <code>#画 ...，环境人像</code>；人物只占画面很小、大面积留白，别用「近景/半身」等相反词'],
+      ['雨夜 / 霓虹', '用 <code>#画 雨夜街头，霓虹夜市，一位撑伞的少女</code>；自动补霓虹夜景、湿地反光、冷青与品红对比'],
+      ['写实 / 写真', '用 <code>#画 ...，写实摄影，自然光</code>；短句会补真实皮肤、布料纹理、浅景深；长句不追加'],
+      ['国风 / 水墨', '用 <code>#画 江南水乡，国风水墨，细雨</code>；注意反触发词（如水彩/粉彩会避开平涂包）'],
+      ['二次元平涂', '用 <code>#画 放学后的教室，二次元平涂，夕阳</code>；写实/厚涂词会让该包避开；与 K2 动漫分支配合'],
+      ['默认负向', '所有引擎默认/自动负向都已取消；只有你显式填写的 negative 才会进图'],
+      ['K2 动漫底模', 'Krea2 会自动识别动漫意图并切换动漫底模（当前配置 animeModel=dedicated）；说「用 RedMix 画」或显式指定时按你的说法'],
+    ] },
+  ],
+  footLeft: '场景示例直接复制发即可；只发场景词不会开画，要带 <b>#画</b> 或 <b>#场景</b>',
+  footRight: '大肥鱼 v2 · <b>#场景帮助</b> · <b>#画风</b> 风格卡',
 }
 
 for (const [name, c] of Object.entries(cards)) {

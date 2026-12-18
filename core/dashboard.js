@@ -31,6 +31,63 @@ function relationWord(score) {
   return '不太妙'
 }
 
+/** LoRA Intake：把本地 overlay 的验收清单聚合给面板（只读，不扫描、不写文件）。 */
+async function loraIntakeCard() {
+  const mod = await import('../capability/loraIntake.js')
+  const book = await mod.readLocalLoraBook()
+  let notes = []
+  try {
+    const raw = JSON.parse(await readFile(new URL('../assets/comfyui/lora-notes.json', import.meta.url), 'utf8'))
+    notes = Array.isArray(raw) ? raw : []
+  } catch { /* 内置笔记坏不影响 overlay 展示 */ }
+  const noteByName = new Map(notes.map((n) => [n?.name, n]))
+  const items = Object.values(book?.items ?? {}).map((x) => {
+    const n = noteByName.get(x.name) ?? {}
+    const ab = x.ab && typeof x.ab === 'object' ? x.ab : null
+    return {
+      name: String(x.name ?? ''),
+      label: String(x.label ?? n.label ?? x.name ?? ''),
+      group: String(x.group ?? n.group ?? ''),
+      desc: String(x.desc ?? n.desc ?? '').slice(0, 600),
+      engine: String(x.engine ?? n.arch ?? ''),
+      subBase: String(x.subBase ?? n.subBase ?? ''),
+      role: String(x.role ?? n.role ?? ''),
+      status: String(x.status ?? 'pending'),
+      tested: x.tested === true,
+      triggers: Array.isArray(x.triggers) ? x.triggers.map(String).slice(0, 8) : [],
+      suggestedStrength: Number.isFinite(Number(x.suggestedStrength)) ? Number(x.suggestedStrength) : null,
+      noAccel: x.noAccel === true,
+      source: x.source ? String(x.source).slice(0, 80) : '',
+      ab: ab ? {
+        baseMs: Number.isFinite(Number(ab.baseMs ?? ab.base?.ms)) ? Number(ab.baseMs ?? ab.base?.ms) : null,
+        plusMs: Number.isFinite(Number(ab.plusMs ?? ab.plus?.ms)) ? Number(ab.plusMs ?? ab.plus?.ms) : null,
+        at: Number(ab.at ?? ab.plus?.at ?? 0) || null,
+      } : null,
+    }
+  }).sort((a, b) => {
+    const order = { pending: 0, tested: 0, rejected: 1 }
+    return (order[a.status] ?? 2) - (order[b.status] ?? 2) || a.name.localeCompare(b.name)
+  })
+  const count = {
+    total: items.length,
+    pending: items.filter((x) => x.status === 'pending').length,
+    tested: items.filter((x) => x.status === 'tested').length,
+    rejected: items.filter((x) => x.status === 'rejected').length,
+  }
+  return {
+    ok: true,
+    count,
+    items,
+    commands: {
+      scan: '#lora 扫描',
+      test: '#lora 试 N',
+      adopt: '#lora 采用 N',
+      reject: '#lora 拒绝 N',
+      hint: 'N 是 #lora 清单里的序号；试跑/采用/拒绝仅主人可用',
+    },
+  }
+}
+
 /**
  * 取一次面板快照。
  *
@@ -117,6 +174,7 @@ export async function dashboardSummary(opts = {}) {
   // 模型卡（S8）：显示的必须是**生效档位**，不是配置里那串字。
   // 「设置里选了 high，实际跑的是 low」这类事，只有把生效值摊开才看得见（M4）。
   const llmCardRes = await safe('llm', () => llmCard({ cfg }), null)
+  const loraIntakeRes = await safe('loraIntake', () => loraIntakeCard(), null)
 
   /* ---- 状态卡 ---- */
   const seven = m?.data?.seven ?? m?.seven ?? null
@@ -313,6 +371,8 @@ export async function dashboardSummary(opts = {}) {
     memory: memCard,
     // 学习与蒸馏（2026-12-14 主人在面板找不到蒸馏）：只报计数与时间，不把整库搬进面板
     learning,
+    // LoRA Intake 独立列表（只读；扫描/试跑/采用/拒绝仍走 #lora 指令）
+    loraIntake: loraIntakeRes,
     // 关系四档（阶段 9，v7 ① relation）：认得/记得/在意/亲近。
     relation,
     // 她活着吗四格（阶段 9，v7 ① vital）
@@ -397,7 +457,7 @@ export async function dashboardSummary(opts = {}) {
           .map((l) => ({ at: l.at, event: l.event, eventClass: l.eventClass }))
       : null,
     // 哪些项取不到：面板据此显示「取不到」，而不是把 null 当 0
-    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, video, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think]
+    degraded: [m, tr, mem, pr, health, logs, recent, draw, voice, channel, video, ticks, ownerBond, ownerLineRes, rosterRes, stanceRes, growthRes, valuesRes, tendencyRes, think, loraIntakeRes]
       .filter((x) => x && typeof x === 'object' && x.__error)
       .map((x) => x.__error),
     // 数据来源标注，让面板知道自己拿到的是真数据还是降级结果
@@ -414,6 +474,7 @@ export async function dashboardSummary(opts = {}) {
       llm: llmCardRes != null && !llmCardRes.__error,
       video: video != null && !video.__error,
       ticks: Array.isArray(ticks),
+      loraIntake: loraIntakeRes != null && !loraIntakeRes.__error,
     },
   }
 
