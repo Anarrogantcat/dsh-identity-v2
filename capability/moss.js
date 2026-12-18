@@ -24,11 +24,14 @@ export const MOSS_MODELS = Object.freeze({
   jib: 'Jib_Mix_Moss_V3_B_00001-fp8.safetensors',
   jibbf: 'Jib_Mix_Moss_V3_B_00001_.safetensors',
   yogi: 'Realism By Stable Yogi Moss V2.0 INT8-ConvRot C92.safetensors',
+  yogi25: 'Realism By Stable Yogi Moss V2.5 Extended INT8-ConvRot C97.safetensors',
+  snofs: 'snofsMossv1_1a_base_int8ConvRot.safetensors',
+  snofssft: 'snofsMossV1_1a_SFT_int8_convrot.safetensors',
 })
 
 export const MOSS_DEFAULTS = Object.freeze({
   model: 'dirty',
-  fast: true,
+  fast: false,
   dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
   style: { name: 'MysticXXX-Moss-V1.safetensors', strength: 0.7 },
   slg: true,
@@ -42,11 +45,27 @@ export const MOSS_DEFAULTS = Object.freeze({
   ],
   fastSteps: 8,
   fastCfg: 1.0,
-  fineSteps: 25,
-  fineCfg: 2.5,
-  fineSampler: 'er_sde',
-  fineScheduler: 'simple',
+  fineSteps: 50,
+  fineCfg: 3.0,
+  fineSampler: 'euler',
+  fineScheduler: 'sgm_uniform',
+  // 官方 50 步参考工作流：Spectrum 只缓存/预测部分步，KSampler.steps 仍是 50。
+  spectrum: true,
   negative: 'nsfw, worst quality, bad anatomy, watermark, jpeg artifact',
+})
+
+/** 用户提供的 MOSS-Image-2550-Spectrum 参考节点参数（adaptive 默认手调值）。 */
+export const MOSS_SPECTRUM_DEFAULTS = Object.freeze({
+  warmup_steps: 8,
+  detail_guard_steps: 8,
+  tail_actual_steps: 1,
+  post_guard_horizon_cap: 6,
+  window_size: 2,
+  flex_window: 0.5,
+  cache_device: 'main_device',
+  error_tolerance: 1,
+  debug: false,
+  warn_unverified_sampler: false,
 })
 
 /** 文本里的 MOSS 意图：'dirty' / 'sft' / 'miao' / 'moss' 泛称，其余返回 null。 */
@@ -146,6 +165,68 @@ export function applyModelChain(wf, opts = {}) {
 }
 
 /**
+ * 在最终模型链（LoRA/SLG 之后）与主 KSampler 之间插入 Spectrum 自适应缓存节点。
+ * 只影响 50 步质量档；不改变 steps，也不替代 4/8 步加速 LoRA。
+ */
+export function applyMossSpectrum(wf, opts = {}) {
+  const info = analyze(wf)
+  const samplerId = (info.samplers ?? [])[0]
+  if (!samplerId) return { ok: false, reason: '没有采样器' }
+  const ins = wf[samplerId].inputs
+  if (!isLink(ins.model)) return { ok: false, reason: '采样器没有模型连线' }
+  const used = new Set(Object.keys(wf))
+  let id = null
+  for (let n = 1; n < 10000; n++) {
+    if (!used.has(`sp${n}`)) { id = `sp${n}`; break }
+  }
+  if (!id) return { ok: false, reason: '没有可用节点编号' }
+  const src = opts?.params && typeof opts.params === 'object' ? opts.params : opts
+  const params = {}
+  for (const [k, def] of Object.entries(MOSS_SPECTRUM_DEFAULTS)) {
+    const v = src?.[k]
+    params[k] = v === undefined || v === null ? def : v
+  }
+  wf[id] = {
+    class_type: 'SpectrumMOSSImageAdaptive',
+    inputs: { model: ins.model, ...params },
+  }
+  ins.model = [id, 0]
+  // Spectrum-MOSS README：若与 SkipLayerGuidance 同用，SLG 必须覆盖 0.000–1.000；
+  // 旧的 0–0.5 会导致 DiT patch signature 切换、预测缓存被清，加速失效。
+  for (const node of Object.values(wf)) {
+    if (node?.class_type !== 'SkipLayerGuidanceDiTSimple') continue
+    node.inputs = { ...node.inputs, start_percent: 0, end_percent: 1 }
+  }
+  return { ok: true, id, params }
+}
+
+/**
+ * 去掉 Spectrum 包装并还原 SLG 的旧 0–0.5 区间，生成一张干净的无 Spectrum 回退图。
+ * 只用于 Spectrum 运行失败时回退；KSampler.steps/画布不变（仍 50 步）。
+ */
+export function stripMossSpectrum(wf) {
+  let removed = 0
+  for (const [id, node] of Object.entries(wf)) {
+    if (node?.class_type !== 'SpectrumMOSSImageAdaptive') continue
+    const parent = node.inputs?.model
+    for (const other of Object.values(wf)) {
+      if (!other?.inputs || !isLink(other.inputs.model)) continue
+      if (String(other.inputs.model[0]) === String(id)) other.inputs.model = parent
+    }
+    delete wf[id]
+    removed++
+  }
+  if (removed) {
+    for (const node of Object.values(wf)) {
+      if (node?.class_type === 'SkipLayerGuidanceDiTSimple') {
+        node.inputs = { ...node.inputs, start_percent: 0, end_percent: 0.5 }
+      }
+    }
+  }
+  return { ok: removed > 0, removed }
+}
+
+/**
  * MOSS 原生双采：一采的 latent 用 bicubic 放大 scale 倍，再从第 startAtStep 步
  * 接着采到 steps（同一个 MOSS 模型链，不加噪改构图，只补细节）。
  *
@@ -238,7 +319,7 @@ export function applyMossSecondPass(wf, opts = {}) {
  * @param {object} o {prompt,negative,width,height,seed,model,fast,style,slg,steps,cfg,sampler,scheduler}
  */
 export function buildMoss(template, o = {}) {
-  const fast = o.fast !== false
+  const fast = o.fast === undefined ? MOSS_DEFAULTS.fast !== false : o.fast !== false
   const steps = Math.round(Number(o.steps ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)) || 0)
   const cfg = Number(o.cfg ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg))
   const sampler = o.sampler ?? (fast ? 'euler' : MOSS_DEFAULTS.fineSampler)
@@ -272,6 +353,20 @@ export function buildMoss(template, o = {}) {
   })
   if (!chain.ok) return { ok: false, error: chain.reason }
 
+  // 2026-12-19：官方 50 步参考工作流用 SpectrumMOSSImageAdaptive 包装模型链。
+  // 只对非 fast 的质量档启用；调用方传 spectrum:false 可单次关闭。
+  let spectrum = { enabled: false, reason: 'fast 档不使用 Spectrum' }
+  const spectrumWanted = !fast && o.spectrum !== false && MOSS_DEFAULTS.spectrum !== false
+  if (spectrumWanted) {
+    const opts = typeof o.spectrum === 'object' && o.spectrum ? o.spectrum : {}
+    const sp = applyMossSpectrum(wf, opts)
+    spectrum = sp.ok
+      ? { enabled: true, id: sp.id, params: sp.params }
+      : { enabled: false, reason: sp.reason || 'Spectrum 注入失败' }
+  } else if (!fast && o.spectrum === false) {
+    spectrum = { enabled: false, reason: '本次显式关闭' }
+  }
+
   const m = modelFile(o.model)
   return {
     ok: true,
@@ -285,6 +380,7 @@ export function buildMoss(template, o = {}) {
       sampler,
       scheduler,
       chain: chain.added,
+      spectrum,
       applied: r.report?.applied ?? [],
     },
   }

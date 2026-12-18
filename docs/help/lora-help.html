@@ -60,11 +60,12 @@
 <header>
   <div>
     <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>LoRA 怎么用</div>
-    <div class="sub">默认组常开 · 说到身材/风格词<b>自动补</b> · <code>#lora</code> 手动叠 · 只拦真冲突</div>
+    <div class="sub">4 槽硬上限 · 手动优先 · 按引擎校验 · 未验收不自动 · 无余额也能扫描/试跑</div>
     <div class="chips">
       <span class="chip hot">#lora</span>
-      <span class="chip">#lora 12 0.7</span>
-      <span class="chip">#lora 叠 12</span>
+      <span class="chip">#lora 扫描</span>
+      <span class="chip">#lora 试 12</span>
+      <span class="chip">#lora 采用 12</span>
       <span class="chip">#lora 清空</span>
     </div>
   </div>
@@ -83,39 +84,43 @@
   </div>
 
   <div class="card" style="--acc:var(--violet)">
-    <div class="h"><span class="idx">2</span><span class="t">手动叠层</span><span class="tag">最多 4 条</span></div>
-      <div class="row"><span class="k">#lora</span><span class="v">本机清单：编号 + 架构 + 说明（找编号用）</span></div>
-      <div class="row"><span class="k">#lora 序 0.7</span><span class="v">叠一条，强度 0.7</span></div>
-      <div class="row"><span class="k">#lora 叠 序号</span><span class="v">在默认组上追加（默认强度 0.7）</span></div>
-      <div class="row"><span class="k">#lora 清空</span><span class="v">撤掉叠层，回到默认组</span></div>
-      <div class="row"><span class="k">叠加顺序</span><span class="v">叠层在前、默认组在后；超 <code>maxTotal</code> 会按优先级让位并写审计</span></div>
+    <div class="h"><span class="idx">2</span><span class="t">手动叠层与验收</span><span class="tag">最多 4 条非滑块</span></div>
+      <div class="row"><span class="k">#lora</span><span class="v">本机清单：编号 + 引擎/角色 + 状态（待验收/已采用）</span></div>
+      <div class="row"><span class="k">#lora 序 0.7</span><span class="v">按该条所属引擎叠一条：K2 条进 K2；MOSS 条让下一张 #画 走 MOSS（硬改图/海报除外）</span></div>
+      <div class="row"><span class="k">#lora 扫描</span><span class="v">读 models/loras 新文件的元数据/哈希，登记 pending；不调用 LLM，不需要余额</span></div>
+      <div class="row"><span class="k">#lora 试 N</span><span class="v">本地 A/B：固定 prompt/seed，无候选 vs +候选各一张；证据留本地</span></div>
+      <div class="row"><span class="k">#lora 采用/拒绝 N</span><span class="v">主人确认才 tested；未采用/待验收不进自动匹配；拒绝保留记录</span></div>
+      <div class="row"><span class="k">#lora 清空</span><span class="v">撤回手动层，回到默认组</span></div>
+      <div class="row"><span class="k">上限与优先级</span><span class="v">最多 4 条非滑块；手动 &gt; 角色 &gt; Recipe/风格 &gt; 自动 &gt; 面板默认；超限按优先级丢弃并报告，不压缩强度</span></div>
   </div>
 
   <div class="card full" style="--acc:var(--cyan)">
     <div class="h"><span class="idx">3</span><span class="t">默认组挂什么</span><span class="tag">引擎不同、组不同</span></div>
-      <div class="row"><span class="k">K2 · 8 条</span><span class="v">写实细节 <em>1.0</em> · 身材 <em>0.7</em> · 风情万种 <em>1.0</em> · 文本融合 <em>1.0</em> · 写实锁定 <em>0.4</em> · 体态 <em>0.6</em> · 胸部 <em>0.45</em> · <b>MysticXXX_v4 0.7</b></span></div>
-      <div class="row"><span class="k">MOSS · 4 条</span><span class="v">MOSSRealisticSnapshotV1 <em>1.0</em> · moss_pussy <em>0.6</em> · MysticXXX-Moss <em>0.7</em> · <b>K2 专用条自动过滤</b>（架构不对一律不挂）</span></div>
-      <div class="row"><span class="k">额度</span><span class="v"><code>maxTotal 7</code>：默认组本身已占满，叠层会先让位再挂，每次都写 <code>draw.loraDrop</code> 审计</span></div>
-      <div class="row"><span class="k">在哪改</span><span class="v">设置 → 生图 → <b>LoRA 默认组</b>（每行「文件名@强度」）</span></div>
+      <div class="row"><span class="k">Krea2 默认</span><span class="v">默认底模 <b>Muse V4 fp8</b>；只挂 Krea2 条。默认组超过 4 条时只保留优先级最高的 4 条并报告丢弃原因</span></div>
+      <div class="row"><span class="k">MOSS 默认</span><span class="v">默认底模 <b>Dirty-MossV2</b>；普通默认走 50 步官方档；K2 条自动被架构过滤</span></div>
+      <div class="row"><span class="k">新 MOSS 风格条</span><span class="v">NSS_MOSS_v2 / Moss-nai5其三 / mossE794…：显式描述里带触发词或手动 #lora；作者标 noAccel 的不叠 4 步加速</span></div>
+      <div class="row"><span class="k">加速条</span><span class="v">moss_base_4step → 仅 MOSS Base；moss_sft_4step → 仅 MOSS SFT；普通 #lora 不能裸挂，必须走 profile 同时改步数/scheduler</span></div>
+      <div class="row"><span class="k">额度</span><span class="v"><code>maxTotal</code> 超了从低优先级丢；每张审计 <code>draw.loraDrop</code> 指出谁被谁挤掉，不静默改强度</span></div>
+      <div class="row"><span class="k">在哪改</span><span class="v">设置 → LoRA / MOSS 引擎 / 引擎与底模；新增 LoRA 用 #lora 扫描 → 试 → 采用，不靠余额</span></div>
   </div>
 
   <div class="card" style="--acc:var(--amber)">
     <div class="h"><span class="idx">4</span><span class="t">冲突与禁区</span><span class="tag">只拦真冲突</span></div>
-      <div class="row"><span class="k">禁区</span><span class="v"><b>Detailer-KREA2 已禁用</b>：模板槽位里开着也不生效（会磨皮+加重油光）</span></div>
-      <div class="row"><span class="k">实测无效</span><span class="v"><b>8 支同图/秒回</b>（底座不认，等于没装）：大肥鱼本体、暗黑线稿、国风、HMNSFW AIO V2.5、mons pubis krea2 loraholic、NSFW 22 H e8、NSS MOSS v2、PSCowgirl</span></div>
-      <div class="row"><span class="k">查最新</span><span class="v">加新 LoRA 后发 <code>#lora 压测</code> → 出实时卡（红=无效、绿=有效）</span></div>
-      <div class="row"><span class="k">硬拦</span><span class="v">两个角色抢主体 · 写实 vs 动漫 · 同一条重复 · 架构不符（K2 条挂 MOSS 底模）</span></div>
-      <div class="row"><span class="k">可共存</span><span class="v">胸部/臀线/体态/尺寸这类身材条不互斥；但自动补身材时「天魔身材」让位，避免两条叠着放大</span></div>
+      <div class="row"><span class="k">旧误标已纠</span><span class="v"><code>NSS_MOSS_v2</code>、<code>moss_pussy_lora_v3.0</code> 的旧 zimage/无效结论作废（实际是 MOSS）；旧 probe 不再覆盖新笔记</span></div>
+      <div class="row"><span class="k">架构隔离</span><span class="v">Krea2 条只进 Krea2，MOSS 条只进 MOSS；SD15 等其它架构会被拒；未登记架构可先扫描</span></div>
+      <div class="row"><span class="k">手动优先</span><span class="v">同名的自动/默认条让位给手动条；两个角色/写实 vs 动漫仍然只提示或丢低优先级，不静默丢手动</span></div>
+      <div class="row"><span class="k">NSFW</span><span class="v">不做内容过滤/拒答/额外审批；<code>moss_pussy_lora_v3.0</code> 可由 NSFW 描述命中或手动叠；质量档 50 步、CFG≈3</span></div>
+      <div class="row"><span class="k">4 步加速条</span><span class="v">只配 Base/SFT 子底模，4 步，normal scheduler + metadata sigmas；不配 Dirty、不能和 noAccel 风格条同挂</span></div>
   </div>
 
   <div class="card" style="--acc:var(--green)">
     <div class="h"><span class="idx">5</span><span class="t">画她 · 角色条</span><span class="tag">锁脸走角色库</span></div>
       <div class="row"><span class="k">画大肥鱼</span><span class="v">自动挂鲸鱼娘本人的设定组 + <code>aigirls_krea2</code>，顶掉「风情万种」</span></div>
       <div class="row"><span class="k">#定妆 名字</span><span class="v">锁的是<b>脸</b>（走参考图），不是 LoRA；换衣服只改服装段</span></div>
-      <div class="row"><span class="k">挂不上</span><span class="v">非 krea2 架构的会被拒；没登记的会标 <code>[未登记]</code>，按 krea2 试</span></div>
+      <div class="row"><span class="k">挂不上</span><span class="v">按当前/目标引擎校验：非适用引擎会被拒；未登记的标「未登记」，先 #lora 扫描；加速条不能裸挂</span></div>
   </div>
 
 </div>
 
-<footer><span>自动只补「这次描述里说到」的；没触发就手动叠</span><span><b>大肥鱼 v2 · LoRA 帮助</b></span></footer>
+<footer><span>自动只在显式 #画 描述里触发；未 tested 不进自动</span><span><b>大肥鱼 v2 · LoRA 帮助</b></span></footer>
 </body></html>

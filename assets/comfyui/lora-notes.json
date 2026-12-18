@@ -125,11 +125,11 @@
   "name": "MossMythD4rkL1nes.safetensors",
   "label": "暗黑线稿",
   "desc": "深色高对比，线条重；12-09 实测：无效·同图（30s）",
-  "arch": "zimage",
-  "probe": "同图",
-  "probeSec": 30,
-  "probeAt": "2026-12-09",
-  "invalid": true
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
+  "invalid": false
  },
  {
   "group": "风格",
@@ -180,10 +180,10 @@
   "label": "像素风 MOSS",
   "desc": "像素画风；Z-Image 系，实测挂 z_image_turbo 成功（aziib-pixel-style-moss）；12-09 实测：能用（28s）",
   "name": "aziib-pixel-style-moss.safetensors",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 28,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -506,15 +506,22 @@
   "invalid": false
  },
  {
-  "group": "其它",
-  "label": "NSS MOSS v2",
-  "desc": "Z-Image 系 LoRA，实测挂 z_image_turbo 成功；名字含义不明（NSS/MOSS）（NSS_MOSS_v2）；12-09 实测：无效·同图（1s）",
+  "group": "风格",
+  "label": "Niji Sweet Spot v2（MOSS）",
+  "desc": "MOSS 半写实电影感人像风格条（MOSS_v2，138MB）；触发词 @NJSW33T；起始 0.7（0.5–1.0），适合近景/半身、戏剧光、眼神高光；旧 zimage 压测作废。",
   "name": "NSS_MOSS_v2.safetensors",
-  "arch": "zimage",
-  "probe": "同图",
-  "probeSec": 1,
-  "probeAt": "2026-12-09",
-  "invalid": true
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
+  "invalid": false,
+  "role": "style",
+  "subBase": "base",
+  "triggers": [
+   "@NJSW33T"
+  ],
+  "noAccel": true,
+  "suggestedStrength": 0.7
  },
  {
   "group": "其它",
@@ -649,10 +656,10 @@
   "name": "breast_size_slider-moss-v1.safetensors",
   "label": "胸部滑块（MOSS）",
   "desc": "MOSS 用胸部大小滑块（fizgig，dim8）；0.5 以下微调、>1 会夸张变形；和臀线/体态叠时总强度别超 1.2。；12-09 实测：有效（31s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 31,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -814,43 +821,54 @@
   "name": "moss_image_color_depth_control.safetensors",
   "label": "色彩/深度控制（MOSS）",
   "desc": "MOSS 色彩+深度控制 LoRA（hayate 格式，需控制图）；只在控制模板里用，普通出图别挂。；12-09 实测：有效（29s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 29,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
   "group": "NSFW（按需自挂）",
   "name": "moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors",
   "label": "NSFW 8步（DMD2）",
-  "desc": "1.1GB 的 8 步 DMD2 专用版：只配 DMD2/8 步快档底模；挂到 25 步慢档会糊/串味。；12-09 实测：有效（28s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 28,
-  "probeAt": "2026-12-09",
-  "invalid": false
+  "desc": "8 步 DMD2 专用加速条（1.13GB）；只给 moss_pussy_lora_v3.0 的显式 8 步快档，50 步质量档不叠；和 4step 蒸馏不是一回事。",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
+  "invalid": false,
+  "role": "accel",
+  "subBase": "base",
+  "triggers": [],
+  "steps": 8,
+  "noAccel": false,
+  "suggestedStrength": 1
  },
  {
   "group": "NSFW（按需自挂）",
   "name": "moss_pussy_lora_v3.0.safetensors",
-  "label": "NSFW v3.0",
-  "desc": "MOSS NSFW 主题 v3.0（moody_girl 训练、无脸 tag）；0.5-0.7，日常模板别常驻。；12-09 实测：有效（28s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 28,
-  "probeAt": "2026-12-09",
-  "invalid": false
+  "label": "NSFW v3.0（MOSS 身体）",
+  "desc": "MOSS 身体/解剖细节条（v3.0，567MB）；训练时遮脸，脸仍由底模生成。NSFW 不设内容过滤；质量档 50 步 CFG≈3 euler/sgm_uniform，官方 1.0（当前配置 0.6 需 A/B）；8 步分离档配 dmd2_only@1.0。",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
+  "invalid": false,
+  "role": "nsfw_body",
+  "subBase": "base",
+  "triggers": [],
+  "noAccel": false,
+  "suggestedStrength": 1
  },
  {
   "group": "画质 / 质感",
   "name": "MOSSRealisticSnapshotV1.safetensors",
   "label": "写实快照（MOSS）",
   "desc": "MOSS 写实快照（moss_realism_v3）；0.5-0.7 抬照片感；和超写实类同开只留一条。；12-09 实测：有效（31s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 31,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -858,10 +876,10 @@
   "name": "MysticXXX-Moss-V1.safetensors",
   "label": "神秘感/网纹（MOSS）",
   "desc": "MOSS 风格条（触发词 tars 系），网纹/暗调氛围；0.5-0.7；和 Dark Art 别同开。；12-09 实测：有效（32s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 32,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -880,10 +898,10 @@
   "name": "rda moss base1.0.safetensors",
   "label": "rda 动漫底（MOSS）",
   "desc": "rda 动漫插画风格（kohya 格式）；0.5-0.7 把 MOSS 拉回二次元；写实模板别挂。；12-09 实测：有效（29s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 29,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -891,10 +909,10 @@
   "name": "rda moss1.0.safetensors",
   "label": "rda 动漫（MOSS）",
   "desc": "rda 动漫 1.0，和 base1.0 同族，二选一；0.5-0.7。；12-09 实测：有效（28s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 28,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -913,10 +931,10 @@
   "name": "SKP_MOS_Dv1.safetensors",
   "label": "SKP 动漫（MOSS）",
   "desc": "MOSS 风格 LoRA（lycoris，alpha128）；0.4-0.6，偏清透插画。；12-09 实测：有效（31s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 31,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -924,10 +942,10 @@
   "name": "TJFilmMoss_V1.safetensors",
   "label": "电影胶片（MOSS）",
   "desc": "MOSS 电影胶片感（vifilm）；0.4-0.7；和 K2 版同配方不同底模，别混挂。；12-09 实测：有效（33s）",
-  "arch": "zimage",
-  "probe": "有效",
-  "probeSec": 33,
-  "probeAt": "2026-12-09",
+  "arch": "moss",
+  "probe": "待测",
+  "probeSec": 0,
+  "probeAt": "2026-12-19",
   "invalid": false
  },
  {
@@ -1081,5 +1099,83 @@
   "arch": "krea2",
   "probe": "待测",
   "invalid": false
+ },
+ {
+  "group": "加速",
+  "label": "MOSS Base 4步（v1）",
+  "name": "moss_base_4step_chk27000_rank_64_lora_comfyui.safetensors",
+  "desc": "MOSS-Image-Base 的 4 步蒸馏加速条（567MB，eDMD+LADD）；只配 MOSS Base 子底模，4步 normal scheduler + metadata sigmas，强度 1.0；不是风格条。",
+  "arch": "moss",
+  "role": "accel",
+  "subBase": "base",
+  "triggers": [],
+  "steps": 4,
+  "scheduler": "normal",
+  "suggestedStrength": 1,
+  "noAccel": false,
+  "probe": "待测",
+  "invalid": false,
+  "probeAt": "2026-12-19"
+ },
+ {
+  "group": "加速",
+  "label": "MOSS SFT 4步（v3）",
+  "name": "moss_sft_4step_chk60000_rank_64_lora_comfyui.safetensors",
+  "desc": "MOSS-Image-SFT 的 4 步蒸馏加速条 v3（567MB，eDMD+LADD）；只配 MOSS SFT 子底模，4步 normal scheduler + metadata sigmas，强度 1.0；作者称 v3 最佳；不是风格条。",
+  "arch": "moss",
+  "role": "accel",
+  "subBase": "sft",
+  "triggers": [],
+  "steps": 4,
+  "scheduler": "normal",
+  "suggestedStrength": 1,
+  "noAccel": false,
+  "probe": "待测",
+  "invalid": false,
+  "probeAt": "2026-12-19"
+ },
+ {
+  "group": "风格",
+  "label": "油画湿润厚涂（MOSS）",
+  "name": "Moss-nai5-其三.safetensors",
+  "desc": "Moss-base-V1.0 的厚涂油画/湿润二次元风格条（138MB）；触发词 @painterly cine；辅助词 nuanced lighting transitions, balanced visual hierarchy, moist glossy skin highlight；起始约 1.2，50步自然语言；作者明确禁止叠加速 LoRA。",
+  "arch": "moss",
+  "role": "style",
+  "subBase": "base",
+  "triggers": [
+   "@painterly cine"
+  ],
+  "helperPrompts": [
+   "nuanced lighting transitions",
+   "balanced visual hierarchy",
+   "moist glossy skin highlight"
+  ],
+  "suggestedStrength": 1.2,
+  "noAccel": true,
+  "probe": "待测",
+  "invalid": false,
+  "probeAt": "2026-12-19"
+ },
+ {
+  "group": "风格",
+  "label": "半写实CG动画渲染（MOSS）",
+  "name": "mossE794BBE9A38EE58D8AE58699E5AE.d0eac36415a470f6b58bb2f3966d8575.safetensors",
+  "desc": "Moss 画风-半写实CG动画渲染(Moss-base-V2.0，138MB)；触发词 @neoanime；辅助词 detailed eyes with glossy highlights, realistic PBR skin texture, realistic material rendering；多LoRA用 0.4–0.7；作者要求不要与加速 LoRA 同用。",
+  "arch": "moss",
+  "role": "style",
+  "subBase": "base",
+  "triggers": [
+   "@neoanime"
+  ],
+  "helperPrompts": [
+   "detailed eyes with glossy highlights",
+   "realistic PBR skin texture",
+   "realistic material rendering"
+  ],
+  "suggestedStrength": 0.6,
+  "noAccel": true,
+  "probe": "待测",
+  "invalid": false,
+  "probeAt": "2026-12-19"
  }
 ]

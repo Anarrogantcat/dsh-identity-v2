@@ -13,6 +13,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { readLocalLoraBook } from './loraIntake.js'
 
 const NOTES_URL = new URL('../assets/comfyui/lora-notes.json', import.meta.url)
 // 2026-12-09 的 87 支全压测结果（逐支实跑：有效 / 同图 / 秒回）
@@ -46,6 +47,25 @@ export async function readNotes() {
   }
 }
 
+/** 把 notes/历史里的大小写别名归一到引擎名。 */
+export function normalizeEngine(arch) {
+  const a = String(arch ?? '').trim().toLowerCase()
+  if (!a) return ''
+  if (a === 'k2' || a === 'krea2' || a === 'krea 2') return 'krea2'
+  if (a === 'moss' || a === 'flux2' || a === 'flux' || a === 'moss_image' || a === 'moss-image') return 'moss'
+  if (a === 'qwen' || a === 'qwen-image') return 'qwen'
+  return a
+}
+
+/** 某条 LoRA 能否挂到指定引擎（未知架构永远不自动放行；手动另由命令提示）。 */
+export function engineAccepts(engine, arch) {
+  const e = normalizeEngine(engine)
+  const a = normalizeEngine(arch)
+  if (!e) return false
+  if (e === 'moss') return a === 'moss'
+  return a === e
+}
+
 /** 问 ComfyUI 要本机 LoRA 名列表 */
 export async function localLoraNames(baseUrl, timeoutMs = 5000) {
   const url = String(baseUrl || '').replace(/\/+$/, '')
@@ -70,6 +90,8 @@ export async function catalog(baseUrl) {
   const notes = await readNotes()
   const probe = await readProbe()
   const local = await localLoraNames(baseUrl)
+  let localBook = { items: {} }
+  try { localBook = await readLocalLoraBook() } catch { /* 本地登记坏了不阻塞内置清单 */ }
 
   const entries = []
   const seen = new Set()
@@ -77,18 +99,59 @@ export async function catalog(baseUrl) {
     if (!n?.name || n.name === '__nsfw__') continue
     const name = String(n.name)
     seen.add(name)
-    const pr = probe.get(name)
+    // 2026-12-19：旧 probe 是 12-09 按旧架构跑的（例如把 MOSS 条误当 Z-Image/K2）。
+    // 新 notes 明确标了「待测 + 新日期」时，旧结论不得再覆盖它；NSS 的 同图/1s 旧误判即由此清除。
+    const freshPending = n.probe === '待测' && String(n.probeAt || '') >= '2026-12-19'
+    const pr = freshPending ? null : probe.get(name)
     const invalid = pr ? pr.verdict !== '有效' : n.invalid === true
+    const ov = localBook.items?.[name] || null
+    const ovRole = ov && ov.role && ov.role !== 'unknown' ? String(ov.role) : ''
     entries.push({
       name,
       label: String(n.label || name.replace(/\.safetensors$/, '')),
       group: String(n.group || '其它'),
       desc: String(n.desc || ''),
-      arch: String(n.arch || ''),
+      arch: String((ov && ov.engine) || n.arch || ''),
       tracked: true,
       // 压测结论（有就带）：有效 / 同图 / 秒回
       probe: pr?.verdict ?? n.probe ?? null,
       invalid,
+      role: ovRole || String(n.role || ''),
+      subBase: String((ov && ov.subBase) || n.subBase || ''),
+      triggers: [...new Set([...(Array.isArray(n.triggers) ? n.triggers.map(String) : []), ...(Array.isArray(ov?.triggers) ? ov.triggers.map(String) : [])])],
+      helperPrompts: [...new Set([...(Array.isArray(n.helperPrompts) ? n.helperPrompts.map(String) : []), ...(Array.isArray(ov?.helperPrompts) ? ov.helperPrompts.map(String) : [])])],
+      suggestedStrength: Number.isFinite(Number(ov?.suggestedStrength)) ? Number(ov.suggestedStrength) : (Number.isFinite(Number(n.suggestedStrength)) ? Number(n.suggestedStrength) : null),
+      noAccel: typeof ov?.noAccel === 'boolean' ? ov.noAccel : n.noAccel === true,
+      tested: ov ? ov.status === 'tested' || ov.tested === true : (n.tested === true || (!freshPending && n.probe === '有效')),
+      status: ov?.status || (n.probe === '有效' || n.tested === true ? 'tested' : (n.invalid === true ? 'rejected' : (n.probe === '待测' ? 'pending' : 'notes'))),
+      steps: Number.isFinite(Number(ov?.steps)) ? Number(ov.steps) : (Number.isFinite(Number(n.steps)) ? Number(n.steps) : null),
+      source: ov?.source || null,
+    })
+  }
+
+  // 本地新登记（不在内置 notes 里的）也先进清单，标「本地新登记」；扫描后不需要重启 ComfyUI。
+  for (const [name, ov] of Object.entries(localBook.items || {})) {
+    if (seen.has(name) || !ov) continue
+    seen.add(name)
+    entries.push({
+      name,
+      label: String(ov.label || name.replace(/\.safetensors$/, '')),
+      group: '本地新登记',
+      desc: String(ov.sourceDesc || `本地扫描：${ov.engine || '?'}/${ov.role || '?'}${ov.triggers?.length ? '；触发词 ' + ov.triggers.join(' ') : ''}；${ov.status === 'tested' ? '已采用' : ov.status === 'rejected' ? '已拒绝' : '待验收'}`),
+      arch: String(ov.engine || ''),
+      tracked: true,
+      probe: null,
+      invalid: false,
+      role: String(ov.role || ''),
+      subBase: String(ov.subBase || ''),
+      triggers: Array.isArray(ov.triggers) ? ov.triggers.map(String) : [],
+      helperPrompts: Array.isArray(ov.helperPrompts) ? ov.helperPrompts.map(String) : [],
+      suggestedStrength: Number.isFinite(Number(ov.suggestedStrength)) ? Number(ov.suggestedStrength) : null,
+      noAccel: ov.noAccel === true,
+      tested: ov.status === 'tested' || ov.tested === true,
+      status: ov.status || 'pending',
+      steps: Number.isFinite(Number(ov.steps)) ? Number(ov.steps) : null,
+      source: ov.source || null,
     })
   }
 
@@ -107,6 +170,8 @@ export async function catalog(baseUrl) {
         tracked: false,
         probe: probe.get(name)?.verdict ?? null,
         invalid: probe.has(name) ? probe.get(name).verdict !== '有效' : false,
+        role: '', subBase: '', triggers: [], helperPrompts: [],
+        suggestedStrength: null, noAccel: false, tested: false,
       }))
       .sort((a, b) => a.name.localeCompare(b.name))
     entries.push(...untracked)

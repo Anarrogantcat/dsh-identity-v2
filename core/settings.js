@@ -148,9 +148,9 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'number',
     label: 'LoRA 条数上限',
-    hint: '旧库 16 等于没限制；8 是实测不打架的量级',
+    hint: 'v2 硬上限最多 4 条生效的非滑块 LoRA；超过按优先级丢弃并报告，不压缩强度',
     min: 1,
-    max: 16,
+    max: 4,
     int: true,
   },
   {
@@ -211,10 +211,10 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'enum',
     label: '出图引擎',
-    hint: '三个引擎：krea2 = RedMix 那套（默认，写实/日常）；moss = Moody/Dirty/SFT 那套（换架构：flux2 VAE + qwen3.5，走独立模板）；qwen = Qwen-Image 2.1 Turbo（9 步，海报/带字/中文标题最稳，模型在盘上）。单次说「用 MOSS 画 / 用 Qwen 画」也能临时切',
+    hint: '三个引擎：krea2 = 默认 Muse V4 fp8（写实/日常；RedMix 可选）；moss = 默认 Dirty-MossV2，官方 50 步 + Spectrum 质量档（可切 Base/SFT 等）；qwen = Qwen-Image 2.1 Turbo（9 步，海报/带字/中文标题）。单次说「用 MOSS 画 / 用 Qwen 画」也能临时切',
     options: ['krea2', 'moss', 'qwen'],
     optionLabels: {
-      krea2: 'krea2 · RedMix（默认）',
+      krea2: 'krea2 · 默认 Muse V4 fp8',
       moss: 'moss · MOSS 全家（Moody/Dirty/SFT）',
       qwen: 'qwen · Qwen-Image 2.1 Turbo（海报/带字）',
     },
@@ -225,7 +225,7 @@ export const SCHEMA = Object.freeze([
     type: 'enum',
     label: 'MOSS 底模（写实默认）',
     hint: '写实默认 dirty；sft/base = OneObsession，动漫与国风默认走 sft；miao/jib/jibbf/yogi 为备选。说「动漫/国风」会自动切，想固定就在这改',
-    options: ['dirty', 'sft', 'base', 'miao', 'jib', 'jibbf', 'yogi'],
+    options: ['dirty', 'sft', 'base', 'miao', 'jib', 'jibbf', 'yogi', 'yogi25', 'snofs', 'snofssft'],
     optionLabels: {
       dirty: 'dirty · Dirty-MossV2',
       sft: 'sft · OneObsession-SFT（动漫/国风）',
@@ -234,6 +234,27 @@ export const SCHEMA = Object.freeze([
       jib: 'jib · JibMix-V3-B fp8',
       jibbf: 'jibbf · JibMix-V3-B bf16',
       yogi: 'yogi · Stable Yogi Moss V2.0 INT8',
+      yogi25: 'yogi25 · Stable Yogi Moss V2.5 INT8',
+      snofs: 'snofs · SnofsMoss 1.1a BASE',
+      snofssft: 'snofssft · SnofsMoss 1.1a SFT',
+    },
+  },
+  {
+    id: 'draw.moss.profile',
+    group: 'draw',
+    type: 'enum',
+    label: 'MOSS Profile',
+    hint: 'auto=按描述触发词自动；official50=默认 50 步官方档；base.4step/sft.4step=只配对应子底模的 4 步加速（不叠 noAccel 风格）；niji/painterly/neoanime=风格；nsfw.quality=NSFW 身体条（不设过滤）',
+    options: ['auto', 'moss.official50', 'moss.base.4step', 'moss.sft.4step', 'moss.nsfw.quality', 'moss.style.niji', 'moss.style.painterly', 'moss.style.neoanime'],
+    optionLabels: {
+      auto: 'auto · 按描述自动',
+      'moss.official50': 'official50 · Dirty 50步 + Spectrum',
+      'moss.base.4step': 'moss.base.4step · Base 4步加速',
+      'moss.sft.4step': 'moss.sft.4step · SFT 4步加速',
+      'moss.nsfw.quality': 'moss.nsfw.quality · NSFW 50步',
+      'moss.style.niji': 'moss.style.niji · Niji Sweet Spot',
+      'moss.style.painterly': 'moss.style.painterly · 油画湿润厚涂',
+      'moss.style.neoanime': 'moss.style.neoanime · 半写实CG',
     },
   },
   {
@@ -292,7 +313,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'bool',
     label: 'MOSS 快档（8 步）',
-    hint: '开：8 步 + DMD2 加速条 + 跳过引导层（真机 10s）；关：25 步 er_sde + 风格条（45s，质感更好）。单次说「精修」这一张也会走慢档',
+    hint: '默认关：走 50 步官方档（euler/sgm_uniform + Spectrum）。开：显式 8 步 + DMD2 快档；单次说「精修」这一张也走质量档',
   },
   {
     id: 'draw.moss.fastSteps',
@@ -309,7 +330,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'number',
     label: 'MOSS 精档步数',
-    hint: '默认 25（er_sde + simple）；50 步是官方推荐参数，但慢一倍',
+    hint: '默认 50（官方推荐 euler + sgm_uniform，最接近官方）；25 步只作旧档 A/B 对照',
     min: 8,
     max: 60,
     int: true,
@@ -335,7 +356,14 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'bool',
     label: 'MOSS 跳过引导层（SLG）',
-    hint: '官方模板就带：跳过 22 层、只在 0-50% 步生效，去重复肢体；关掉画面会更"密"但更容易糊',
+    hint: '官方模板就带：跳过 22 层。开 Spectrum 时自动改 0–100%（扩展要求）；否则保持旧 0–50%；关掉画面更"密"但更容易糊',
+  },
+  {
+    id: 'draw.moss.spectrum',
+    group: 'draw',
+    type: 'bool',
+    label: 'MOSS Spectrum 50 步加速',
+    hint: '开：默认 official50 质量档在 KSampler 前插入 SpectrumMOSSImageAdaptive（节点作者称约 2×–2.5×，KSampler 仍 50 步）。关：同为 50 步但无缓存；快档/二采/动漫/风格档不注。',
   },
   {
     id: 'draw.moss.negative',
@@ -359,7 +387,7 @@ export const SCHEMA = Object.freeze([
     group: 'draw',
     type: 'number',
     label: 'MOSS 精档 CFG',
-    hint: '默认 2.5（官方 25 步参数）。负向从这里开始真正起作用；3.5 以上更"听提示词"但发灰',
+    hint: '默认 3（官方 50 步参考档 CFG≈3）。负向从这里开始真正起作用；3.5 以上更"听提示词"但发灰',
     min: 1,
     max: 6,
   },
@@ -1737,11 +1765,11 @@ export function selfTest() {
     const bad = validate({ 'no.such': 1 })
     cases.push({ name: '不认识的设置项被拒', pass: bad.ok === false && /不认识/.test(bad.errors[0].error) })
 
-    const ok = validate({ 'draw.loras.max': 6 })
-    cases.push({ name: '合法项能过', pass: ok.ok === true && ok.clean['draw.loras.max'] === 6 })
+    const ok = validate({ 'draw.loras.max': 4 })
+    cases.push({ name: '合法项能过', pass: ok.ok === true && ok.clean['draw.loras.max'] === 4 })
 
     // 一项不合法整批拒
-    const mixed = validate({ 'draw.loras.max': 6, 'draw.loras.maxTotal': 999 })
+    const mixed = validate({ 'draw.loras.max': 4, 'draw.loras.maxTotal': 999 })
     cases.push({ name: '一项不合法整批拒（不做部分保存）', pass: mixed.ok === false })
 
     // 密钥遮罩当没改
@@ -1801,8 +1829,8 @@ export function selfTest() {
 
   // toPatch
   {
-    const p = toPatch({ 'draw.loras.max': 6 })
-    cases.push({ name: 'toPatch 摊成嵌套对象', pass: p.draw?.loras?.max === 6, got: JSON.stringify(p) })
+    const p = toPatch({ 'draw.loras.max': 4 })
+    cases.push({ name: 'toPatch 摊成嵌套对象', pass: p.draw?.loras?.max === 4, got: JSON.stringify(p) })
   }
 
   return { ok: cases.every((c) => c.pass), cases, count: SCHEMA.length }

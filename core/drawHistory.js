@@ -22,6 +22,15 @@ function text(v, max) {
   return String(v ?? '').trim().slice(0, max)
 }
 
+function safePlan(v) {
+  if (!v || typeof v !== 'object') return null
+  try {
+    const s = JSON.stringify(v)
+    if (s.length > 12000) return null
+    return JSON.parse(s)
+  } catch { return null }
+}
+
 function cleanItem(raw) {
   if (!raw || typeof raw !== 'object') return null
   const item = {
@@ -39,6 +48,8 @@ function cleanItem(raw) {
     target: text(raw.target, 40) || 'none',
     variantIndex: Number(raw.variantIndex) || 0,
     variantTotal: Number(raw.variantTotal) || 1,
+    plan: safePlan(raw.plan),
+    loras: Array.isArray(raw.loras) ? raw.loras.slice(0, 8).map((x) => text(x, 180)) : [],
   }
   if (!item.at || (!item.prompt && !item.path && !item.request)) return null
   if (!item.id) item.id = `d_${item.at.toString(36)}_${Math.random().toString(36).slice(2, 7)}`
@@ -112,12 +123,21 @@ export function formatHistory({ items = [], item = null } = {}) {
     if (item.negative) lines.push(`负面词：${item.negative}`)
     if (item.seed != null) lines.push(`seed：${item.seed}`)
     if (item.branch) lines.push(`分支：${item.branch}`)
+    if (item.plan) {
+      const p = item.plan
+      lines.push(`plan：${p.planId || '-'} · ${p.engine || '-'} / ${p.branch || '-'} · ${p.canvas?.width || '?'}×${p.canvas?.height || '?'} · ${p.resolution?.mode || '-'}`)
+      if (p.moss?.profile) lines.push(`MOSS：${p.moss.profile} · ${p.moss.model || '-'} · ${p.moss.steps ?? '?'} 步 cfg${p.moss.cfg ?? '?'} ${p.moss.sampler || ''}/${p.moss.scheduler || ''}${p.moss.spectrum ? ` · Spectrum ${p.moss.spectrum.enabled ? '启用' : p.moss.spectrum.fallback ? '已回退' : '停'}` : ''}`)
+      if (Array.isArray(p.loras?.keep) && p.loras.keep.length) lines.push(`LoRA：${p.loras.keep.map((x) => `${x.name}×${x.strength}`).join('、')}`)
+      if (Array.isArray(p.loras?.drop) && p.loras.drop.length) lines.push(`LoRA 丢弃：${p.loras.drop.map((x) => `${x.name}（${x.why}）`).join('；')}`)
+    }
+    if (Array.isArray(item.loras) && item.loras.length) lines.push(`当时的 LoRA：${item.loras.join('、')}`)
     if (item.path) lines.push(`文件：${item.path}`)
     return lines.join('\n')
   }
   const lines = ['最近画过：']
   for (const [i, it] of items.entries()) {
-    lines.push(`${i + 1}. ${String(it.request || it.prompt || '').slice(0, 48)}  ${stamp(it.at)}`)
+    const tag = it.plan?.engine ? `[${it.plan.engine}${it.plan.moss?.profile ? '/' + it.plan.moss.profile : ''}] ` : ''
+    lines.push(`${i + 1}. ${tag}${String(it.request || it.prompt || '').slice(0, 48)}  ${stamp(it.at)}`)
   }
   lines.push('想看某张的提示词：发「#画历史 N」或调用 draw_history（index=N）。')
   return lines.join('\n')

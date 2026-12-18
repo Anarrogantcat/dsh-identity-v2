@@ -34,7 +34,7 @@ import { createClient } from './comfy.js'
 import { createQueue, getQueue } from './queue.js'
 import { createBuilder, qwenBuilder, qwenEditBuilder, randomSeed, validateWorkflow } from './workflow.js'
 import { restoreFace } from './faceLock.js'
-import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, modelFile, MOSS_MODELS } from './moss.js'
+import { buildMoss, mossHint, MOSS_DEFAULTS, applyMossSecondPass, stripMossSpectrum, modelFile, MOSS_MODELS } from './moss.js'
 import { merge as mergeLoras } from './loras.js'
 import { readNotes, checkConflicts, resolveAuto, resolveIntents, catalog, classify } from './lora-catalog.js'
 import { resolvePacks } from './promptPacks.js'
@@ -45,6 +45,7 @@ import { checkImage, makePng } from '../core/imagecheck.js'
 import { loadLearn } from '../core/learnStore.js'
 import { recordDraw } from '../core/drawHistory.js'
 import { rememberDraw } from '../core/drawRecent.js'
+import { buildDrawPlan, canvasPlan } from './drawPlan.js'
 
 /** 包根（模板默认路径按它解析，不按进程 cwd） */
 const PKG_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -359,11 +360,11 @@ export function pinnedEngineBranch(engine, branch = '') {
   if (CONCRETE_BRANCHES.has(b)) return b
   return 'qwen'
 }
-/** MOSS 快档/精档：说「精修 / 高清 / 细」走 25 步，其余按配置（默认快档 8 步）。 */export function mossFast(text, d = {}, input = {}) {
+/** MOSS 快档/精档：说「精修 / 高清 / 细」走质量档，其余按配置（v2 默认 50 步，非快档）。 */export function mossFast(text, d = {}, input = {}) {
   if (input.mossFast !== undefined) return Boolean(input.mossFast)
   if (CINEMATIC_RE.test(String(text ?? ''))) return false
   if (/(精修|高清|细修|高质量|慢一点)/.test(String(text ?? ''))) return false
-  return d.moss?.fast !== false
+  return d.moss?.fast === true
 }
 
 /**
@@ -1165,13 +1166,15 @@ async function drawOnce(input = {}) {
   if (overlay.length) {
     const notes = await readNotes()
     const entries = notes.map((n) => ({ name: n.name, label: n.label, desc: n.desc, arch: n.arch }))
+    // 手动 MOSS 条不参与 Krea2 默认组的旧冲突检查；它们由 MOSS 分支按引擎独立挂。
+    const conflictOverlay = overlay.filter((x) => x?.engine !== 'moss')
     const base = [...charLoras, ...(input.opts?.loras ?? []), ...(input.opts?.styleLoras ?? []), ...panelDefaults]
-    const clash = checkConflicts([...base, ...overlay], entries)
+    const clash = checkConflicts([...base, ...conflictOverlay], entries)
     if (clash.hard.length) {
       const drop = new Set()
       for (const c of clash.hard) {
-        if (overlay.some((x) => x?.name === c.a)) drop.add(c.a)
-        if (overlay.some((x) => x?.name === c.b)) drop.add(c.b)
+        if (conflictOverlay.some((x) => x?.name === c.a)) drop.add(c.a)
+        if (conflictOverlay.some((x) => x?.name === c.b)) drop.add(c.b)
       }
       const dropped = overlay.filter((x) => drop.has(x.name))
       overlay = overlay.filter((x) => !drop.has(x.name))
@@ -1294,7 +1297,7 @@ async function drawOnce(input = {}) {
       // 角色最高优先级：画她时必须锁形
       character: charLoras,
       // 用户显式点名（#lora 叠的 + 调用方传的）
-      explicit: [...(input.opts?.loras ?? []), ...overlay],
+      explicit: [...(input.opts?.loras ?? []), ...overlay.filter((x) => x?.engine !== 'moss')],
       // 画风自带
       style: input.opts?.styleLoras ?? [],
       // 面板默认（含皮肤细节那条）；自动补命中时让出 autoReplaces 里的低价值项
@@ -1388,7 +1391,8 @@ async function drawOnce(input = {}) {
   })
 
   // 3 画布：显式指定 > 提示词里的 2K/1K/构图 > 配置长边（默认 2K）
-  let canvas = pickCanvas(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
+  const plannedCanvas = canvasPlan(text, { longEdge: Number(d.canvasLongEdge) || 2048, ...(input.canvas ?? {}) })
+  let canvas = { width: plannedCanvas.width, height: plannedCanvas.height, why: plannedCanvas.why }
   // 大场景/远景没写比例时，别掉进默认竖图（2026-12-10 主人问「没有自动画布？」）：
   // 命中远景模式且没有任何横/竖/方/特写/比例线索 → 自动 16:9 横图
   if ((sceneMode.on || ambient.on) && /默认竖图/.test(String(canvas.why))) {
@@ -1400,7 +1404,12 @@ async function drawOnce(input = {}) {
   // 4 工作流：显式模板 / 配置模板 / 分支文件，三种来源都要过节点白名单。
   // 「手写模板」尤其不能成为绕过校验的后门 —— 那正是别人塞自定义节点的路径。
   const effCfg = d === baseDraw ? cfg : { ...cfg, draw: d }
-  const engine = mossEngine(text, d, input)
+  let engine = mossEngine(text, d, input)
+  // v2 手动优先：用户用 #lora 点了一条 MOSS 条，下一张 #画 自动走 MOSS（明确的 Qwen/控制/编辑硬分支除外）。
+  if (engine === 'krea2' && overlay.some((x) => x?.engine === 'moss') &&
+      !['qwen', 'edit', 'zimage', 'img2img', 'reference', 'pose', 'depth', 'anime', 'animeFast', 'duo', 'duoFine', 'scene'].includes(String(branch || ''))) {
+    engine = 'moss'
+  }
   let resolved
   if (engine === 'moss') {
     // MOSS 走独立模板，不参与 K2 的分支/槽位/二采
@@ -1486,7 +1495,25 @@ async function drawOnce(input = {}) {
       // 成片档（cinematic）也自动走双采：主人 23:1x 定「成片档 188s 可接受」
       const mossTwoPass = mossCfg.twoPass === true || MOSS_TWO_PASS_RE.test(text) || Boolean(cin && cin.on)
       const route = input.mossModel ? null : routeMossModel(text, mossCfg)
-      const mossModel = input.mossModel ?? route?.model ?? mossCfg.model ?? MOSS_DEFAULTS.model
+      // v2：MOSS 风格触发词（只在显式 #画 描述里识别）。自动只选一条主风格；
+      // 作者要求 noAccel 的风格条强制非快档；手动 #lora 已选了主风格时不再自动叠第二条。
+      const profileHint = String(input.mossProfile ?? mossCfg.profile ?? '').trim()
+      const styleDefs = [
+        { id: 'moss.style.niji', re: /@NJSW33T\b|niji\s*sweet\s*spot|niji\s*风/i, trigger: '@NJSW33T', lora: 'NSS_MOSS_v2.safetensors', strength: 0.7, helpers: [] },
+        { id: 'moss.style.painterly', re: /@painterly\s*cine\b|油画湿润厚涂|nai5\s*其三/i, trigger: '@painterly cine', lora: 'Moss-nai5-其三.safetensors', strength: 1.2, helpers: ['nuanced lighting transitions', 'balanced visual hierarchy', 'moist glossy skin highlight'] },
+        { id: 'moss.style.neoanime', re: /@neoanime\b|半写实\s*CG/i, trigger: '@neoanime', lora: 'mossE794BBE9A38EE58D8AE58699E5AE.d0eac36415a470f6b58bb2f3966d8575.safetensors', strength: 0.6, helpers: ['detailed eyes with glossy highlights', 'realistic PBR skin texture', 'realistic material rendering'] },
+      ]
+      const styleByHint = styleDefs.find((x) => x.id === profileHint || x.lora === profileHint)
+      const manualStyle = overlay.some((x) => x?.engine === 'moss' && x?.role === 'style')
+      const forcedNonStyle = ['moss.official50', 'moss.nsfw.quality', 'moss.base.4step', 'moss.sft.4step'].includes(profileHint)
+      const mossStyle = (manualStyle || forcedNonStyle) ? null : (styleByHint ?? styleDefs.find((x) => x.re.test(text)) ?? null)
+      const accelDef = profileHint === 'moss.base.4step'
+        ? { id: 'moss.base.4step', subBase: 'base', lora: 'moss_base_4step_chk27000_rank_64_lora_comfyui.safetensors' }
+        : profileHint === 'moss.sft.4step'
+          ? { id: 'moss.sft.4step', subBase: 'sft', lora: 'moss_sft_4step_chk60000_rank_64_lora_comfyui.safetensors' }
+          : null
+      const forceNsfwQuality = profileHint === 'moss.nsfw.quality'
+      let mossModel = input.mossModel ?? (accelDef ? accelDef.subBase : mossStyle ? 'base' : route?.model ?? mossCfg.model ?? MOSS_DEFAULTS.model)
       // 写实细节条只在「写实底模」上挂：BASE/SFT/MiaoMiao 是动漫底模，挂 RealisticSnapshot 会把二次元压成照片（2026-12-08 23:4x 实测）
       const isRealMoss = String(mossModel) === String(mossCfg.model ?? MOSS_DEFAULTS.model)
       // mossCfg.loras 没配置时**不要**退回 loraList（那是 K2 的 7 条写实组，会把动漫底模压成照片）
@@ -1503,19 +1530,36 @@ async function drawOnce(input = {}) {
         .filter((l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')))
         .filter((l) => isRealMoss || !/RealisticSnapshot|photoreal/i.test(String(l?.name ?? '')))
       // 动漫预设：路由到动漫底模时，追加预设里的 lora（rda 动漫条）
-      const mossLorasOut = animePreset && Array.isArray(animePreset.loras)
+      let mossLorasOut = animePreset && Array.isArray(animePreset.loras)
         ? [...mossLoras, ...animePreset.loras.filter((x) => !mossLoras.some((b) => b.name === x.name))].filter(
             (l) => !MOSS_BAD_LORA.test(String(l?.name ?? '')),
           )
         : mossLoras
+      if (accelDef) mossLorasOut = []
+      // v2 手动优先：overlay 里属于 MOSS 的条才进 MOSS；同名的默认/自动条让位。
+      const archMapNow = await loadLoraArch()
+      const manualMoss = overlay
+        .filter((x) => x && (x.engine === 'moss' || archMapNow.get(x.name) === 'moss'))
+        .map((x) => ({ name: String(x.name), strength: Number(x.strength ?? 0.7) }))
+      const autoMoss = []
+      if (mossStyle) autoMoss.push({ name: mossStyle.lora, strength: mossStyle.strength })
+      if (accelDef) autoMoss.push({ name: accelDef.lora, strength: 1.0 })
+      if (forceNsfwQuality || (!mossStyle && !accelDef && /(?:^|\W)(?:nsfw|nude|naked|topless)(?:\W|$)|裸体|全裸|赤裸|情趣|成人/i.test(text))) {
+        autoMoss.push({ name: 'moss_pussy_lora_v3.0.safetensors', strength: 1.0 })
+      }
+      const mossOverrideNames = new Set([...manualMoss, ...autoMoss].map((x) => x.name))
+      const mossLorasFinal = [
+        ...manualMoss,
+        ...autoMoss.filter((x) => !manualMoss.some((m) => m.name === x.name)),
+        ...mossLorasOut.filter((x) => !mossOverrideNames.has(x.name)),
+      ]
       // 风格条对动漫底模也有效（实测 Mystic 0.7 能把 OneObsession 拉回插画感），不再按底模屏蔽
-      const mossStyle = undefined
       // DMD2 加速条只对训练过的底模有效（实测：挂在 OneObsession 上 8 步会退回写实/糊）→ 只对 fastModels 里的底模开快档
       const fastModels = Array.isArray(mossCfg.fastModels) ? mossCfg.fastModels : []
       const fastOk = !fastModels.length || fastModels.includes(String(mossModel))
       // 多人/复杂动作/肢体纠缠在 8 步快档下最容易出多头多腿（2026-12-08 23:3x 主人反馈）→ 自动升精档
       const riskMulti = MULTI_RISK_RE.test(text)
-      const fast = (mossTwoPass ? false : fastWanted) && fastOk && !riskMulti
+      const fast = (mossTwoPass ? false : fastWanted) && fastOk && !riskMulti && !mossStyle && !manualStyle && !accelDef
       // 双采：一采按目标尺寸 ÷ 放大倍率 起步（1536×2048 目标 → 一采 1024×1365，二段 1.5× 正好落回目标）
       const tpScale = Number(mossCfg.twoPassScale ?? 1.5)
       const pass1W = mossTwoPass ? Math.round(buildCanvas.width / tpScale / 8) * 8 : buildCanvas.width
@@ -1533,6 +1577,19 @@ async function drawOnce(input = {}) {
         ...(Array.isArray(mossCfg.negative) ? mossCfg.negative : []),
       ]
       const negText = [...negList, ...singleSubjectNegative].join(', ')
+      let mossPrompt = built.data.prompt
+      const mossPromptAdd = []
+      if (mossStyle) {
+        for (const w of [mossStyle.trigger, ...(mossStyle.helpers ?? [])]) {
+          if (w && !mossPrompt.toLowerCase().includes(String(w).toLowerCase())) mossPromptAdd.push(w)
+        }
+        if (mossPromptAdd.length) mossPrompt = `${mossPrompt}, ${mossPromptAdd.join(', ')}`
+      }
+      const mossProfileId = accelDef ? accelDef.id : fast ? 'moss.fast' : mossTwoPass ? 'moss.two-pass' : mossStyle
+        ? mossStyle.id
+        : manualStyle ? 'moss.style.manual'
+          : animePreset ? 'moss.anime50'
+            : (autoMoss.some((x) => /moss_pussy_lora_v3\.0/.test(x.name)) ? 'moss.nsfw.quality' : 'moss.official50')
       // 「可吃负向的快档」（2026-12-09 00:1x 主人要）：快档 cfg 1 时负向不参与采样，
       // 所以带负向词还要快时，自动换 12 步 + cfg 2.5（无 DMD2/SLG）：比 25 步快约一半、负向真的生效。
       // 只有「显式要负向」才升 12 步快档；默认负向词表常驻，不能因此把「快」变成 12 步（2026-12-09 00:4x 修）
@@ -1540,50 +1597,62 @@ async function drawOnce(input = {}) {
       const userNegExplicit = (Array.isArray(input.negative) && input.negative.length > 0) || /(负向|排除|不要.{0,6}出现在画面|去掉)/.test(text)
       const negFastOn = fast && userNegExplicit && negText.trim().length > 0
       const m = buildMoss(tpl, {
-        prompt: singleSubjectGuard ? `${built.data.prompt}, 单人构图，画面里只有一个人，居中主体` : built.data.prompt,
+        prompt: singleSubjectGuard ? `${mossPrompt}, 单人构图，画面里只有一个人，居中主体` : mossPrompt,
         negative: negText,
         width: pass1W,
         height: pass1H,
         seed,
         model: mossModel,
         fast,
-        steps: animePreset ? Number(animePreset.steps ?? 30) : negFastOn
+        steps: accelDef ? 4 : animePreset ? Number(animePreset.steps ?? 50) : negFastOn
           ? Number(mossCfg.negFastSteps ?? 12)
           : mossTwoPass
           ? Number(mossCfg.twoPassSteps ?? 20)
           : cin.on && !fast
             ? cin.steps
             : (input.mossSteps ?? mossCfg[fast ? 'fastSteps' : 'fineSteps'] ?? (fast ? MOSS_DEFAULTS.fastSteps : MOSS_DEFAULTS.fineSteps)),
-        cfg: animePreset ? Number(animePreset.cfg ?? 3) : negFastOn
+        cfg: accelDef ? 1 : animePreset ? Number(animePreset.cfg ?? 3) : negFastOn
           ? Number(mossCfg.negFastCfg ?? 2.5)
           : mossTwoPass
           ? Number(mossCfg.twoPassCfg ?? 2.5)
           : cin.on && !fast
             ? cin.cfg
             : (input.mossCfg ?? mossCfg[fast ? 'fastCfg' : 'fineCfg'] ?? (fast ? MOSS_DEFAULTS.fastCfg : MOSS_DEFAULTS.fineCfg)),
-        sampler: animePreset ? (animePreset.sampler ?? 'er_sde') : negFastOn ? (mossCfg.negFastSampler ?? 'er_sde') : mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
-        scheduler: animePreset ? (animePreset.scheduler ?? 'beta') : mossTwoPass
+        sampler: accelDef ? 'euler' : animePreset ? (animePreset.sampler ?? 'er_sde') : negFastOn ? (mossCfg.negFastSampler ?? 'er_sde') : mossTwoPass ? (mossCfg.twoPassSampler ?? 'euler') : mossCfg[fast ? 'fastSampler' : 'fineSampler'],
+        scheduler: accelDef ? 'normal' : animePreset ? (animePreset.scheduler ?? 'beta') : mossTwoPass
           ? (mossCfg.twoPassScheduler ?? 'linear_quadratic')
           : cin.on && !fast
             ? cin.scheduler
             : mossCfg[fast ? 'fastScheduler' : 'fineScheduler'],
-        dmd2: mossCfg.dmd2 === false ? false : mossCfg.dmd2 ?? MOSS_DEFAULTS.dmd2,
+        dmd2: accelDef ? false : (mossCfg.dmd2 === false ? false : mossCfg.dmd2 ?? MOSS_DEFAULTS.dmd2),
         // MOSS 也吃设置里的默认组 + 提示词规则命中的条（flux2 架构）：
         // 只滤掉明确不是 flux2/未知的（SD1.5 那类挂了会崩），DMD2 由链尾单独接。
-        loras: mossLorasOut.filter((l) => {
+        loras: mossLorasFinal.filter((l) => {
           const e = catEntries.find((x) => x?.name === l.name) ?? {}
           const arch = String(e.arch ?? '').toLowerCase()
           // MOSS 底模只认 moss/flux2/未登记；krea2 专用条挂上会串味（2026-12-09 00:5x 实测）
           return !arch || arch === 'flux2' || arch === 'moss'
         }),
-        style: mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style,
-        slg: mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg,
+        style: accelDef ? false : (mossCfg.style === false ? false : mossCfg.style ?? MOSS_DEFAULTS.style),
+        slg: accelDef ? false : (mossCfg.slg === false ? false : mossCfg.slg ?? MOSS_DEFAULTS.slg),
+        // v2 官方 50 步质量档：非 fast、非二采时用 Spectrum 缓存（默认开，可在配置关）。
+        spectrum: mossProfileId === 'moss.official50' && mossCfg.spectrum !== false
+          ? (mossCfg.spectrumParams && typeof mossCfg.spectrumParams === 'object' ? mossCfg.spectrumParams : true)
+          : false,
       })
       if (!m.ok) {
         return { ok: false, stage: 'workflow', code: 'not_configured', error: m.error, data: { prompt: built.data.prompt, canvas } }
       }
       workflow = m.workflow
-      const mossDetail = { engine: 'moss', ...m.detail }
+      const mossDetail = {
+        engine: 'moss', ...m.detail, profile: mossProfileId,
+        promptAdd: mossPromptAdd,
+        loras: mossLorasFinal.filter((l) => {
+          const e = catEntries.find((x) => x?.name === l.name) ?? {}
+          const arch = String(e.arch ?? '').toLowerCase()
+          return !arch || arch === 'flux2' || arch === 'moss'
+        }).map((l) => ({ name: String(l.name), strength: Number(l.strength ?? 0.7), from: manualMoss.some((m) => m.name === l.name) ? 'manual' : 'default' })),
+      }
       if (mossTwoPass) {
         const sp = applyMossSecondPass(workflow, {
           scale: tpScale,
@@ -1647,6 +1716,57 @@ async function drawOnce(input = {}) {
   // 注入报告挂在 __report 上，取出来给审计用，别一起提交给 ComfyUI
   const inject = workflow.__report ?? null
   if (inject) delete workflow.__report
+  // MOSS 的文件系统报告是 { inject: mossDetail }，K2/Qwen 是顶层字段；两种都兼容。
+  const inj = inject && typeof inject.inject === 'object' ? inject.inject : inject
+  // Spectrum 运行失败的安全网：保留一张完全相同 50 步/画布、但不带 Spectrum 的图。
+  // 只在错误明确指向 Spectrum 节点时最多重试一次；不重试 OOM/超时/空白图，也不降步。
+  let spectrumFallbackWorkflow = null
+  let spectrumFallbackError = null
+  if (engine === 'moss' && inj?.spectrum?.enabled) {
+    try {
+      const clone = structuredClone(workflow)
+      const stripped = stripMossSpectrum(clone)
+      if (stripped.ok) spectrumFallbackWorkflow = clone
+    } catch (err) { spectrumFallbackError = String(err?.message ?? err) }
+  }
+
+  // v2 DrawPlan：只记录确定性事实（引擎/分支/画布/最终模式/LoRA 账本/注入摘要），
+  // 不参与随机数、不调用 LLM；画布已经由 drawPlan.canvasPlan 产出。
+  const effectiveBranch = resolved.branch ?? branch
+  const drawPlan = buildDrawPlan({
+    text,
+    draw: d,
+    input,
+    branch: effectiveBranch,
+    canvas,
+    loras: engine === 'moss' ? (Array.isArray(inj?.loras) ? inj.loras : loraList) : loraList,
+    loraDrop: engine === 'moss' ? [] : (merged?.data?.drop ?? []),
+    moss: engine === 'moss'
+      ? {
+          model: inj?.model ?? null,
+          profile: inj?.profile ?? null,
+          fast: inj?.fast === true,
+          steps: inj?.steps ?? null,
+          cfg: inj?.cfg ?? null,
+          sampler: inj?.sampler ?? null,
+          scheduler: inj?.scheduler ?? null,
+          twoPass: Boolean(inj?.twoPass),
+          spectrum: inj?.spectrum ?? null,
+        }
+      : null,
+  })
+  void audit('draw.plan', {
+    planId: drawPlan.planId,
+    v: drawPlan.v,
+    workflowVersion: drawPlan.workflowVersion,
+    engine: drawPlan.engine,
+    branch: drawPlan.branch,
+    canvas: `${drawPlan.canvas.width}x${drawPlan.canvas.height}`,
+    mode: drawPlan.resolution.mode,
+    loraCount: drawPlan.loras.count,
+    spectrum: drawPlan.moss?.spectrum?.enabled ?? null,
+    eventClass: 'decision',
+  })
 
   // 5 客户端
   const client = input.client ?? createClient({ baseUrl: d.serviceUrl ?? '' })
@@ -1681,7 +1801,21 @@ async function drawOnce(input = {}) {
       onDefer: input.onDefer,
       // 把 client 交给排队层，让它先问一句 /queue 再决定收不收
       client,
-      run: () => client.run({ workflow, timeoutMs: workflow.__report?.inject?.twoPass ? 900_000 : Number(d.timeoutMs) || undefined }),
+      run: async () => {
+        const timeoutMs = inj?.twoPass ? 900_000 : Number(d.timeoutMs) || undefined
+        const first = await client.run({ workflow, timeoutMs })
+        if (!first?.ok && spectrumFallbackWorkflow && /spectrum/i.test(String(first?.error ?? ''))) {
+          const retry = await client.run({ workflow: spectrumFallbackWorkflow, timeoutMs })
+          if (retry?.ok) {
+            const fallback = { reason: 'runtime_error', error: String(first.error ?? '').slice(0, 300), attempt: 2 }
+            if (inj?.spectrum) inj.spectrum = { ...inj.spectrum, requested: true, enabled: false, fallback }
+            if (drawPlan?.moss?.spectrum) drawPlan.moss.spectrum = inj.spectrum
+            return retry
+          }
+          return { ...retry, ok: false, error: `Spectrum 回退也无成功：${retry?.error ?? '未知原因'}（首错：${String(first.error ?? '').slice(0, 200)}）` }
+        }
+        return first
+      },
     })
   } catch (err) {
     return { ok: false, stage: 'run', code: 'error', error: `出图失败：${err?.message ?? err}` }
@@ -1884,6 +2018,8 @@ async function drawOnce(input = {}) {
       // 成片档（#出片/电影感）：补了几段、精档参数；以及 K2 二段跑没跑、为什么没跑
       cinematic: cin.on ? { extra: cin.extra.length, steps: cin.steps, cfg: cin.cfg } : null,
       refine: refineInfo,
+      // v2 可审计计划（纯本地确定性）
+      plan: drawPlan,
     },
   }
 }
@@ -2311,6 +2447,8 @@ export async function draw(input = {}) {
         target: String(input.target ?? 'none'),
         variantIndex: Number(input.variantIndex) || 0,
         variantTotal: Number(input.variantTotal) || 1,
+        plan: d.plan ?? null,
+        loras: Array.isArray(d.loras) ? d.loras.map((x) => `${x.name}×${x.strength}`) : [],
       })
       if (!historySaved?.ok) {
         void audit('draw.history.fail', {
@@ -3599,8 +3737,8 @@ export function selfTest() {
       got: [mossOk ? 'phrases-ok' : 'phrases-miss', mossEngine('moss 是一种植物', {})].join('/'),
     })
     cases.push({
-      name: 'mossFast：默认快档，说「精修」这一张走慢档',
-      pass: mossFast('画一只猫', {}) === true && mossFast('用 MOSS 精修画一只猫', {}) === false,
+      name: 'mossFast：v2 默认非快档（50 步），说「精修」也不降步',
+      pass: mossFast('画一只猫', {}) === false && mossFast('用 MOSS 精修画一只猫', {}) === false && mossFast('画一只猫', { moss: { fast: true } }) === true,
       got: `${mossFast('画一只猫', {})}/${mossFast('用 MOSS 精修画一只猫', {})}`,
     })
 
@@ -3810,12 +3948,3 @@ export async function freeComfyMemory(cfg) {
     return { ok: false, reason: `连不上 ComfyUI：${err?.message ?? err}` }
   }
 }
-
-
-
-
-
-
-
-
-

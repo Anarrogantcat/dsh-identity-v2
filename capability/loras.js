@@ -31,7 +31,7 @@ export const PRIORITY = Object.freeze({
 
 /** 默认配额 */
 export const LORA_DEFAULTS = Object.freeze({
-  max: 6, // 条数上限：社区口径 2~3 条最稳，4 条已偏多；6 是硬上限不是推荐值
+  max: 4, // v2 硬上限：最多 4 条生效的非滑块 LoRA
   maxTotal: 7, // 强度总和上限（不是 GB）；默认组 6.45 全挂上不丢条
 })
 
@@ -79,7 +79,7 @@ function normalize(raw, from) {
  */
 export function merge(sources = {}, opts = {}) {
   const cfg = opts.cfg?.draw?.loras ?? opts.cfg ?? {}
-  const max = Number(cfg.max) > 0 ? Number(cfg.max) : LORA_DEFAULTS.max
+  const max = Math.min(4, Number(cfg.max) > 0 ? Number(cfg.max) : LORA_DEFAULTS.max)
   const maxTotal = Number(cfg.maxTotal) > 0 ? Number(cfg.maxTotal) : LORA_DEFAULTS.maxTotal
   const arch = String(opts.arch ?? '')
   const archMap = opts.archMap ?? {}

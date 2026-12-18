@@ -130,6 +130,7 @@ export const REGISTERED_EVENTS = Object.freeze({
   'draw.fail': 'decision',
   'draw.blocked': 'decision',
   'draw.loraDrop': 'decision',
+  'draw.plan': 'decision',
   // 2026-12-11：以下事件一直在写、但没登记，被静默丢弃（复盘时查不到）
   'draw.prompt': 'decision',
   'draw.author': 'decision',

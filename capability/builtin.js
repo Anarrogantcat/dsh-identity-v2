@@ -42,7 +42,7 @@ export function capabilityEntries() {
       id: '清显存',
       provider: 'comfyui',
       timeoutMs: 30_000,
-      async run({ cfg }) {
+      async run({ cfg, params }) {
         const { freeComfyMemory } = await import('./draw.js')
         const r = await freeComfyMemory(cfg)
         if (!r.ok) return { ok: false, code: 'error', error: r.reason }
@@ -121,15 +121,30 @@ export function capabilityEntries() {
         const moss = dd.moss ?? {}
         const engineLine =
           String(dd.engine ?? 'krea2') === 'moss'
-            ? `引擎：MOSS（${moss.model ?? 'moody'} · ${moss.fast === false ? `精档 ${moss.fineSteps ?? 25} 步 cfg${moss.fineCfg ?? 2.5}` : `快档 ${moss.fastSteps ?? 8} 步 cfg${moss.fastCfg ?? 1}`}）`
+            ? `引擎：MOSS（${moss.model ?? 'dirty'} · ${moss.fast === true ? `显式快档 ${moss.fastSteps ?? 8} 步 cfg${moss.fastCfg ?? 1}` : `质量档 ${moss.fineSteps ?? 50} 步 cfg${moss.fineCfg ?? 3} ${moss.fineSampler ?? 'euler'}/${moss.fineScheduler ?? 'sgm_uniform'} · Spectrum ${moss.spectrum !== false ? '开' : '关'}`}）`
             : String(dd.engine ?? 'krea2') === 'qwen'
               ? '引擎：Qwen-Image 2.1 Turbo（9 步 · 海报/带字；具体做法分支仍走原路）'
-              : `引擎：Krea2（${dd.baseModel ?? '-'} · 二采${dd.twoStage === false ? '关' : '开'}）`
+              : `引擎：Krea2（${dd.baseModel ?? 'Muse V4 fp8'} · 二采${dd.twoStage === false ? '关' : '开'}）`
+        const ov = Array.isArray(dd.loras?.overlay) ? dd.loras.overlay.filter(Boolean) : []
+        const overlayLine = ov.length
+          ? `手动 LoRA：${ov.map((x) => `${x.name}×${x.strength ?? 0.7}（${x.engine || 'krea2'}）`).join('、')}`
+          : '手动 LoRA：无（用 #lora 叠；MOSS 风格/NSFW 条可手动点）'
+        let lastPlan = null
+        try {
+          const scope = String(params?.scope ?? params?.ev?.scope ?? '').trim()
+          const hh = await drawHistory({ scope, limit: 1 })
+          lastPlan = hh?.items?.[0]?.plan ?? null
+        } catch { /* status must not fail just because history isn't available */ }
+        const planLine = lastPlan
+          ? `上一张 plan：${lastPlan.engine || '?'} / ${lastPlan.branch || '-'} · ${lastPlan.canvas?.width || '?'}×${lastPlan.canvas?.height || '?'} · ${lastPlan.resolution?.mode || '?'}${lastPlan.moss?.profile ? ` · ${lastPlan.moss.profile}` : ''}${lastPlan.moss?.spectrum ? ` · Spectrum ${lastPlan.moss.spectrum.enabled ? '实际启用' : lastPlan.moss.spectrum.fallback ? '已回退' : '停'}${lastPlan.moss.spectrum.fallback ? `（${lastPlan.moss.spectrum.fallback.reason}）` : ''}` : ''}${lastPlan.loras?.drop?.length ? ` · LoRA 丢弃 ${lastPlan.loras.drop.length} 条` : ''}`
+          : '上一张 plan：还没有记录'
         if (!st.started) {
-          return { ok: true, data: { say: `${engineLine}\n画图队列还没支起来（还没人让本鱼画过）。` } }
+          return { ok: true, data: { say: `${engineLine}\n${overlayLine}\n${planLine}\n画图队列还没支起来（还没人让本鱼画过）。` } }
         }
         const lines = [
           engineLine,
+          overlayLine,
+          planLine,
           `队列：跑 ${st.running ?? 0}，等 ${st.pending ?? 0}，并发 ${st.concurrency ?? '-'}，队满上限 ${st.maxPending ?? '-'}`,
         ]
         if (waiting.length) {

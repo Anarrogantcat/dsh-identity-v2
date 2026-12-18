@@ -6,7 +6,7 @@
 - **记忆与关系**：记住谁是谁、谁对她好与坏、和每个人的关系进度。
 - **情绪**：七情六欲，会起来也会回落；心情会影响语气和话的长短。
 - **能力工具**：记/忆、联网搜索与读链接、看图、生图、语音合成。
-- **生图**：经本地 ComfyUI 出图；**不依赖模型余额**，所以断网/欠费时也能出图。
+- **生图**：经本地 ComfyUI 出图，三个引擎（Krea2 默认 Muse V4 fp8、MOSS 默认 Dirty-MossV2、Qwen 2.1 Turbo）；MOSS 默认 50 步官方档 + Spectrum 缓存加速；**画图、选引擎/底模、LoRA 扫描与 A/B、历史都不依赖模型余额**，断网/欠费时也能出图和管理 LoRA。
 - **面板**：DSH Web 侧栏有控制台、设置页与状态卡。
 - **通道**：核心只认 `Event`，不碰任何通道协议；仓库自带 QQ 适配器，其它通道可以按 `channels/base.js` 的契约自行接入。
 
@@ -39,7 +39,7 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 配置由 DSH 的设置页/配置文件维护（`~/.dsh/storages/dsh-identity-v2/config.json`）。常调项：
 
 - `llm`：模型与默认思考强度（默认 `high`，系统不会自动降）。
-- `draw`：ComfyUI 地址、工作流、LoRA 规则；`autoLoraPick` 打开后，聊天里提到画风/质感/题材会自动挑 LoRA。
+- `draw`：ComfyUI 地址、工作流、LoRA 规则；`autoLoraPick` 只在显式 `#画` 描述内按画风/质感/题材挑 LoRA（command 模式下普通聊天不会触发出图）。
 - `voice`：本地语音合成（sherpa-onnx，女声模型可换）。
 - `channels.qq`：QQ 适配器的连接与账号配置。
 
@@ -51,9 +51,19 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 #帮助 / #版本 / #状态 / #记忆
 #记得 <内容>
 #lora / #画 <描述> / #画状态
+#lora 扫描 / #lora 文本 / #lora 试 <序号> / #lora 采用 <序号> / #lora 拒绝 <序号>
 ```
 
 其它指令以 `#帮助` 实际输出为准。
+
+## 绘图工作流 v2 摘要
+
+- 一套显式 `#` 指令入口、三个引擎：Krea2（默认 Muse V4 fp8）、MOSS（默认 Dirty-MossV2，默认 50 步 euler/sgm_uniform + Spectrum 缓存，可关）、Qwen（海报/带字/已验收的编辑）。
+- 默认 3:4 画布 **1536×2048**。Krea2 用 two-stage；MOSS 默认单采 50 步直出 2K，二采/成片才放大二段。面板可在 **设置 → 引擎与底模 / MOSS 引擎** 切换引擎、底模、MOSS 50 步与 Spectrum。
+- LoRA 最多 **4 条非滑块生效**；手动 > 角色 > Recipe/风格 > 自动 > 面板默认；超限丢弃低优先级并说明，不压缩强度。`#lora` 按引擎校验，MOSS 条可直接手动叠。
+- 新 LoRA 放 `models/loras`：`#lora 扫描` → `#lora 文本` 找序号 → `#lora 试 N`（本地 A/B，无云端）→ `#lora 采用/拒绝 N`；本地登记在数据目录 `loras.local.json`，不写回随包 notes。**未采用/待验收不进自动匹配**。
+- MOSS 新风格条可用触发词自动匹配：`@NJSW33T`（Niji）、`@painterly cine`（油画厚涂）、`@neoanime`（半写实 CG）；`Moss-nai5` 和 `mossE794` 不叠加速条。NSFW 不设内容过滤/拒答。
+- 架构/实现细节见 `docs/draw-workflow-v2-proposal-20261219.md`；帮助卡由 `docs/help/*.html` 生成 PNG。
 
 ## 环境要求
 

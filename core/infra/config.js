@@ -298,7 +298,7 @@ export const DEFAULTS = Object.freeze({
     // 架构：决定用哪个角色 LoRA 字段
     arch: 'krea2', // sd15 | krea2 | zimage
     // 底模
-    baseModel: 'Krea2RedMix3.0-fp8-scaled-ComfyUI.safetensors',   // 12-07 主人定：写实默认 fp8-scaled（细节更好）；nvfp4 降为速度备选
+    baseModel: 'Muse By Stable Yogi Krea2 V4.0 Extended CIV fp8-scaled C86.safetensors', // 2026-12-19 v2 默认：Muse V4 fp8（RedMix 降为速度/兼容备选）
     // 旧动漫底模：只在 animeModel='dedicated'（或自定义 workflowBranches.anime）时用。
     animeBaseModel: 'krea2_turbo_anime_fp8_e4m3.safetensors',
     // 动漫走哪条路：'dedicated'（默认，krea2_turbo_anime 模板 8+8 步 ≈70-100s，纯二次元）；'redmix'（fast 4 步 + animeStyleLora，37-41s，半写实）
@@ -403,25 +403,31 @@ export const DEFAULTS = Object.freeze({
     // 默认引擎：Krea2（2026-12-09 01:32 主人定「不默认使用 moss，改回 K2」）。
     // MOSS 不删——说「用 MOSS 画」或把这里改成 'moss' 就切回去。
     engine: 'krea2',
+    // 2026-12-19：v2 管线/配置口径标记（v2 | legacy）；旧配置迁移时由 repairLegacy 对齐。
+    workflowVersion: 'v2',
     moss: {
       // 2026-12-08 23:1x 主人定：写实默认 Dirty-MossV2（出人更年轻、中文审美稳）；
       // JibMix-FP8 留作 #底模 jib（写实照更"照片"，但默认 prompt 下人物偏成熟）。
       model: 'dirty',
+      // auto=按描述触发词自动；也可强制 moss.official50 / moss.base.4step / moss.sft.4step / 风格 / NSFW profile
+      profile: 'auto',
       // 动漫/二次元默认 OneObsession-BASE（纯二次元、无排版字；MiaoMiao 会自带日式标题文字）。
       animeModel: 'sft',
       // 国风/古风/水墨默认 OneObsession-SFT（实测国风海报感最强）。
       guofengModel: 'sft',
-      // 2026-12-09 00:05 主人定：MOSS 默认**不用快档**（8 步 DMD2 快，但肢体/细节最不稳），
-      // 统一 25 步精档；要快就显式说「快」或传 input.mossFast。
+      // 2026-12-19 v2：MOSS 默认走官方 50 步质量档（euler + sgm_uniform, CFG≈3），
+      // SpectrumMOSSImageAdaptive 作缓存加速；4 步/8 步只是显式快档。
       fast: false,
       fastSteps: 8,
       fastCfg: 1.0,
-      fineSteps: 25,
-      fineCfg: 2.5,
+      fineSteps: 50,
+      fineCfg: 3.0,
       fastSampler: 'euler',
       fastScheduler: 'simple',
-      fineSampler: 'er_sde',
-      fineScheduler: 'simple',
+      fineSampler: 'euler',
+      fineScheduler: 'sgm_uniform',
+      // 只对非加速的单采质量档启用；节点缺失/失败时回退无 Spectrum 的 50 步。
+      spectrum: true,
       // DMD2 必须用 bypass 加载器合并（普通 LoraLoader 合进 bf16 会被舍入吃掉，8 步就糊）
       dmd2: 'moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors',
       // MOSS 自己的默认 LoRA 组：2026-12-08 23:2x 主人问「默认启用了哪些」后精简。
@@ -451,7 +457,7 @@ export const DEFAULTS = Object.freeze({
       // 真实细节二次元 LoRA 推荐 er_sde + β、CFG 3、步数 30-50、无触发词、权重 1-1.3。
       animePreset: {
         loras: [{ name: 'rda moss base1.0.safetensors', strength: 1.1 }],
-        steps: 30,
+        steps: 50,
         cfg: 3,
         sampler: 'er_sde',
         scheduler: 'beta',
@@ -554,8 +560,8 @@ export const DEFAULTS = Object.freeze({
     timeoutMs: 480000,
     // LoRA 账本
     loras: {
-      // 条数上限。旧库 16 条等于没限制，8 是实测能互相不打架的量级
-      max: 8,
+      // v2：最多 4 条生效的非滑块 LoRA（硬上限）。旧配置里的 8 也会在运行层被钳到 4。
+      max: 4,
       // 强度总和上限（不是 GB）。超 7 时 LoRA 互相压制，画面开始糊；
       // 5 是主人 2026-12-07 的拍板值；2026-12-08 06:48 主人问「胸部臀部等身材优化
       // LoRA 都没默认启用？」，把体态 + 胸部尺寸两条加进默认组，上限跟着 5 → 7。
@@ -768,6 +774,29 @@ function repairLegacy(cfg) {
   //    没开视频的人工具清单一个字都不动。
   if (cfg?.video?.enabled === true && Array.isArray(cfg?.llm?.allowedTools) && !cfg.llm.allowedTools.includes('make_video')) {
     cfg.llm.allowedTools = [...cfg.llm.allowedTools, 'make_video']
+    repaired = true
+  }
+  // 6. 2026-12-19 v2：旧 MOSS 25 步默认（er_sde/simple/cfg2.5）迁到官方 50 步口径。
+  //    只认“恰好等于旧默认”的整组，主人自己混搭过的参数不动。
+  const m = cfg?.draw?.moss
+  if (m && Number(m.fineSteps) === 25 && Math.abs(Number(m.fineCfg) - 2.5) < 1e-9 &&
+      m.fineSampler === 'er_sde' && m.fineScheduler === 'simple') {
+    m.fineSteps = 50
+    m.fineCfg = 3.0
+    m.fineSampler = 'euler'
+    m.fineScheduler = 'sgm_uniform'
+    if (m.spectrum === undefined) m.spectrum = true
+    repaired = true
+  }
+  // 动漫/国风预设的旧 30 步默认也统一到 50 步；混搭过的保留。
+  const ap = m?.animePreset
+  if (ap && Number(ap.steps) === 30 && Math.abs(Number(ap.cfg) - 3) < 1e-9 &&
+      ap.sampler === 'er_sde' && ap.scheduler === 'beta') {
+    ap.steps = 50
+    repaired = true
+  }
+  if (Number(cfg?.draw?.loras?.max) > 4) {
+    cfg.draw.loras.max = 4
     repaired = true
   }
   return repaired

@@ -38,7 +38,7 @@ export const COMMANDS = Object.freeze([
   { name: '兑现', alias: ['done'], usage: '#兑现 <序号>', desc: '把一条承诺标成已办' },
 
   // ---- 画图 ----
-  { name: '画', alias: ['draw', '出片', '电影感'], usage: '#画 <描述>｜#出片 <描述>（成片档：精档 30 步 + K2 二段）', desc: '让她画一张' },
+  { name: '画', alias: ['draw', '出片', '电影感'], usage: '#画 <描述>｜#出片 <描述>（成片档）', desc: '让她画一张（Krea2 默认 Muse V4 fp8；MOSS 默认 Dirty 50 步）' },
   // 2026-12-15：主人拍板「画图不要自然语言触发，全部收进指令」。
   // 以前只能靠关键词切的分支/带图模式，每条都给它一个显式入口；#画 的描述里仍然可写风格词。
   { name: '图生图', alias: ['img2img'], usage: '#图生图 <要求>（带一张参考图）', desc: '带图重绘：保留大致构图，按新要求重新画' },
@@ -58,7 +58,7 @@ export const COMMANDS = Object.freeze([
   // 2026-12-09：抽卡不归我（那张角色池卡面是另一个 bot 发的），别再抢成「画 2 张」
   { name: '抽卡', alias: ['gacha'], usage: '#抽卡', desc: '说明：抽卡不是这个 bot 的功能' },
   { name: '重画', alias: ['redraw'], usage: '#重画 [修改要求]', desc: '照上一张接着画；后面可写「这张人体不行，改自然点」' },
-  { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看画图队列与额度' },
+  { name: '画状态', alias: ['drawstatus'], usage: '#画状态', desc: '看队列、引擎、MOSS 50 步/Spectrum、LoRA 与降档' },
   { name: '画历史', alias: ['drawhistory'], usage: '#画历史 [N]', desc: '最近画过的图/提示词；#画历史 N 看第 N 张' },
   { name: '好图', alias: ['像了', '好评'], usage: '#好图', desc: '上一张「像」：进经验库，导演下次当少样本' },
   { name: '不像', alias: ['差图'], usage: '#不像 [原因]', desc: '上一张「不像」：当反例，下次避开' },
@@ -67,7 +67,7 @@ export const COMMANDS = Object.freeze([
   { name: '角色', alias: ['人设', '角色卡'], usage: '#角色 林月：黑长直、冷感｜#角色 列表｜#角色 林月 删', desc: '角色卡：存人设描写，画这个角色时自动拼进提示词' },
   { name: '定妆', alias: ['定妆图', '记住脸', '锁脸'], usage: '#定妆 林月｜#定妆 列表｜#定妆 林月 清空｜#定妆 清空（她的脸）', desc: '锁角色脸：之后画这个名字（或「这个角色」）都自动带参考图' },
   { name: '取消', alias: ['cancel'], usage: '#取消｜#取消 全部', desc: '撤掉还排着的出图（全部只给主人）' },
-  { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 清空', desc: '看本机 LoRA 清单/叠一条' },
+  { name: 'lora', alias: ['lora', 'LoRA'], usage: '#lora [序号] [强度]｜#lora 扫描｜#lora 试/采用/拒绝 <序号>｜#lora 清空', desc: '看/叠/扫描/验收本机 LoRA（按引擎）' },
   { name: '底模', alias: ['model'], usage: '#底模｜#底模 jib ｜#底模 redmix', desc: '看/切底模（MOSS: dirty/sft/base/miao/jib/yogi；K2: redmix）' },
   { name: '引擎', alias: ['engine'], usage: '#引擎 moss｜#引擎 k2', desc: '切换生图引擎（也可以一次请求里说「用 MOSS 画」）' },
   { name: '画风', alias: ['风格', 'style', 'styles'], usage: '#画风', desc: '看能说什么画风/风格（说了自动补进提示词）' },
@@ -735,18 +735,17 @@ async function loraText(entries, cat) {
   const head = cat.localOk
     ? `本机 ${cat.total} 条 LoRA，${tracked} 条有说明。`
     : `只读到说明表 ${entries.length} 条（ComfyUI 没连上：${cat.localError}）。`
-  const verdicts = loraVerdicts()
-  const bad = [...verdicts.values()].filter((v) => v !== '有效').length
-  const lines = [head + (bad ? `其中 ${bad} 支实测无效（同图/秒回，底座不认，清单里标 ⚠️）。` : '') + '发「#lora 序号 [强度]」叠一条（默认 0.7，0.1-1.5）；不带参数发「#lora」出清单图卡、「#lora 文本」发这份文本；「#lora 压测」出结论卡；「#lora 清空」撤。']
+  const pending = entries.filter((e) => e.status === 'pending').length
+  const lines = [head + (pending ? `其中 ${pending} 条待验收（不会自动挂）。` : '') + '发「#lora 序号 [强度]」按该条引擎叠一条（默认 0.7，0.1-1.5）；「#lora 扫描」登记新文件；「#lora 采用 序号 / 拒绝 序号」；「#lora 清空」撤。']
   let group = ''
   entries.forEach((e, i) => {
     if (e.group !== group) {
       group = e.group
       lines.push(`【${group}】`)
     }
-    const tag = !e.tracked ? '·未登记' : e.arch ? `·${e.arch}` : ''
-    const verdict = verdicts.get(e.label ?? '') ?? verdicts.get(e.name ?? '')
-    const warn = verdict && verdict !== '有效' ? ` ⚠️无效（${verdict}）` : ''
+    const tag = !e.tracked ? '·未登记' : e.arch ? `·${e.arch}${e.role ? '/' + e.role : ''}` : ''
+    const status = e.status === 'tested' ? ' ·已采用' : e.status === 'pending' ? ' ·待验收' : e.status === 'rejected' ? ' ·已拒绝' : ''
+    const warn = status || ''
     lines.push(`${i + 1}. ${e.label}${tag}${warn} — ${e.desc || '（没写说明）'}`)
   })
   return lines.join('\n')
@@ -755,7 +754,7 @@ async function loraText(entries, cat) {
 async function runLora(args, req) {
   const cfg = req.cfg ?? {}
   const text = String(args ?? '').trim()
-  const [{ catalog, pick }, cfgMod] = await Promise.all([import('../capability/lora-catalog.js'), import('./infra/config.js')])
+  const [{ catalog, pick, normalizeEngine }, cfgMod] = await Promise.all([import('../capability/lora-catalog.js'), import('./infra/config.js')])
   const cat = await catalog(cfg?.draw?.serviceUrl)
   const entries = cat.entries ?? []
   if (!entries.length) {
@@ -763,6 +762,50 @@ async function runLora(args, req) {
   }
 
   const drawLoras = cfg.draw && typeof cfg.draw === 'object' ? (cfg.draw.loras ??= {}) : {}
+
+  // v2 本地 LoRA Intake：扫描只读 metadata/哈希并登记 pending；不调用 LLM、不需余额。
+  if (/^(扫描|扫描新条|scan)$/i.test(text)) {
+    const { scanLoras } = await import('../capability/loraIntake.js')
+    const r = await scanLoras({ dir: cfg?.draw?.loraScanDir || cfg?.draw?.loraDir || undefined })
+    if (!r.ok) return { handled: true, ok: false, code: 'scan_failed', say: r.error || '扫描失败' }
+    return {
+      handled: true,
+      ok: true,
+      say: `LoRA 扫描完：目录 ${r.dir} 共 ${r.total} 条；新登记 ${r.added}、文件变化 ${r.changed}、未变 ${r.unchanged}、读失败 ${r.errors}、待验收 ${r.pending}。待验收不会自动挂；可发 #lora 文本 查看，认可后发 #lora 采用 <序号>。`,
+    }
+  }
+  const decision = text.match(/^(采用|采纳|adopt|通过|拒绝|reject|不要)\s+(\d+)(?:\s+.*)?$/i)
+  if (decision) {
+    const adopt = /^(采用|采纳|adopt|通过)$/i.test(decision[1])
+    if (!requireOwner(req.ev ?? {}, cfg)) return { handled: true, ok: false, code: 'not-allowed', say: '采用/拒绝 LoRA 只有主人能改。' }
+    const target = entries[Number(decision[2]) - 1]
+    if (!target) return { handled: true, ok: true, say: `没这个序号：${decision[2]}。发 #lora 文本 看清单。` }
+    const { setLoraStatus } = await import('../capability/loraIntake.js')
+    const r = await setLoraStatus(target.name, adopt ? 'tested' : 'rejected')
+    if (!r.ok) return { handled: true, ok: false, code: 'not_saved', say: r.error || '没保存' }
+    return { handled: true, ok: true, say: `「${target.label || target.name}」已${adopt ? '采用（tested，可进自动匹配候选）' : '拒绝（不会自动挂，文件记录保留）'}。` }
+  }
+  const abCmd = text.match(/^(试|试跑|测试|ab)\s+(\d+)$/i)
+  if (abCmd) {
+    if (!requireOwner(req.ev ?? {}, cfg)) return { handled: true, ok: false, code: 'not-allowed', say: 'A/B 试跑要占 GPU，只有主人能发。' }
+    const target = entries[Number(abCmd[2]) - 1]
+    if (!target) return { handled: true, ok: true, say: `没这个序号：${abCmd[2]}。发 #lora 文本 看清单。` }
+    if (String(target.role || '') === 'accel') return { handled: true, ok: true, say: '加速条不能这样裸试；它要同时改底模/步数/scheduler，走对应 profile 后再验收。' }
+    const { runLoraAb } = await import('../capability/loraAb.js')
+    const r = await runLoraAb({ cfg, entry: target })
+    if (!r.ok) {
+      return { handled: true, ok: false, code: 'ab_failed', say: `A/B 没跑完：${r.error || '未知原因'}。两张都没成功就不算验收。`, media: [] }
+    }
+    const media = []
+    if (r.base?.path) media.push({ type: 'image', path: r.base.path, name: 'lora-ab-base.png' })
+    if (r.plus?.path) media.push({ type: 'image', path: r.plus.path, name: 'lora-ab-plus.png' })
+    return {
+      handled: true,
+      ok: true,
+      say: `「${target.label || target.name}」A/B 完：第一张无候选、第二张 +候选 ×${target.suggestedStrength ?? 0.7}；${r.same ? '两张字节完全相同（可能同图/未生效）' : '有明显像素变化'}。证据已记本地，尚未采用；看完发 #lora 采用 ${abCmd[2]} 或 #lora 拒绝 ${abCmd[2]}。`,
+      media,
+    }
+  }
 
   // 「#lora 压测」：本机 87 支逐支实跑的结论卡（2026-12-09 主人要；与「#底模 压测」同一份数据）
   if (/压测|probe/i.test(text)) {
@@ -844,8 +887,14 @@ async function runLora(args, req) {
   if (!pickItem || pickItem.group === '__nsfw__') {
     return { handled: true, ok: true, say: `没这条：${text}。发 #lora 看清单。` }
   }
-  if (pickItem.arch && pickItem.arch !== 'krea2') {
-    return { handled: true, ok: true, say: `「${pickItem.label}」是 ${pickItem.arch} 架构，挂不到 krea2 底模上，会画坏。` }
+  // v2：手动 #lora 按“该条所属引擎”叠加，不再写死只能 krea2。
+  // 加速条（4step/8step）不能裸挂：它必须同时改底模/步数/scheduler/sigmas，走完整 profile。
+  const targetEngine = normalizeEngine(pickItem.arch)
+  if (targetEngine !== 'krea2' && targetEngine !== 'moss') {
+    return { handled: true, ok: true, say: `「${pickItem.label}」${pickItem.arch ? `是 ${pickItem.arch} 架构` : '还没登记架构'}，不能手动挂到 krea2/moss 上。` }
+  }
+  if (String(pickItem.role || '') === 'accel') {
+    return { handled: true, ok: true, say: `「${pickItem.label}」是加速条，不能当普通 #lora 裸挂：它要同时改步数/scheduler/底模。请用对应 MOSS profile（${pickItem.subBase === 'sft' ? 'moss.sft.4step' : 'moss.base.4step'}），普通图不要挂。` }
   }
   const strength = m?.[2] !== undefined ? Number(m[2]) : 0.7
   if (!Number.isFinite(strength) || strength < 0.1 || strength > 1.5) {
@@ -857,9 +906,9 @@ async function runLora(args, req) {
   if (append && cur.length) {
     next = cur.filter((x) => x?.name !== pickItem.name)
     if (next.length >= 4) return { handled: true, ok: true, say: '最多叠 4 条。先「#lora 清空」再来。' }
-    next.push({ name: pickItem.name, strength })
+    next.push({ name: pickItem.name, strength, engine: targetEngine, subBase: pickItem.subBase || '', role: pickItem.role || '' })
   } else {
-    next = [{ name: pickItem.name, strength }]
+    next = [{ name: pickItem.name, strength, engine: targetEngine, subBase: pickItem.subBase || '', role: pickItem.role || '' }]
   }
 
   // 冲突检测：只拦真冲突（两个角色/写实vs动漫/同一条重复）；身材类可共存（主人 2026-12-08 纠正）。
@@ -868,23 +917,20 @@ async function runLora(args, req) {
   const defaults = Array.isArray(drawLoras.defaults) ? drawLoras.defaults : []
   const clash = conflictsOf([...defaults, ...next], entries)
   const labelOf = (n) => entries.find((e) => e.name === n)?.label ?? String(n).replace(/\.safetensors$/, '')
-  if (clash.hard.length) {
-    const c = clash.hard[0]
-    return {
-      handled: true,
-      ok: true,
-      say: `叠不上：「${labelOf(c.a)}」和「${labelOf(c.b)}」${c.reason}。先「#lora 清空」或者换一条。`,
-    }
-  }
+  // 手动优先：同类/同名的自动/默认条由 LoraPlan 让位，不再在这里直接拒绝手动条。
+  const hardNote = clash.hard.length ? `（手动优先：「${labelOf(clash.hard[0].a)}」和「${labelOf(clash.hard[0].b)}」${clash.hard[0].reason}；下张图自动/默认同类条会让位）` : ''
   const softNote = clash.soft.length ? `（提醒：「${labelOf(clash.soft[0].a)}」和「${labelOf(clash.soft[0].b)}」${clash.soft[0].reason}，效果会互相稀释）` : ''
 
   const r = await save({ draw: { loras: { overlay: next } } })
   if (r && r.ok === false) return { handled: true, ok: false, code: 'not_saved', say: '叠上了，但没存进配置：' + (r.error ?? '未知原因') }
-  const warn = !pickItem.tracked ? '（这条没登记架构，按 krea2 试）' : ''
+  const engineNote = targetEngine === 'moss'
+    ? '；下张 #画 将走 MOSS（若那张不是硬约束的 #改图/#海报）'
+    : ''
+  const warn = !pickItem.tracked ? '（这条没登记架构，按当前默认引擎试）' : ''
   return {
     handled: true,
     ok: true,
-    say: `${append && next.length > 1 ? '再叠上' : '叠上'}「${pickItem.label}」×${strength}${warn}${softNote}，下一张画就带；想撤发「#lora 清空」。`,
+    say: `${append && next.length > 1 ? '再叠上' : '叠上'}「${pickItem.label}」×${strength}${engineNote}${warn}${hardNote}${softNote}，下一张画就带；想撤发「#lora 清空」。`,
   }
 }
 

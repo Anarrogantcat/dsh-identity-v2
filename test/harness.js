@@ -3855,7 +3855,7 @@ export async function stage26Test() {
 
     /* ---- 5 整批拒，不做部分保存 ---- */
     {
-      const v = S.validate({ 'draw.loras.max': 6, 'persona.maxChars': -1 })
+      const v = S.validate({ 'draw.loras.max': 4, 'persona.maxChars': -1 })
       all = line(v.ok === false, '一项不合法整批拒') && all
       all = line(v.clean === undefined, '被拒时不返回半截 clean（防止有人拿它去存）') && all
     }
@@ -3910,10 +3910,10 @@ export async function stage26Test() {
 
       // 保存：POST action=settings.save
       res = mkRes()
-      await h2(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 6 } })), res)
+      await h2(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 4 } })), res)
       j = JSON.parse(res.body)
       all = line(j.ok === true, '合法改动保存成功', j.error) && all
-      all = line(j.data?.changed?.['draw.loras.max'] === 6, '回执里说清改了什么', JSON.stringify(j.data?.changed)) && all
+      all = line(j.data?.changed?.['draw.loras.max'] === 4, '回执里说清改了什么', JSON.stringify(j.data?.changed)) && all
       // 技能页（2026-12-10）：读 / 非法拒绝 / 保存触发词 / 测试命中
       res = mkRes()
       await h2(mkReq('POST', JSON.stringify({ action: 'skills' })), res)
@@ -3939,7 +3939,7 @@ export async function stage26Test() {
       await h2(mkReq('POST', JSON.stringify({ action: 'settings' })), res)
       j = JSON.parse(res.body)
       const now = j.data.groups.find((g) => g.id === 'draw').items.find((i) => i.id === 'draw.loras.max')
-      all = line(now.value === 6, '改动真的落盘了（读回来是 6）', String(now.value)) && all
+      all = line(now.value === 4, '改动真的落盘了（读回来是 4）', String(now.value)) && all
     }
 
     /* ---- 8 路由：越界 / 未登记 / 坏 JSON / 方法 ---- */
@@ -7406,9 +7406,9 @@ async function stage50Test() {
 
     // settings.save
     res = mkRes()
-    await h(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 6 } })), res)
+    await h(mkReq('POST', JSON.stringify({ action: 'settings.save', patch: { 'draw.loras.max': 4 } })), res)
     j = JSON.parse(res.body)
-    all = line(j.ok === true && j.data.changed['draw.loras.max'] === 6, 'B6 settings.save 生效') && all
+    all = line(j.ok === true && j.data.changed['draw.loras.max'] === 4, 'B6 settings.save 生效') && all
     // 技能页（2026-12-10）：读 / 非法拒绝 / 保存触发词 / 测试命中
     res = mkRes()
     await h(mkReq('POST', JSON.stringify({ action: 'skills' })), res)

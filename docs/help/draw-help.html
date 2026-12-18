@@ -61,7 +61,7 @@
 <header>
   <div>
     <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>怎么让我画图</div>
-    <div class="sub">MOSS / Krea2 / Qwen 三引擎 · 本地 ComfyUI · <b>画图只认指令</b></div>
+    <div class="sub">MOSS / Krea2 / Qwen 三引擎 · 默认 Muse V4 fp8 / Dirty-MossV2 50 步 · 本地 ComfyUI · <b>画图只认指令</b></div>
     <div class="chips">
       <span class="chip hot">#画 &lt;描述&gt;</span>
       <span class="chip">#图生图</span>
@@ -119,23 +119,22 @@
 
   <div class="card" style="--acc:var(--cyan)">
     <div class="h"><span class="idx">4</span><span class="t">画得更好 / 更快</span><span class="tag">少一轮追问</span></div>
-      <div class="row"><span class="k">默认</span><span class="v">Krea2，<b>8 步</b> + MysticXXX_v4 0.7 ≈35–55s；尺寸没说就 <em>2K 竖图</em>，先出图不反问</span></div>
-      <div class="row"><span class="k">快 / 精修</span><span class="v"><code>#快画</code> 4 步 ≈25s 草稿；<code>#精修</code> 8 步 + 放大 + 4 步 ≈60s；<code>#出片</code> 二采成片 ≈190s</span></div>
-      <div class="row"><span class="k">动漫</span><span class="v"><code>#动漫</code> 纯二次元底模 8+8 步 ≈70–100s；<code>#快动漫</code> ≈37s（平涂、手细节略糙，出图检查手）</span></div>
-      <div class="row"><span class="k">MOSS / Qwen</span><span class="v">MOSS：快 8 步 ≈10–30s / 精 25 步 ≈45–66s；Qwen-Image 2.1 Turbo 9 步 ≈26s，<code>#海报</code> 走它，中文标题/招牌能写对</span></div>
-      <div class="row"><span class="k">切引擎</span><span class="v"><code>#引擎 moss</code> / <code>#引擎 k2</code> / <code>#底模 dirty</code>，也能在 设置 → 生图 里点</span></div>
-      <div class="row"><span class="k">尺寸 / 二采</span><span class="v">描述里写 <code>2560x1440 / 16:9 / 电脑壁纸 / 1K / 草稿 / 特写 / 全身</code>；二采默认开，写「不要二采」关</span></div>
+      <div class="row"><span class="k">默认</span><span class="v">Krea2：默认底模 <b>Muse V4 fp8</b>，two-stage；尺寸没说就 <em>2K 竖图 1536×2048</em>，先出图不反问</span></div>
+      <div class="row"><span class="k">快 / 精修 / 出片</span><span class="v"><code>#快画</code> 草稿；<code>#精修</code> 更细；<code>#出片 / #电影感</code> 成片档（MOSS 二采 + 可选 K2 二段）</span></div>
+      <div class="row"><span class="k">动漫</span><span class="v">动漫/二次元走 MOSS SFT；<code>#动漫</code> / <code>#快动漫</code> 是显式快慢档，不是默认 50 步</span></div>
+      <div class="row"><span class="k">MOSS / Qwen</span><span class="v">MOSS：默认 <b>Dirty-MossV2 50 步 euler/sgm_uniform + Spectrum 缓存加速</b>（KSampler 仍 50 步）；显式快档才 4/8 步。Qwen 9 步，<code>#海报</code> 用它写中文标题</span></div>
+      <div class="row"><span class="k">切引擎 / 底模</span><span class="v">设置 → 引擎与底模 → 出图引擎；或 <code>#引擎 moss</code> / <code>#引擎 k2</code> / <code>#引擎 qwen</code>；MOSS 子底模可在同处选 <code>Dirty / SFT / Base…</code></span></div>
+      <div class="row"><span class="k">尺寸 / 二采</span><span class="v">描述里写 <code>2560x1440 / 16:9 / 电脑壁纸 / 1K / 草稿 / 特写 / 全身</code>；Krea2 two-stage 默认开；MOSS 默认单采 50 步直出 2K，只有二采/成片才放大二段</span></div>
       <div class="row"><span class="k">材质 / 姿势</span><span class="v">丝袜/皮革自动补「哑光尼龙、无塑料反光」；方位写「画面左右」并说清单人；只写姿势会自动补「人物完整可见、头顶脚下留白、双腿等长」</span></div>
   </div>
 
   <div class="card" style="--acc:var(--green)">
     <div class="h"><span class="idx">5</span><span class="t">LoRA</span><span class="tag">本体不动</span></div>
-      <div class="row"><span class="k">默认组 8 条</span><span class="v">写实细节 1.0 / 身材 0.7 / 风格 1.0 / 文本融合 1.0 / 写实锁定 0.4 / 体态 0.6 / 胸部 0.45 / Mystic v4 0.7</span></div>
-      <div class="row"><span class="k">#lora</span><span class="v">列本机清单（编号 + 架构 + 说明）</span></div>
-      <div class="row"><span class="k">#lora 序号 0.7</span><span class="v">叠一条；最多 4 条，超了互相压制</span></div>
-      <div class="row"><span class="k">#lora 清空</span><span class="v">撤掉叠层，回到默认组</span></div>
-      <div class="row"><span class="k">自动挂</span><span class="v">说到胸/体态/臀/国风等会自动配 LoRA；规则在 设置 → 生图 → 自动 LoRA 规则</span></div>
-      <div class="row"><span class="k">禁区</span><span class="v"><code>Detailer-KREA2</code> 已禁用；<code>#lora 压测</code> 看实测名单</span></div>
+      <div class="row"><span class="k">4 槽上限</span><span class="v">最多 <b>4 条生效的非滑块 LoRA</b>；手动 &gt; 角色 &gt; Recipe/风格 &gt; 自动 &gt; 面板默认。超限按优先级让位并报告，<b>不压缩强度</b></span></div>
+      <div class="row"><span class="k">#lora / 序号 0.7</span><span class="v"><code>#lora</code> 列本机清单（编号 + 引擎/角色 + 状态）；<code>#lora 序号 0.7</code> 按该条所属引擎叠一条（MOSS 条让下一张 <code>#画</code> 走 MOSS）</span></div>
+      <div class="row"><span class="k">新 LoRA</span><span class="v">文件放进 <code>models/loras</code> → <code>#lora 扫描</code> 本地登记待验收 → <code>#lora 试 序号</code> 真跑 A/B → <code>#lora 采用 序号</code> 才进自动；不合意 <code>#lora 拒绝 序号</code>；<code>#lora 清空</code> 撤手动层</span></div>
+      <div class="row"><span class="k">自动挂与 NSFW</span><span class="v">自动只在显式 <code>#画</code> 描述里触发；未 tested 不进自动。NSFW 不做内容过滤/拒答，<code>moss_pussy_lora_v3.0</code> 可自动或手动</span></div>
+      <div class="row"><span class="k">加速条禁忌</span><span class="v"><code>moss_base_4step / moss_sft_4step</code> 是加速条，不能普通 <code>#lora</code> 裸挂（要对应 profile）；<code>Moss-nai5</code> / <code>mossE794</code> 等 noAccel 风格条不叠加速</span></div>
   </div>
 
   <div class="card full" style="--acc:var(--violet)">
@@ -149,13 +148,13 @@
 
   <div class="card full" style="--acc:var(--pink)">
     <div class="h"><span class="idx">7</span><span class="t">出问题看这里</span><span class="tag">先查这条</span></div>
-      <div class="two"><div><div class="row"><span class="k">#画状态</span><span class="v">开关、ComfyUI 在不在、额度、当前分支、这次自动补了哪些 LoRA</span></div>
+      <div class="two"><div><div class="row"><span class="k">#画状态</span><span class="v">看引擎/底模、MOSS profile 与步数、Spectrum 开关/回退、LoRA 保留/丢弃原因与队列</span></div>
       <div class="row"><span class="k">#画历史 [N]</span><span class="v">看最近 8 张的列表；带编号看第 N 张的原始请求、最终提示词、seed、分支和文件</span></div>
       <div class="row"><span class="k">#清显存</span><span class="v">卸模型、释放显存/内存（连画几十张后电脑卡就发它）</span></div>
       <div class="row"><span class="k">#底模 表 / 压测</span><span class="v">实时卡：14 个底模实测（参数+耗时）；LoRA 逐支实跑（红=同图/秒回=没生效）</span></div></div><div><div class="row"><span class="k">服务没起来</span><span class="v">会直说「ComfyUI 没起来」，不假装在画</span></div>
-      <div class="row"><span class="k">LoRA 挂不上</span><span class="v">非 krea2 架构会被拒；未登记的会标「未登记」</span></div>
+      <div class="row"><span class="k">LoRA 挂不上</span><span class="v">按当前/目标引擎校验架构；未登记的标「未登记」可先 <code>#lora 扫描</code>；加速条不能裸挂；未采用不自动</span></div>
       <div class="row"><span class="k">默认负向</span><span class="v">22 条（worst / lowres / blurry / bad anatomy / text / watermark…）；<b>K2 快档 CFG=1 时负向不起作用</b></span></div>
-      <div class="row"><span class="k">要改设置</span><span class="v">设置 → 生图：画图模式、引擎（krea2 / moss / qwen）、底模、步数、LoRA 组、约束词、负向、二采；设置页的分组与取值都从后端实时读</span></div></div></div>
+      <div class="row"><span class="k">要改设置</span><span class="v">设置 → 引擎与底模 / MOSS 引擎 / LoRA / 二采：画图模式、引擎、底模、MOSS 50 步 + Spectrum 开关、约束词、负向；设置页实时从后端读</span></div></div></div>
   </div>
 
 </div>
