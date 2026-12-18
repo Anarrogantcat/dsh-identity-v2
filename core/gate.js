@@ -14,11 +14,11 @@
  *   scope.dmUsers   私聊白名单 —— 不在名单的人私聊，不理
  *
  * 默认是**开着**的（scope.enforce = true）。空的名单意味着谁都不理。
- * 这会让刚装完的人以为坏了，所以有一条首次认主：
- *   owners 为空时，第一个私聊她的人自动成为主人，并大声记一笔审计。
- * 代价是「机器人上线到主人认主」这个窗口里，谁先私聊谁就是主人。
- * 这个取舍是故意的：默认关掉白名单等于默认裸奔，比「可能被抢认主」更糟。
- * 不想要就设 scope.firstDmClaimsOwnership = false。
+ * 首次私聊自动认主默认关闭（scope.firstDmClaimsOwnership = false）：
+ *   未配置主人时不会让第一个私聊者成为 owner，必须先在本机配置 roles.owners
+ *   （或 Telegram 对应名单）/ 用受信任的绑定码认主。
+ * 只有显式设 scope.firstDmClaimsOwnership = true 才启用旧的自动认主；该项是
+ * 纯 opt-in，缺字段/写错都按 false 处理，宁可拒绝认主也不误放最高权限。
  */
 import { audit } from './infra/audit.js'
 import { randomBytes } from 'node:crypto'
@@ -130,11 +130,11 @@ export function check(req = {}) {
   }
 
   if (p.kind === 'dm') {
-    // 首次认主必须先于好友/群成员/dmUsers 放行判断。
+    // 首次认主是可选的（必须显式 true），并且必须先于好友/群成员/dmUsers 放行判断。
     // 以前好友私聊走 dm-from-friend 直接返回 isOwner:false，owners 一直为空；
     // 后来的非好友反而命中 claim-owner，拿走主人权限（2026-12-15 审查整改）。
     const empty = (!Array.isArray(owners) || owners.length === 0) && (!Array.isArray(tgOwners) || tgOwners.length === 0)
-    if (empty && scope.firstDmClaimsOwnership !== false) {
+    if (empty && scope.firstDmClaimsOwnership === true) {
       return {
         ok: true,
         code: 'claim-owner',
@@ -419,11 +419,16 @@ export async function selfTest() {
     c('web 会话不卡白名单（否则面板自己也进不来）', r.ok === true && r.code === 'web', r.code)
   }
 
-  // ---- 首次认主 ----
+  // ---- 首次认主（必须显式 opt-in；缺字段不放行）----
+  {
+    const cfg = { roles: { owners: [] }, scope: { enforce: true, groups: [], dmUsers: [], firstDmClaimsOwnership: true } }
+    const r = check({ ev: evOf('dm:newbie', 'newbie'), cfg })
+    c('显式 true 才启用首次认主', r.ok === true && r.claim === true, r.code)
+  }
   {
     const cfg = { roles: { owners: [] }, scope: { enforce: true, groups: [], dmUsers: [] } }
     const r = check({ ev: evOf('dm:newbie', 'newbie'), cfg })
-    c('owners 空时第一个私聊认成主人', r.ok === true && r.claim === true, r.code)
+    c('缺字段默认不认主', r.ok === false && r.code === 'dm-not-listed' && !r.claim, r.code)
   }
   {
     const cfg = { roles: { owners: [] }, scope: { enforce: true, firstDmClaimsOwnership: false } }

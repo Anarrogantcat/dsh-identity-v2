@@ -937,7 +937,7 @@ async function handleInner(raw, opts = {}) {
         return { ok: true, data: null }
       }
       if (g.claim) {
-        // 首次认主：owners 还是空的，第一个私聊的人当主人。
+        // 仅当配置显式 firstDmClaimsOwnership:true 时，gate 才返回 claim（默认关闭）。
         await claimOwner({ ev, cfg, save: saveConfig })
       }
       preGate = g
@@ -991,6 +991,7 @@ async function handleInner(raw, opts = {}) {
         return { ok: true, data: null }
       }
       if (g.claim) {
+        // 同 1.4：只处理显式开启的可选首次认主。
         await claimOwner({ ev, cfg, save: saveConfig })
       }
     } catch (err) {

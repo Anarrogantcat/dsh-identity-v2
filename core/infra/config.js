@@ -213,10 +213,10 @@ export const DEFAULTS = Object.freeze({
     enforce: true,
     groups: [], // 群白名单（group:<id> 里的那个 id）
     dmUsers: [], // 私聊白名单（dm:<id> 里的那个 id）
-    // owners 还是空的时候，第一个私聊她的人认成主人。
-    // 有意的：否则装完就是死的，人会以为插件坏了。
-    // 代价是「上线到认主」这个窗口里谁先私聊谁就是主人。
-    firstDmClaimsOwnership: true,
+    // 默认 false：不在未配置主人时把第一个私聊者自动升为 owner，避免抢认主。
+    // 首次部署请先在本机配置 roles.owners（QQ）或 transport.telegram.owners（Telegram）。
+    // 只有显式设为 true 才恢复旧的可选「首次私聊认主」行为（仅限可信环境）。
+    firstDmClaimsOwnership: false,
     // 群成员私聊也算放行（旧库 settings.scope.dmFromGroupMembers）。
     // 语义：她在哪个群被允许，那个群的人私聊她就允许。
     dmFromGroupMembers: false,

@@ -24,6 +24,16 @@ dsh plugin install dsh-identity-v2@file:/path/to/dsh-identity-v2
 
 装完在 DSH 设置里启用插件。插件 id 是 `dsh-identity-v2`，与旧版 `dsh-identity` 互不冲突，数据目录各自独立（`~/.dsh/storages/dsh-identity-v2`）。
 
+## 首次配置主人（重要）
+
+白名单默认开启，但**不会**把第一个来私聊的人自动设成主人（`scope.firstDmClaimsOwnership` 默认 `false`）。启用前请先在本地配置里明确写入主人：
+
+- QQ：在 `roles.owners` 填入主人的 QQ 号；
+- Telegram：在 `transport.telegram.owners` 填入主人的 Telegram 用户 id；
+- 或使用本机受信任入口生成的 `owner` 用途绑定码，在私聊发送 `#绑定 <8位码>` 认主。
+
+未配置主人、也没有认主绑定码时，陌生人私聊会被拒绝；`dmFromFriends` 放行的好友聊天仍只是普通白名单用户，不会获得主人权限。只有你明确把 `scope.firstDmClaimsOwnership` 设为 `true`，才会恢复「owners 为空时首个私聊者自动成为主人」的旧行为——不建议在公网/陌生环境开启。已有 `roles.owners` / `transport.telegram.owners` 的安装不受影响。
+
 ## 配置
 
 配置由 DSH 的设置页/配置文件维护（`~/.dsh/storages/dsh-identity-v2/config.json`）。常调项：
