@@ -62,4 +62,6 @@
 
 - `npm test`：**200/200**（新增 `test/local-persona.test.mjs` 6 条、`test/lora-delete-sync.test.mjs` 2 条）；`npm run test:all`：**53/53**；日志 `.tmp/local-persona/npm-test.log`、`.tmp/local-persona/test-all.log`。
 - 证据：`.tmp/local-persona/preset-real-results.json`（六套真机 Ollama 回复），`.tmp/fix/`（上一轮修复证据）。
-- 说明：待提交/部署；部署后需重启宿主加载（与上一轮 0610cf2 修复一起生效）。
+- 实现提交：`a8e3500e59351048210419919501778010438e81` — `feat(local): female persona presets; fix deleted LoRA remnants`（18 files changed, 403 insertions, 18 deletions）。
+- `npm run deploy`：`synced 804 files -> 3 targets` / `ok`；三个部署副本各 **268/268** tracked 文件逐字节一致（missing=0 / mismatch=0）；`draw-help.png` 仍为上一轮 SHA `082096a9...d8562`。
+- 需重启/新会话后宿主才加载本次与上一轮修复；部署副本已更新（本机真人设 + 已删除 LoRA 不再出现在 catalog 的修复已随副本同步）。

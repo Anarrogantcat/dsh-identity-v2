@@ -60,3 +60,10 @@
 - 修复：`core/naturalEdit.js` 窄范围带图改图口语自动转 `#换装/#换背景/#换天气/#消除/#修手/脸/#局部重绘/#扩图/#抠图/#改图` 等（无图/闲聊/群没 @/auto 不抢）；`abilitiesText(cfg)` 按模式输出并加可选 `abilitiesDetail`（预算富余才加，不挤掉三观/情绪/立场/主人/成长段）；全部帮助卡重写重渲；面板新增 `lora.scan / lora.adopt / lora.reject / lora.reset / lora.ab` 按钮与交互；`loraAb` prompt 改 1024×1024 让 MOSS 试跑可用。
 - 证据：`docs/redraw-fix-20261219.md`、`.tmp/fix/`；`npm test` **192/192**、`npm run test:all` **53/53**；真实自然改图 OL 12.96s 输出 `D:\AI\大肥鱼\私聊-0\draw-1797690071967-1.png`；真实面板 A/B `NSS_MOSS_v2` 两臂不同、总约 269s。
 - `npm run deploy`：`synced 795 files -> 3 targets / ok`，三副本各 265/265 逐字节一致。**需重启 DSH/新会话后线上使用修复；当前运行宿主若未重启仍是旧加载代码。**
+
+## 本地模型女性人设 / 已删 LoRA 修复（提交 a8e3500）
+
+- `llm/local.js`：本机 Ollama 兜底人设改成女性角色「大肥鱼/鲸鱼娘」本人（不是助手），6 种可选性格 natural/gentle/lively/tsundere/cool/clingy；设置键 `llm.local.personaPreset`，默认 natural；画图/学习用途改用 `LOCAL_TASK_PERSONA` 不套聊天性格。真机 Ollama 六套回复都成功且语感不同（`.tmp/local-persona/preset-real-results.json`）。
+- 删除 LoRA 仍有残留：`lora-catalog.catalog()` 在线时按 ComfyUI 实际 `lora_name` 清单过滤 notes/overlay 幽灵条目；`scanLoras` 整目录扫描清理已删除 overlay 条目（子集扫描不误删）。真机核对 `Detailer-KREA2.safetensors` 已不在 catalog（localOk=true,total=116,entries=116,hasDeleted=false）。
+- 核心“她能形成自己的性格吗”：当前只有部分（`traits.js` 行为观测→候选→primary，真实 traits.json 8 条/3 primary 全是 fact 话题习惯；personaLearn 候选人需主人采纳；values/stance/mood 回灌）。还没有完整自我叙事/慢变量/可审查自我修改；建议见 `docs/persona-local-fix-20261219.md`，本轮只做了本地模型女性人设，不冒充核心人格进化已完成。
+- `npm test` **200/200**、`npm run test:all` **53/53**；`npm run deploy` synced **804 files -> 3 targets**，三副本各 **268/268**；仍需重启/新会话生效。
