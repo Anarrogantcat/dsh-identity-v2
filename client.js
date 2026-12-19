@@ -247,8 +247,14 @@ window.__ModuleLoader__.load({
       .idn7-table td:first-child{color:var(--dim)}
       .idn7-table td.num{color:var(--text)}
       .idn7-table tbody tr:last-child td{border-bottom:0}
-      .idn7-table tbody tr:hover td{background:rgb(96 183 210 / .055)}
-      .idn7-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+.idn7-table tbody tr:hover td{background:rgb(96 183 210 / .055)}
+.idn7-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+.idn7-btn.sm{padding:4px 10px;font-size:11px}
+.idn7-btn:disabled{opacity:.55;cursor:wait}
+.idn7-lora-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.idn7-lora-toolbar .idn7-pills{margin-left:0}
+.idn7-lora-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:142px}
+.idn7-lora-table td:nth-child(2){min-width:230px}
 
       /* ================= 通道能力 ================= */
       .idn7-state{display:inline-flex;align-items:center;gap:6px}
@@ -1669,10 +1675,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function LoraIntakePanel({ data }) {
+    function LoraIntakePanel({ data, onRefresh }) {
+      const [busy, setBusy] = React.useState('')
+      const [msg, setMsg] = React.useState('')
+      const [err, setErr] = React.useState('')
       const d = data && !data.__error ? data : null
       if (!d) return h('div', { className: 'idn7-section', style: { marginTop: 16 } },
-        h('h2', null, 'LoRA Intake 独立列表', h('span', { className: 'cite' }, '只读列表')),
+        h('h2', null, 'LoRA Intake 独立列表', h('span', { className: 'cite' }, '面板可操作')),
         h('div', { className: 'idn7-notice' }, 'LoRA Intake 暂时读不到；发 #lora 可查看指令清单。'),
       )
       const items = Array.isArray(d.items) ? d.items : []
@@ -1681,26 +1690,86 @@ window.__ModuleLoader__.load({
       const roleLabel = { style: '风格', accel: '加速条', nsfw_body: 'NSFW 身体', helper: '辅助', character: '角色', body: '身材' }
       const fmtMs = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? `${(Number(n) / 1000).toFixed(1)}s` : '—')
       const pill = (text) => h('span', { className: 'idn7-pill' }, text)
+      const labelOf = (it) => it.label || it.name
+      const run = async (tag, fn) => {
+        if (busy) return
+        setBusy(tag)
+        setMsg('')
+        setErr('')
+        try {
+          await fn()
+        } catch (e) {
+          setErr(String(e?.message ?? e))
+        } finally {
+          setBusy('')
+        }
+      }
+      const scan = () => run('scan', async () => {
+        setMsg('正在扫描 LoRA 文件…')
+        const r = await panelPost('lora.scan', {}, 300000)
+        if (!r.ok) { setErr(r.error ?? r.code ?? '扫描失败'); return }
+        const x = r.data ?? {}
+        setMsg(`扫描完：目录 ${x.dir ?? '—'}，共 ${x.total ?? 0} 条；新登记 ${x.added ?? 0}、变化 ${x.changed ?? 0}、未变 ${x.unchanged ?? 0}、读失败 ${x.errors ?? 0}、待验收 ${x.pending ?? 0}。`)
+        await onRefresh?.()
+      })
+      const change = (it, kind) => run(`${kind}:${it.name}`, async () => {
+        const action = kind === 'adopt' ? 'lora.adopt' : kind === 'reject' ? 'lora.reject' : 'lora.reset'
+        const r = await panelPost(action, { name: it.name })
+        if (!r.ok) { setErr(r.error ?? r.code ?? '没保存'); return }
+        const word = kind === 'adopt' ? '已采用' : kind === 'reject' ? '已拒绝' : '已恢复待验收'
+        setMsg(`「${labelOf(it)}」${word}。`)
+        await onRefresh?.()
+      })
+      const trial = (it) => run(`ab:${it.name}`, async () => {
+        setMsg(`正在试跑「${labelOf(it)}」：固定 prompt/seed 各跑一张（MOSS 50 步可能要几分钟），请稍候…`)
+        const r = await panelPost('lora.ab', { name: it.name }, 900000)
+        if (!r.ok) { setErr(r.error ?? r.code ?? 'A/B 没跑成'); return }
+        const b = r.data?.base ?? {}
+        const p = r.data?.plus ?? {}
+        setMsg(`「${labelOf(it)}」A/B 完成：无候选 ${fmtMs(b.ms)} / +候选 ${fmtMs(p.ms)}${r.data?.same ? '（两张相同，可能未生效）' : ''}；证据已记，尚未采用。输出：${b.path ?? '—'} / ${p.path ?? '—'}`)
+        await onRefresh?.()
+      })
+      const click = (e) => { e?.stopPropagation?.() }
+      const btn = (tag, label, onClick, cls = '', title = '') => h('button', {
+        type: 'button',
+        className: `idn7-btn sm${cls}`,
+        disabled: Boolean(busy),
+        title: title || undefined,
+        onClick: (e) => { click(e); onClick() },
+      }, busy === tag ? (tag === 'scan' ? '扫描中…' : tag.startsWith('ab:') ? '试跑中…' : '处理中…') : label)
+      const actions = (it) => h('div', { className: 'idn7-lora-actions' },
+        it.role !== 'accel' && it.status !== 'tested'
+          ? btn(`ab:${it.name}`, '试跑', () => trial(it), '', '本机 A/B：固定 prompt/seed 各一张，不自动采用')
+          : null,
+        it.status !== 'tested' ? btn(`adopt:${it.name}`, '采用', () => change(it, 'adopt'), ' primary', '采用后 tested，可进自动匹配候选') : null,
+        it.status !== 'rejected' ? btn(`reject:${it.name}`, '拒绝', () => change(it, 'reject'), '', '拒绝后不进自动；文件记录保留') : null,
+        it.status !== 'pending' ? btn(`reset:${it.name}`, '恢复待验收', () => change(it, 'reset'), '', '撤回采用/拒绝，回到待验收') : null,
+      )
       return h('div', { className: 'idn7-section', style: { marginTop: 16 } },
-        h('h2', null, 'LoRA Intake 独立列表', h('span', { className: 'cite' }, '只读列表 · 扫描/试跑/采用仍走 #lora 指令')),
-        h('div', { className: 'idn7-pills', style: { marginBottom: 12 } },
-          pill(`全部 ${c.total ?? items.length}`),
-          pill(`待验收 ${c.pending ?? 0}`),
-          pill(`已采用 ${c.tested ?? 0}`),
-          pill(`已拒绝 ${c.rejected ?? 0}`),
+        h('h2', null, 'LoRA Intake 独立列表', h('span', { className: 'cite' }, '可在此扫描 / 试跑 / 采用 / 拒绝 · 与 #lora 同源')),
+        h('div', { className: 'idn7-lora-toolbar' },
+          h('div', { className: 'idn7-pills' },
+            pill(`全部 ${c.total ?? items.length}`),
+            pill(`待验收 ${c.pending ?? 0}`),
+            pill(`已采用 ${c.tested ?? 0}`),
+            pill(`已拒绝 ${c.rejected ?? 0}`),
+          ),
+          btn('scan', '扫描新文件', scan, '', '读取 models/loras 新文件的元数据/哈希并登记 pending；不需要余额'),
         ),
+        msg ? h('div', { className: 'idn7-notice', role: 'status', style: { borderColor: 'var(--ok)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, msg) : null,
+        err ? h('div', { className: 'idn7-notice', role: 'alert', style: { borderColor: 'var(--err)' } }, err) : null,
         !items.length
-          ? h('div', { className: 'idn7-notice' }, '本地还没有 LoRA Intake 记录；先发 #lora 扫描 登记新文件。')
-          : h('div', { className: 'idn7-card' },
-              h('table', { className: 'idn7-table' },
+          ? h('div', { className: 'idn7-notice', style: { marginTop: 12 } }, '本地还没有 LoRA Intake 记录；点上方「扫描新文件」或发 #lora 扫描 登记。')
+          : h('div', { className: 'idn7-card', style: { marginTop: 12 } },
+              h('table', { className: 'idn7-table idn7-lora-table' },
                 h('thead', null, h('tr', null,
                   h('th', null, '状态'), h('th', null, 'LoRA'), h('th', null, '引擎/底模'),
-                  h('th', null, '角色'), h('th', null, '触发词/强度'), h('th', null, 'A/B'),
+                  h('th', null, '角色'), h('th', null, '触发词/强度'), h('th', null, 'A/B'), h('th', null, '操作'),
                 )),
                 h('tbody', null, items.map((it) => h('tr', { key: it.name },
                   h('td', null, statusLabel[it.status] ?? it.status),
                   h('td', null,
-                    h('div', null, it.label || it.name),
+                    h('div', null, labelOf(it)),
                     it.label && it.label !== it.name ? h('div', { className: 'idn7-settings-id' }, h('code', null, it.name)) : null,
                     it.desc ? h('div', { className: 'idn7-settings-why', style: { width: 'auto', marginTop: 4 } }, it.desc) : null,
                   ),
@@ -1711,18 +1780,18 @@ window.__ModuleLoader__.load({
                     it.suggestedStrength != null ? `强度 ${it.suggestedStrength}` : '',
                     it.noAccel ? 'noAccel' : '',
                   ].filter(Boolean).join(' · ')),
-                  h('td', null, it.ab
+                  h('td', { title: it.ab ? `${it.ab.basePath ?? ''}\n${it.ab.plusPath ?? ''}`.trim() : '' }, it.ab
                     ? `base ${fmtMs(it.ab.baseMs)} / +LoRA ${fmtMs(it.ab.plusMs)}`
                     : '未试'),
+                  h('td', null, actions(it)),
                 ))),
               ),
             ),
         h('div', { className: 'idn7-notice', style: { marginTop: 12 } },
-          h('b', null, '怎么看/怎么操作：'), ' ',
-          '发 ', h('code', null, '#lora'), ' 看完整编号；',
-          h('code', null, '#lora 扫描'), ' 登记新文件；',
-          h('code', null, '#lora 试 N'), ' 本机 A/B；',
-          h('code', null, '#lora 采用 N'), ' / ', h('code', null, '#lora 拒绝 N'), ' 仅主人可用（N 是 #lora 清单里的序号）。',
+          h('b', null, '面板直接办：'), ' ',
+          '「扫描新文件」登记新 LoRA；「试跑」本机 A/B 两张（同一 prompt/seed，证据留本地，不自动采用）；「采用」会进自动匹配候选；「拒绝」保留记录不进自动；已处理的可以「恢复待验收」。',
+          h('br'),
+          '也可以在聊天发 ', h('code', null, '#lora'), ' 看完整编号；', h('code', null, '#lora 扫描'), ' · ', h('code', null, '#lora 试 N'), ' · ', h('code', null, '#lora 采用 N'), ' / ', h('code', null, '#lora 拒绝 N'), '（指令仅主人可用，面板与指令同一份 loraIntake 数据）。',
         ),
       )
     }
@@ -1960,7 +2029,7 @@ window.__ModuleLoader__.load({
       } else if (tab === 'settings') {
         body = h(SettingsBody, { key: `s${nonce}` })
       } else if (tab === 'lora') {
-        body = h(LoraIntakePanel, { data: sum?.loraIntake })
+        body = h(LoraIntakePanel, { data: sum?.loraIntake, onRefresh: refresh })
       } else {
         body = h(Overview, { sum, onDetail: setDetail, onRefresh: refresh })
       }

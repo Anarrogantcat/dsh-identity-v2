@@ -223,6 +223,9 @@ export function mountRoutes(ctx, opts = {}) {
   const getDanger = opts.getDanger ?? null
   // 面板手动蒸馏可能跑很久（本机模型最多 3 分钟），同一时间只跑一锅。
   let personaDistillBusy = false
+  // LoRA 面板动作：扫描/AB 都真碰盘/GPU，同一时间只跑一个，避免互相踩 overlay 或抢显存。
+  let loraAbBusy = false
+  let loraScanBusy = false
 
   /** 每一路的真实结果，出问题靠它定位 */
   const attempts = []
@@ -588,6 +591,83 @@ export function mountRoutes(ctx, opts = {}) {
             sendJson(res, 200, pp.testPacks(body?.text ?? '', cfg?.draw?.promptPacks ?? []))
           } catch (err) {
             sendJson(res, 200, { ok: false, error: `测试失败：${err?.message ?? err}` })
+          }
+          return
+        }
+        if (action === 'lora.scan' || action === 'lora.adopt' || action === 'lora.reject' || action === 'lora.reset' || action === 'lora.ab') {
+          try {
+            const cfg = await loadConfig({ force: true })
+            if (action === 'lora.scan') {
+              if (loraScanBusy) {
+                sendJson(res, 200, { ok: false, code: 'busy', error: '正在扫描 LoRA，稍等一下再看。' })
+                return
+              }
+              loraScanBusy = true
+              try {
+                const { scanLoras } = await import('./capability/loraIntake.js')
+                const r = await scanLoras({ dir: cfg?.draw?.loraScanDir || cfg?.draw?.loraDir || undefined })
+                if (!r.ok) {
+                  sendJson(res, 200, { ok: false, code: 'scan_failed', error: r.error || '扫描失败' })
+                  return
+                }
+                void audit('lora.scan', { source: 'panel', total: r.total, added: r.added, changed: r.changed, errors: r.errors, eventClass: 'state-change' })
+                sendJson(res, 200, { ok: true, data: { dir: r.dir, total: r.total, added: r.added, changed: r.changed, unchanged: r.unchanged, errors: r.errors, pending: r.pending } })
+              } finally { loraScanBusy = false }
+              return
+            }
+            const name = String(body?.name ?? '').trim().slice(0, 300)
+            if (!name) {
+              sendJson(res, 200, { ok: false, code: 'bad_request', error: '缺少 LoRA 名称' })
+              return
+            }
+            const { readLocalLoraBook } = await import('./capability/loraIntake.js')
+            const book = await readLocalLoraBook()
+            const item = book.items?.[name]
+            if (!item) {
+              sendJson(res, 200, { ok: false, code: 'not_found', error: '这条 LoRA 不在本地验收表里，先点「扫描新文件」。' })
+              return
+            }
+            if (action === 'lora.ab') {
+              if (String(item.role || '') === 'accel') {
+                sendJson(res, 200, { ok: false, code: 'accel_not_supported', error: '加速条不能这样裸试；它要同时改底模/步数/scheduler，走对应 profile 后再验收。' })
+                return
+              }
+              if (loraAbBusy) {
+                sendJson(res, 200, { ok: false, code: 'busy', error: '已经有一组 LoRA A/B 在跑，等它跑完再看。' })
+                return
+              }
+              loraAbBusy = true
+              try {
+                const { runLoraAb } = await import('./capability/loraAb.js')
+                const r = await runLoraAb({ cfg, entry: item })
+                if (!r.ok) {
+                  sendJson(res, 200, { ok: false, code: 'ab_failed', error: `A/B 没跑完：${r.error || '未知原因'}。两张都没成功就不算验收。` })
+                  return
+                }
+                void audit('lora.ab', { source: 'panel', name, same: r.same === true, eventClass: 'decision' })
+                sendJson(res, 200, {
+                  ok: true,
+                  data: {
+                    name,
+                    same: r.same === true,
+                    base: { path: r.base?.path ?? null, ms: r.base?.ms ?? null },
+                    plus: { path: r.plus?.path ?? null, ms: r.plus?.ms ?? null },
+                  },
+                })
+              } finally { loraAbBusy = false }
+              return
+            }
+            const status = action === 'lora.adopt' ? 'tested' : action === 'lora.reject' ? 'rejected' : 'pending'
+            const { setLoraStatus } = await import('./capability/loraIntake.js')
+            const r = await setLoraStatus(name, status)
+            if (!r.ok) {
+              sendJson(res, 200, { ok: false, code: 'not_saved', error: r.error || '没保存' })
+              return
+            }
+            void audit('lora.status', { source: 'panel', name, status, eventClass: 'state-change' })
+            sendJson(res, 200, { ok: true, data: { item: { name, status: r.item?.status ?? status, tested: r.item?.tested === true } } })
+          } catch (err) {
+            sendJson(res, 200, { ok: false, code: 'error', error: `LoRA 面板操作失败：${err?.message ?? err}` })
           }
           return
         }

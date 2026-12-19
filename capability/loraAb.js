@@ -8,7 +8,9 @@ import { createHash } from 'node:crypto'
 import { draw } from './draw.js'
 import { setLoraAb } from './loraIntake.js'
 
-export const AB_PROMPT = '2K 竖图，一位成年东方女性的半身肖像，窗边柔和自然光，写实摄影，材质清晰，皮肤纹理细腻'
+// 1024×1024：A/B 是看候选有没有生效，不是出终稿。2K+50 步在 16G MOSS 上会拖到不可用；
+// 同 prompt/seed 的方图既够看风格/细节变化，也让面板「试跑」能在可接受时间回话。
+export const AB_PROMPT = '1024x1024，一位成年东方女性的半身肖像，窗边柔和自然光，写实摄影，材质清晰，皮肤纹理细腻'
 export const AB_SEED = 424242
 
 function sha(buf) {

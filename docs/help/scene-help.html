@@ -60,14 +60,16 @@
 <header>
   <div>
     <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>场景能力目录帮助</div>
-    <div class="sub">大肥鱼 v2 · 每个场景都带使用说明和使用指令；<b>#场景帮助</b> 随时查看</div>
+    <div class="sub">大肥鱼 v2 · 每个场景都带使用说明和使用指令；<b>新增编辑 / 模板 / 群像 / 批量 / 多图 / 概念图已同步</b></div>
     <div class="chips">
       <span class="chip hot">#场景</span>
       <span class="chip">#场景帮助</span>
       <span class="chip">#场景 帮助</span>
       <span class="chip">#帮助 场景</span>
       <span class="chip">#出片</span>
-      <span class="chip">#海报</span>
+      <span class="chip">#换装</span>
+      <span class="chip">#电脑壁纸</span>
+      <span class="chip">#多图参考</span>
     </div>
   </div>
 </header>
@@ -101,8 +103,24 @@
       <div class="row"><span class="k">二次元平涂</span><span class="v"><b>二次元 / 动漫 / 赛璐璐 / 平涂 / 动画风 / 日系动画</b><br>示例 <code>#画 放学后的教室，二次元平涂，夕阳</code><br>日系动画/动漫：干净线稿、赛璐璐上色。</span></div>
   </div>
 
+  <div class="card full" style="--acc:var(--green)">
+    <div class="h"><span class="idx">3</span><span class="t">改图 / 控制 / 模板 / 批量 / 概念图（直接发指令）</span><span class="tag">新增已真机</span></div>
+      <div class="two"><div><div class="row"><span class="k">带图改图</span><span class="v"><code>#换装 &lt;服装&gt;</code> · <code>#换背景 &lt;背景&gt;</code> · <code>#换天气 &lt;天气&gt;</code>；带图直接说「编辑换成ol套装」会自动转 <code>#换装 ol套装</code>（普通聊天仍只认带图明确改图）</span></div>
+      <div class="row"><span class="k">修复与消除</span><span class="v"><code>#消除 &lt;对象&gt;</code> · <code>#修手</code> · <code>#修脸</code> · <code>#修丝袜</code> · <code>#重打光 &lt;光影&gt;</code> · <code>#老图修复</code>；再带同尺寸 mask（白=改黑=留）就只改白区、mask 外回贴原像素</span></div>
+      <div class="row"><span class="k">局部与画幅</span><span class="v"><code>#局部重绘</code> 原图+mask · <code>#扩图 16:9|21:9 …</code> 向两侧补全不裁原图 · <code>#抠图</code> RMBG-2.0 透明底 RGBA</span></div>
+      <div class="row"><span class="k">控制类</span><span class="v"><code>#线稿上色</code> · <code>#边缘锁</code> · <code>#区域 左 | 右</code> · <code>#细节增强</code>；仅 SD15 专用，不冒充 Krea2/MOSS</span></div>
+      <div class="row"><span class="k">角色与群像</span><span class="v"><code>#三视图 &lt;角色&gt;</code> · <code>#群像 2–5 …</code> · <code>#街景群像 N …</code> · <code>#主次景深 场景 | 前景 | 后景</code> · <code>#差分 表情|动作|服装</code></span></div>
+      <div class="row"><span class="k">模板 / 画幅</span><span class="v"><code>#电脑壁纸</code> 2560×1440 · <code>#手机壁纸</code> 1536×2048 · <code>#电影宽银幕</code> 2520×1080 · <code>#卡牌立绘</code> 1024×1536</span></div>
+      <div class="row"><span class="k">封面 / 高清</span><span class="v"><code>#轻小说封面 书名 | 作者 | 画面</code> · <code>#卡牌排版</code> 本地中文固定版式 · <code>#九宫格</code> 1536×1536 · <code>#超分</code> 4x · <code>#无字净图</code> · <code>#材质</code></span></div></div><div><div class="row"><span class="k">多图参考</span><span class="v"><code>#多图参考 &lt;融合要求&gt;</code> 带 2–4 张图：图1蓝发女孩 + 图2红礼服已真机融合，身份与服装要素分别来自两张图</span></div>
+      <div class="row"><span class="k">风格</span><span class="v"><code>#风格迁移 &lt;目标风格&gt;</code> 带原图（水彩已验，人物/姿势/构图保持）· <code>#风格混合 &lt;描述&gt;</code> 同时挂 Flat_anime_Krea + 电影胶片 TJFilm 双 Krea2 风格 LoRA</span></div>
+      <div class="row"><span class="k">白模 / 概念</span><span class="v"><code>#白模渲染 &lt;描述&gt;</code> 带白模图（仅 SD15 Canny）· <code>#室内概念</code> / <code>#产品概念</code> / <code>#建筑概念</code>：仅概念设计，不是精确 3D / 工程 / 施工图</span></div>
+      <div class="row"><span class="k">批量 / 自动化</span><span class="v"><code>#参数矩阵 101,202 | 4,6 &lt;描述&gt;</code> 种子×步数 2D · <code>#批量任务 描述1；描述2</code> · <code>#任务表 [id]</code> 查状态/路径 · <code>#续跑 [id]</code> 跳过已完成只续 pending/failed</span></div>
+      <div class="row"><span class="k">归档 / 暂停守卫</span><span class="v">成功任务自动归档到 <code>outDir/archive/&lt;任务id&gt;/</code>；<code>draw.taskQueue.nightPause {from,to}</code> 夜间静默 · <code>minFreeVramMb</code> 显存余量阈值命中暂停（不是 GPU 温度）；解除后 <code>#续跑</code></span></div>
+      <div class="row"><span class="k">面板 LoRA 验收</span><span class="v">主面板第三个标签：可直接扫描新文件 / 试跑 A/B / 采用 / 拒绝 / 恢复待验收，待验收不会自动挂；与 <code>#lora</code> 同一份数据</span></div></div></div>
+  </div>
+
   <div class="card full" style="--acc:var(--violet)">
-    <div class="h"><span class="idx">3</span><span class="t">选择建议与边界</span><span class="tag">怎么选</span></div>
+    <div class="h"><span class="idx">4</span><span class="t">选择建议与边界</span><span class="tag">怎么选</span></div>
       <div class="row"><span class="k">大远景 / 壁纸</span><span class="v">用 <code>#画 雨夜港口，大远景，一位撑伞的少女，环境人像</code>；说了大远景/远景/壁纸等会自动补极远景构图，未指定比例时大场景自动横图</span></div>
       <div class="row"><span class="k">环境人像</span><span class="v">用 <code>#画 ...，环境人像</code>；人物只占画面很小、大面积留白，别用「近景/半身」等相反词</span></div>
       <div class="row"><span class="k">雨夜 / 霓虹</span><span class="v">用 <code>#画 雨夜街头，霓虹夜市，一位撑伞的少女</code>；自动补霓虹夜景、湿地反光、冷青与品红对比</span></div>
@@ -115,5 +133,5 @@
 
 </div>
 
-<footer><span>场景示例直接复制发即可；只发场景词不会开画，要带 <b>#画</b> 或 <b>#场景</b></span><span><b>大肥鱼 v2 · <b>#场景帮助</b> · <b>#画风</b> 风格卡</b></span></footer>
+<footer><span>场景示例直接复制发；画/改图默认带 <b># 指令</b>，带图说「编辑换成ol套装」等明确改图会自动转；群里照旧要 @ 她</span><span><b>大肥鱼 v2 · <b>#场景帮助</b> · <b>#画风</b> 风格卡</b></span></footer>
 </body></html>

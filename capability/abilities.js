@@ -12,6 +12,7 @@ import * as registry from '../core/registry.js'
 import * as memory from '../core/memory.js'
 import * as video from './video.js'
 import { audit } from '../core/infra/audit.js'
+import { drawModeOf } from '../core/drawMode.js'
 
 /** 内网/本机地址判定（read_url 的兜底 fetch 不能变成 SSRF）。 */
 function isPrivateHostname(hostname) {
@@ -25,9 +26,8 @@ function isPrivateHostname(hostname) {
   return false
 }
 
-/** 人设里那段「我会什么」。只写会不会，不写实现与权限。 */
+/** 人设里那段「我会什么」的公共部分。只写会不会，不写实现与权限。 */
 export const ABILITY_LINES = Object.freeze([
-  '我会画图：说「画个…」就行，要 2K/横图/竖图说清楚；也可以说「画你」「画我」「抽卡」',
   '我会录语音：说「语音说…」或让我念一段',
   '我会看图：群里的图带一句话发我，我能接着描述',
   '我会上网：能搜东西、能打开网页看；查不到就说查不到，不编',
@@ -35,8 +35,21 @@ export const ABILITY_LINES = Object.freeze([
   '我能查自己：画状态、画历史、底模、引擎、定妆、角色',
 ])
 
-export function abilitiesText() {
-  return `我会的事：${ABILITY_LINES.join('；')}。`
+const DRAW_ABILITY_COMMAND = '我会画图、改图：发 # 指令（#画、#换装；线稿/群像/壁纸/超分/材质/批量也行）。带图说「编辑换成ol套装」自动转；普通聊天「画个猫」不开画。全表见 #画帮助/#场景帮助。'
+const DRAW_ABILITY_AUTO = '我会画图、改图和批量出图：普通聊天说「画个…」或发 # 指令都行；带图可以说换装、换背景、去掉某物、修手/脸等。还能做壁纸/封面/卡牌/九宫格/超分/材质、参数矩阵/批量任务、多图参考/风格混合、白模渲染和室内/产品/建筑概念图；完整说明发 #画帮助 / #场景帮助。'
+
+export function abilitiesText(cfg = {}) {
+  const drawLine = drawModeOf(cfg) === 'command' ? DRAW_ABILITY_COMMAND : DRAW_ABILITY_AUTO
+  return `我会的事：${drawLine}；${ABILITY_LINES.join('；')}。`
+}
+
+/**
+ * command 模式的能力补充：只在人设预算有富余时追加（不挤掉三观/情绪/立场/主人段）。
+ * 预算紧时由 persona 丢掉整段，不截断成半句；完整图卡始终是 #画帮助 / #场景帮助。
+ */
+export function abilitiesDetail(cfg = {}) {
+  if (drawModeOf(cfg) !== 'command') return ''
+  return '还能：线稿/边缘锁/区域/细节增强，三视图/群像/街景群像/主次景深/差分，电脑/手机壁纸/宽银幕/卡牌立绘/轻小说封面/卡牌排版/九宫格/超分/无字净图/材质，参数矩阵/批量任务/任务表/续跑，多图参考/风格迁移/风格混合/白模渲染/室内/产品/建筑概念图。'
 }
 
 /**

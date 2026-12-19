@@ -71,6 +71,7 @@ import * as voice from './voice.js'
 import * as commands from './commands.js'
 import * as vitality from './vitality.js'
 import { isDrawRequest, isEditAsk, lockIntent } from './intent.js'
+import { naturalEditRoute } from './naturalEdit.js'
 import { pickIdea } from './drawIdeas.js'
 import { authorPrompts } from './drawDirector.js'
 import { topExamples, topNegatives } from './drawExperience.js'
@@ -507,8 +508,12 @@ async function abilitiesMod() {
   return impl.abilities
 }
 
-function abilitiesTextSync() {
-  return impl.abilities?.abilitiesText?.() ?? ''
+function abilitiesTextSync(cfg = {}) {
+  return impl.abilities?.abilitiesText?.(cfg) ?? ''
+}
+
+function abilitiesDetailSync(cfg = {}) {
+  return impl.abilities?.abilitiesDetail?.(cfg) ?? ''
 }
 
 /** 给她看的工具清单（ToolSchema 形状，v12 §8.3）。默认空 = 不给工具。 */
@@ -969,6 +974,33 @@ async function handleInner(raw, opts = {}) {
   } catch (err) {
     // 指令层坏了自己不能把整条链路带崩，但要说一声，别静默
     void audit('reply.blocked', { reason: `指令层异常：${err?.message ?? err}`, eventClass: 'decision' })
+  }
+
+  // 1.47) command 模式下，带图 + 明确改图口语 → 转成现有 # 编辑指令再走一遍命令层。
+  //        截图同款「编辑换成ol套装」不再掉进普通聊天；无图/闲聊/群里没 @ 不触发。
+  //        普通画图（「画个猫」）仍只认 # 指令，auto 模式保持原链路。
+  if (isCommandOnlyDraw(cfg)) {
+    const naturalEdit = naturalEditRoute(ev, cfg)
+    if (naturalEdit) {
+      try {
+        const editCmd = await commands.dispatch({
+          ev: { ...ev, text: naturalEdit.text },
+          cfg, save: saveConfig, now: at, actor: opts.actor ?? null,
+        })
+        if (editCmd?.handled) {
+          void audit('edit.natural', { scope: ev.scope, command: naturalEdit.command, eventClass: 'decision' })
+          void audit('reply.out', { scope: ev.scope, cmd: `natural-edit:${naturalEdit.command}`, eventClass: 'decision' })
+          const made = makeReply({
+            text: editCmd.say ?? '',
+            media: Array.isArray(editCmd.media) ? editCmd.media : [],
+            voice: editCmd.voice ?? null,
+          })
+          return { ok: true, data: made.ok ? made.data : null }
+        }
+      } catch (err) {
+        void audit('reply.blocked', { reason: `自然改图转接异常：${err?.message ?? err}`, eventClass: 'decision' })
+      }
+    }
   }
 
   // 1.5) 兼容兜底：#绑定 没被指令层接管时再走一次门禁。
@@ -1495,7 +1527,8 @@ async function handleInner(raw, opts = {}) {
     recentLine,
     // 「她得知道自己会什么」（用户 m11462 第二点）：能力段由 capability/abilities.js 生成，
     // 白名单里有哪几个工具，就只说哪几个 —— 说了却调不动，比不说更糟。
-    abilitiesText: abilitiesTextSync(),
+    abilitiesText: abilitiesTextSync(cfg),
+    abilitiesDetail: abilitiesDetailSync(cfg),
     // 三观层：价值排序 + 红线 + 可被主人改的偏好（config.values.prefer）
     principlesText: principles.valuesText({ prefer: cfg?.values?.prefer }) + (choiceLine ? `\n${choiceLine}` : ''),
     // 人格蒸馏采纳层（2026-12-11）：主人从候选区收下的口头禅/雷区，限 3 条

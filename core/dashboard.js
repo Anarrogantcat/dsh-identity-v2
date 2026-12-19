@@ -31,7 +31,7 @@ function relationWord(score) {
   return '不太妙'
 }
 
-/** LoRA Intake：把本地 overlay 的验收清单聚合给面板（只读，不扫描、不写文件）。 */
+/** LoRA Intake：把本地 overlay 的验收清单聚合给面板（取数只读；扫描/AB/采用/拒绝走面板独立 action）。 */
 async function loraIntakeCard() {
   const mod = await import('../capability/loraIntake.js')
   const book = await mod.readLocalLoraBook()
@@ -62,6 +62,8 @@ async function loraIntakeCard() {
         baseMs: Number.isFinite(Number(ab.baseMs ?? ab.base?.ms)) ? Number(ab.baseMs ?? ab.base?.ms) : null,
         plusMs: Number.isFinite(Number(ab.plusMs ?? ab.plus?.ms)) ? Number(ab.plusMs ?? ab.plus?.ms) : null,
         at: Number(ab.at ?? ab.plus?.at ?? 0) || null,
+        basePath: ab.base?.path ? String(ab.base.path) : '',
+        plusPath: ab.plus?.path ? String(ab.plus.path) : '',
       } : null,
     }
   }).sort((a, b) => {
@@ -83,7 +85,7 @@ async function loraIntakeCard() {
       test: '#lora 试 N',
       adopt: '#lora 采用 N',
       reject: '#lora 拒绝 N',
-      hint: 'N 是 #lora 清单里的序号；试跑/采用/拒绝仅主人可用',
+      hint: 'N 是 #lora 清单里的序号；面板「LoRA 验收」也可扫描/试跑/采用/拒绝，与 #lora 同源',
     },
   }
 }
@@ -371,7 +373,7 @@ export async function dashboardSummary(opts = {}) {
     memory: memCard,
     // 学习与蒸馏（2026-12-14 主人在面板找不到蒸馏）：只报计数与时间，不把整库搬进面板
     learning,
-    // LoRA Intake 独立列表（只读；扫描/试跑/采用/拒绝仍走 #lora 指令）
+    // LoRA Intake 独立列表（面板可直接扫描/试跑/采用/拒绝；与 #lora 指令同源）
     loraIntake: loraIntakeRes,
     // 关系四档（阶段 9，v7 ① relation）：认得/记得/在意/亲近。
     relation,

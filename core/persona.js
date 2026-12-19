@@ -257,6 +257,7 @@ export function buildPersona(opts = {}) {
   const recentLine = String(opts.recentLine ?? '').trim()
   // 能力段（G-1：她得知道自己会什么；由 capability/abilities.js 生成）
   const abilityLine = String(opts.abilitiesText ?? '').trim()
+  const abilityDetail = String(opts.abilitiesDetail ?? '').trim()
   // 三观层（core/values.js）：价值排序 + 红线 + 可被主人改的偏好
   const principlesText = String(opts.principlesText ?? '').trim()
 
@@ -275,7 +276,8 @@ export function buildPersona(opts = {}) {
 
   // 2) 内核主体（可截断，但至少留出主体）
   const coreTake = fit(coreBody, Math.max(0, remainingForCore - sceneText.length - 1))
-  const extras = [abilityLine, principlesText].filter(Boolean).join('\n')
+  // 三观/上次选择是既有底线的一部分，预算紧时优先于能力清单；能力清单可在末尾截断（帮助卡是完整表）。
+  const extras = [principlesText, abilityLine].filter(Boolean).join('\n')
   const coreWithAbility = extras
     ? fit(`${coreTake.text}\n${extras}`, Math.max(0, remainingForCore - sceneText.length - 1))
     : coreTake
@@ -458,6 +460,13 @@ export function buildPersona(opts = {}) {
   if (relationsOut) { parts.push(relationsOut); kept.push('relations') }
   if (promiseOut) { parts.push(promiseOut); kept.push('promise') }
   if (recentOut) { parts.push(recentOut); kept.push('recent') }
+  // 能力补充是可选段：只在不动任何既有段的剩余预算里整段加入；不够就整段丢，不截断。
+  if (abilityDetail && [...parts, abilityDetail, values, boundaries].join('\n').length <= budget) {
+    parts.push(abilityDetail)
+    kept.push('abilities:detail')
+  } else if (abilityDetail) {
+    dropped.push('abilities:detail')
+  }
   parts.push(values)
   parts.push(boundaries)
 
@@ -566,4 +575,3 @@ export function selfTest() {
     rules,
   }
 }
-

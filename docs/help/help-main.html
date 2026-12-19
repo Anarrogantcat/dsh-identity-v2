@@ -60,11 +60,13 @@
 <header>
   <div>
     <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>有哪些指令</div>
-    <div class="sub">大肥鱼 v2 · 一条住在群里的鲸鱼娘；聊天自然搭话，画图只认指令</div>
+    <div class="sub">大肥鱼 v2 · 一条住在群里的鲸鱼娘；聊天自然搭话，画图/改图走指令（带图改图口语自动转）</div>
     <div class="chips">
       <span class="chip hot">@ 鲸鱼</span>
       <span class="chip">#帮助</span>
       <span class="chip">#画</span>
+      <span class="chip">#换装</span>
+      <span class="chip">#场景帮助</span>
       <span class="chip">#视频</span>
       <span class="chip">#人设 候选</span>
       <span class="chip">#诊断</span>
@@ -77,39 +79,45 @@
   <div class="card full" style="--acc:var(--cyan)">
     <div class="h"><span class="idx">1</span><span class="t">怎么叫她</span><span class="tag">先看这</span></div>
       <div class="row"><span class="k">@ 她 / 叫「鲸鱼」</span><span class="v">群里只在她被点到时接话，不硬插嘴</span></div>
-      <div class="row"><span class="k">私聊 / 群聊</span><span class="v">私聊聊什么都行；群里 <b>@ 她</b> 或叫「鲸鱼」。画图统一发 <b># 指令</b>，自然语言不再触发</span></div>
-      <div class="row"><span class="k">带图 + 描述</span><span class="v">她会看图里的内容（图直接进模型，不是只看到「图片」两个字）</span></div>
+      <div class="row"><span class="k">私聊 / 群聊</span><span class="v">私聊聊什么都行；群里 <b>@ 她</b> 或叫「鲸鱼」。画图/改图默认发 <b># 指令</b>；带图明确改图口语自动转对应指令，普通「画个猫」仍只聊天</span></div>
+      <div class="row"><span class="k">带图 + 描述</span><span class="v">她会看图里的内容（图直接进模型，不是只看到「图片」两个字）；带图说「编辑换成ol套装 / 把背景换成海边 / 去掉路人」会转到 <code>#换装</code> / <code>#换背景</code> / <code>#消除</code>（群里照旧要 @ 她）</span></div>
   </div>
 
-  <div class="card" style="--acc:var(--pink)">
+  <div class="card full" style="--acc:var(--pink)">
     <div class="h"><span class="idx">2</span><span class="t">常见命令</span><span class="tag">图卡</span></div>
-      <div class="row"><span class="k">#帮助 画</span><span class="v">生图帮助图卡（最全）</span></div>
+      <div class="two"><div><div class="row"><span class="k">#帮助 画</span><span class="v">生图帮助图卡（最全）</span></div>
       <div class="row"><span class="k">#帮助 lora</span><span class="v">4 槽上限、按引擎手动叠层、扫描/试跑/采用、未验收不自动</span></div>
       <div class="row"><span class="k">#帮助 记忆</span><span class="v">对应主题的帮助卡</span></div>
       <div class="row"><span class="k">#lora</span><span class="v">本机清单（编号+引擎/角色+状态）；<code>#lora 扫描</code> 登记新文件，<code>#lora 试/采用/拒绝</code></span></div>
       <div class="row"><span class="k">#画 &lt;描述&gt;</span><span class="v">画图只认指令：默认 Krea2 / Muse V4 fp8；MOSS 默认 Dirty 50 步 + Spectrum；描述里可写风格词，详见 <code>#帮助 画</code></span></div>
       <div class="row"><span class="k">#图生图 / #参考图</span><span class="v">带图重绘 / 带图参考出新图；另有 <code>#改图</code> <code>#姿势</code> <code>#深度</code></span></div>
       <div class="row"><span class="k">#改图 / #重画</span><span class="v">带图改一处走 Qwen 原生编辑；<code>#重画 [修改要求]</code> 带上一张提示词重画，6 小时内有效</span></div>
+      <div class="row"><span class="k">#换装 / #换背景 / #换天气</span><span class="v">带原图只改指定部分：身份、姿势、构图保持；带图直接说「编辑换成ol套装」会自动转 <code>#换装 ol套装</code></span></div>
+      <div class="row"><span class="k">#消除 / #修手 / #修脸 / #修丝袜</span><span class="v">带原图；再带同尺寸 mask（白=改，黑=留）走局部重绘，mask 外回贴原像素（实测手/脸/丝袜修复）</span></div>
+      <div class="row"><span class="k">#重打光 / #老图修复 / #局部重绘 / #扩图 / #抠图</span><span class="v">重打光只改光线；老图修复去划痕泛黄；扩图支持 16:9…21:9；抠图 RMBG-2.0 输出透明底 RGBA</span></div>
+      <div class="row"><span class="k">#线稿上色 / #三视图 / #群像 / #街景群像</span><span class="v">SD15 线稿/边缘/区域/细节（#边缘锁 / #区域 / #细节增强）；角色三视图、2–5 人群像、主次景深；#差分 表情/动作/服装</span></div></div><div><div class="row"><span class="k">#电脑壁纸 / #手机壁纸 / #轻小说封面 / #卡牌排版</span><span class="v">固定画幅与本地中文版式；另有 #电影宽银幕 / #卡牌立绘 / #九宫格 / #超分 / #无字净图 / #材质</span></div>
+      <div class="row"><span class="k">#参数矩阵 / #批量任务 / #任务表 / #续跑</span><span class="v">种子×步数 2D 矩阵；批量任务表可查状态；断点续跑、失败重试、自动归档、夜间/显存余量守卫</span></div>
+      <div class="row"><span class="k">#多图参考 / #风格迁移 / #风格混合</span><span class="v">多图融合（2–4 张）；水彩等风格迁移；双 Krea2 风格 LoRA 同时生效；另有 #白模渲染 / #室内概念 / #产品概念 / #建筑概念</span></div>
       <div class="row"><span class="k">#画风</span><span class="v">风格帮助图卡（<code>#画风 文字</code> 看 19 套预设词表）；只有<strong>简短一句话自然语言</strong>里写关键词才自动补进提示词，详细/长提示词原样保留</span></div>
-      <div class="row"><span class="k">#场景帮助</span><span class="v">场景能力目录帮助卡：每个场景带使用说明和使用指令；也可发 <code>#场景 帮助</code> / <code>#帮助 场景</code></span></div>
+      <div class="row"><span class="k">#场景帮助</span><span class="v">场景能力目录帮助卡：已同步编辑/模板/群像/批量/多图/概念图；也可发 <code>#场景 帮助</code> / <code>#帮助 场景</code></span></div>
       <div class="row"><span class="k">#引擎 / #底模</span><span class="v">切 krea2（Muse）/ moss（Dirty 等子底模）/ qwen；设置 → 引擎与底模也能点</span></div>
       <div class="row"><span class="k">#视频 / #视频 帮助</span><span class="v">文生视频、图生视频（发张图 = 当首帧），默认 5 秒横屏</span></div>
       <div class="row"><span class="k">#定妆 / #角色</span><span class="v">锁脸参考图 / 存人设卡（画「林月」自动拼人设）；角色卡主人建公共、群友建私有</span></div>
       <div class="row"><span class="k">#清显存</span><span class="v">卸载模型、释放显存（ComfyUI 卡住或换底模前用）</span></div>
+      <div class="row"><span class="k">面板 · LoRA 验收</span><span class="v">第三个标签可直接点「扫描新文件 / 试跑 / 采用 / 拒绝 / 恢复待验收」；A/B 真跑同 prompt/seed，证据留本地、不自动采用</span></div></div></div>
   </div>
 
-  <div class="card" style="--acc:var(--violet)">
+  <div class="card full" style="--acc:var(--violet)">
     <div class="h"><span class="idx">3</span><span class="t">记忆与关系</span><span class="tag">关系</span></div>
-      <div class="row"><span class="k">#记得 / #忘掉</span><span class="v">主动记一件事 / 按关键词忘</span></div>
+      <div class="two"><div><div class="row"><span class="k">#记得 / #忘掉</span><span class="v">主动记一件事 / 按关键词忘</span></div>
       <div class="row"><span class="k">#记忆</span><span class="v">看条数与存储；<code>#记忆 清空</code> 清空当前范围</span></div>
       <div class="row"><span class="k">#心情 / #承诺</span><span class="v">情绪、答应过的事、划掉承诺</span></div>
       <div class="row"><span class="k">#人设</span><span class="v">看当前拼出来的完整人设</span></div>
-      <div class="row"><span class="k">#人设 候选 / 采纳 N</span><span class="v">人格蒸馏：只出候选，你点头才进人设；指令和面板都能采纳/拒绝</span></div>
-      <div class="row"><span class="k">面板 · 学习与蒸馏</span><span class="v">看候选与每条原话证据，直接点「蒸一锅候选」「采纳 / 不要」「自动蒸馏开关」——不用回群里发指令</span></div>
+      <div class="row"><span class="k">#人设 候选 / 采纳 N</span><span class="v">人格蒸馏：只出候选，你点头才进人设；指令和面板都能采纳/拒绝</span></div></div><div><div class="row"><span class="k">面板 · 学习与蒸馏</span><span class="v">看候选与每条原话证据，直接点「蒸一锅候选」「采纳 / 不要」「自动蒸馏开关」——不用回群里发指令</span></div>
       <div class="row"><span class="k">面板 · 右上角</span><span class="v">「像人一样」= 30 秒先不接自然搭话（@ 她照回）；「关掉像人」立刻恢复；「刷新」重读数据</span></div>
       <div class="row"><span class="k">面板 · 设置</span><span class="v">生图 / 记忆 / 人设 / 模型 / 通道 / 危险操作集中改，改完点底部「保存」</span></div>
       <div class="row"><span class="k">面板 · 危险</span><span class="v">清空记忆 / 重置性格 / 清审计 / 取消承诺：都要输入「确认」才执行</span></div>
-      <div class="row"><span class="k">更多图卡</span><span class="v">发 <code>#帮助 画 / lora / 画风 / 场景 / 记忆 / 人设 / 视频 / 状态</code> 看对应主题</span></div>
+      <div class="row"><span class="k">更多图卡</span><span class="v">发 <code>#帮助 画 / lora / 画风 / 场景 / 记忆 / 人设 / 视频 / 状态</code> 看对应主题</span></div></div></div>
   </div>
 
   <div class="card full" style="--acc:var(--amber)">

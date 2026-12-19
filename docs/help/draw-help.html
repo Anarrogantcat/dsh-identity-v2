@@ -61,7 +61,7 @@
 <header>
   <div>
     <div class="title"><svg width="26" height="19" viewBox="0 0 30 22" style="flex:0 0 auto"><path d="M2 11c4-6 11-7 16-4 3 2 5 4 7 4 0 0-2 2-7 4-5 3-12 2-16-4z" fill="#5fd3e8"/><circle cx="9" cy="10" r="1.6" fill="#0b0f17"/><path d="M21 8c2-2 5-3 7-2-1 2-2 4-2 5 0 1 1 3 2 5-2 1-5 0-7-2z" fill="#5fd3e8"/></svg>怎么让我画图</div>
-    <div class="sub">MOSS / Krea2 / Qwen 三引擎 · 默认 Muse V4 fp8 / Dirty-MossV2 50 步 · 本地 ComfyUI · <b>画图只认指令</b></div>
+    <div class="sub">MOSS / Krea2 / Qwen 三引擎 · 默认 Muse V4 fp8 / Dirty-MossV2 50 步 · 本地 ComfyUI · <b>画图只认指令</b> · 带图明确改图口语自动转</div>
     <div class="chips">
       <span class="chip hot">#画 &lt;描述&gt;</span>
       <span class="chip">#图生图</span>
@@ -90,12 +90,12 @@
   <div class="card full" style="--acc:var(--cyan)">
     <div class="h"><span class="idx">1</span><span class="t">先看这 5 条</span><span class="tag">只认指令</span></div>
       <div class="two"><div>
-      <div class="row"><span class="k">怎么开口</span><span class="v"><b>默认只用指令</b>：私聊、群聊都发 <code>#画 白发少女站在雪里，红披风</code>；群里也可以 <b>@鲸鱼娘</b> 再发指令。随手一句「画个猫」不会开画</span></div>
-      <div class="row"><span class="k">为什么收紧</span><span class="v">聊天里带「画 / 改 / 再来」不再误触；模型的 <code>draw_image</code> 自画工具也收起。不会画着画着把正经聊天拐去出图</span></div>
+      <div class="row"><span class="k">怎么开口</span><span class="v"><b>默认只用指令</b>：私聊、群聊都发 <code>#画 白发少女站在雪里，红披风</code>；群里也可以 <b>@鲸鱼娘</b> 再发指令。随手一句「画个猫」不会开画。<b>带图例外</b>：私聊带图说「编辑换成ol套装」「把背景换成海边」「去掉路人」这类明确改图口语，会自动转 <code>#换装</code> / <code>#换背景</code> / <code>#消除</code>（群里照旧要 @ 她）</span></div>
+      <div class="row"><span class="k">为什么收紧</span><span class="v">聊天里带「画 / 改 / 再来」不再误触；模型的 <code>draw_image</code> 自画工具也收起。不会画着画着把正经聊天拐去出图；只对<b>带图 + 明确改图口语</b>做窄转接，仍走原队列/历史/落盘</span></div>
       <div class="row"><span class="k">想自然语言？</span><span class="v">设置 → 生图 → <b>画图模式</b>，选 <b>auto</b> 才恢复自然语言 / 工具 / 主动自画；默认 <b>command</b>（只用指令）</span></div>
       </div><div>
       <div class="row"><span class="k">#重画 [改法]</span><span class="v">不想重打描述：<code>#重画</code> 原样再来；<code>#重画 这张人体不行，改自然点</code> 会带上一张的提示词 + 你的纠正重画（<b>6 小时内有效</b>）</span></div>
-      <div class="row"><span class="k">不知道用哪条</span><span class="v">带图 → 看下面第 2、3 张卡；按说明改原图用 <code>#改图</code>，参考构图用 <code>#图生图</code>，换风格用 <code>#动漫</code> / <code>#精修</code> / <code>#海报</code>…</span></div>
+      <div class="row"><span class="k">不知道用哪条</span><span class="v">带图 → 看下面第 2、3 张卡；换衣服/背景/天气、消除、修手/脸、重打光、局部重绘、扩图、抠图都有专用 # 指令；带图直接说明确改图口语也会自动转。参考构图用 <code>#图生图</code>，换风格用 <code>#动漫</code> / <code>#精修</code> / <code>#海报</code>…</span></div>
       <div class="row"><span class="k">出错先看</span><span class="v"><code>#画状态</code>；<code>#画历史</code> 看刚画完的提示词留底；<code>#画帮助</code> 随时回到这张图卡</span></div>
       </div></div>
   </div>
@@ -107,8 +107,8 @@
       <div class="row"><span class="k">带图</span><span class="v"><code>#图生图 &lt;要求&gt;</code> 带参考图重绘 · <code>#参考图 &lt;描述&gt;</code> 参考图画出新图 · <code>#改图 &lt;要改什么&gt;</code> 按说明编辑原图 · <code>#姿势 &lt;描述&gt;</code> 按姿势参考画 · <code>#深度 &lt;描述&gt;</code> 按深度图控制构图</span></div>
       <div class="row"><span class="k">图生图强度</span><span class="v">默认 <b>0.45</b>；<code>#图生图 0.3 改成水彩画风</code> 或 <code>#图生图 强度 60% …</code> 自己定；数字越小越贴原图。<b>更像原图 / 只换风格 / 别改脸</b> → 0.3；<b>彻底改</b> → 0.65</span></div>
       <div class="row"><span class="k">例子</span><span class="v"><code>#图生图 把这张的毛衣换成白色连衣裙</code> · <code>#改图 去掉背景里的路人</code> · <code>#重画 把背景换成夜晚的街</code></span></div>
-      </div><div>
       <div class="row"><span class="k">风格档</span><span class="v"><code>#动漫</code> · <code>#快动漫</code> · <code>#精修</code>（别名 高清/细修）· <code>#快画</code>（快速/草稿）· <code>#双人</code> · <code>#双人精修</code> · <code>#场景</code> · <code>#海报</code>（Qwen 文字引擎）· <code>#省显存</code>（NVFP4）</span></div>
+      </div><div>
       <div class="row"><span class="k">风格词</span><span class="v">在 <code>#画</code> 描述里写：<b>动漫 / 二次元</b> → 自动切动漫分支/底模；<b>国风 / 汉服</b> → 写实 + 国风 LoRA；<b>写实 / 超写实 / 照片感 / 电影感</b> → 按词自动选 Krea2 风格 LoRA（风格条<b>不默认</b>）；<b>出片 / 电影感</b> → 升精修/二采成片档</span></div>
       <div class="row"><span class="k">每次一张/多张</span><span class="v">描述里说「3 张」出 3 张（一次最多 3）；「抽卡」不是这个 bot 的画图指令，别拿它当画图用</span></div>
       <div class="row"><span class="k">画我 / 画角色</span><span class="v">在 <code>#画</code> 描述里写「画我」或角色名；要稳定像本人，先 <code>#定妆 你的名字</code> 锁脸。角色卡：<code>#角色 林月：黑长直…</code>（主人建的公共，群友建的只自己可见）</span></div>
@@ -124,21 +124,23 @@
       <div class="row"><span class="k">换装 / 换背景 / 换天气</span><span class="v">带原图：<code>#换装 &lt;服装要求&gt;</code> · <code>#换背景 &lt;背景描述&gt;</code> · <code>#换天气 &lt;天气/季节&gt;</code>；只改指定部分，人物身份/姿势/构图保持，换装和换背景已真机验收</span></div>
       <div class="row"><span class="k">消除 / 修手 / 修脸 / 修丝袜</span><span class="v">带原图：<code>#消除 &lt;要去掉的东西&gt;</code> · <code>#修手</code> · <code>#修脸</code> · <code>#修丝袜</code>（后面可加要求）。再带第二张<b>同尺寸 mask（白=改，黑=留）</b>就走严格局部重绘：mask 外回贴原像素；实测可去水印、修手部划痕糊块、修脸部斑点、修丝袜勾丝</span></div>
       <div class="row"><span class="k">重打光 / 老图修复</span><span class="v">带原图：<code>#重打光 &lt;光影要求&gt;</code>（如黄昏金色侧逆光）· <code>#老图修复 [补充]</code>（去划痕/泛黄/噪点）；已验证只改光线或恢复照片、不锁回旧脸</span></div>
-      </div><div>
       <div class="row"><span class="k">#局部重绘</span><span class="v">带<b>两张图</b>：第一张原图，第二张 mask（白色=要改，黑色=保留，同尺寸）。<code>#局部重绘 &lt;改动描述&gt;</code>；只改白色区域，黑色区域逐像素回贴原图（已测 mask 外 0 改动）</span></div>
       <div class="row"><span class="k">#扩图 / #抠图</span><span class="v"><code>#扩图 16:9|16:10|4:3|3:2|1:1|3:4|2:3|9:16|21:9 [延伸描述]</code> 带原图：按画幅向两侧补全，不裁原图；<b>原图内部像素保持</b>，仅 32px 接缝羽化。<code>#抠图</code> 带原图：RMBG-2.0 输出透明底 RGBA PNG</span></div>
       <div class="row"><span class="k">#线稿上色 / #边缘锁 / #区域</span><span class="v"><b>仅 SD15 专用</b>（不冒充 Krea2/MOSS）：<code>#线稿上色 &lt;描述&gt;</code> 带线稿/草图；<code>#边缘锁 &lt;描述&gt;</code> 带参考原图走 Canny；<code>#区域 &lt;左描述&gt; | &lt;右描述&gt; [| 公共场景]</code> 左右分区提示（注意力引导，非精确逐像素）</span></div>
+      </div><div>
       <div class="row"><span class="k">#细节增强</span><span class="v">带原图 + 同尺寸 mask（白改黑留）：<code>#细节增强 &lt;细节要求&gt;</code> 只改白区细节，mask 外回贴原像素（实测区外 0 改动）</span></div>
       <div class="row"><span class="k">#三视图 / #群像</span><span class="v"><code>#三视图 &lt;角色描述&gt;</code> 单张 F/B/H 整板；<code>#群像 2|3|4|5 &lt;公共场景&gt; | &lt;角色1&gt; | &lt;角色2&gt; ...</code> 用 <code>|</code> 分段；2–3 人 Composer，4–5 人五色 BBOX</span></div>
       <div class="row"><span class="k">#街景群像 / #主次景深</span><span class="v"><code>#街景群像 N ...</code> 街景+路人背景群像；<code>#主次景深 &lt;场景&gt; | &lt;前景主角&gt; | &lt;后景配角&gt;</code> 前景大而清晰、后景小且柔化（Free boxes + 浅景深）</span></div>
       <div class="row"><span class="k">#姿势</span><span class="v">例：<code>#姿势 让她坐在窗边</code> + 一张姿势参考图（OpenPose 骨架）</span></div>
       <div class="row"><span class="k">#深度</span><span class="v">例：<code>#深度 换成雨夜街道</code> + 一张参考图（DepthAnything 深度/构图控制）；说「浅景深」这类摄影词不算深度控制</span></div>
-      <div class="row"><span class="k">图怎么给</span><span class="v">先把图发出来，再用对应指令 + 描述；QQ 图片地址会自动下载。带图命令没带图会直说，不会乱切分支</span></div>
+      <div class="row"><span class="k">带图直接说</span><span class="v"><b>明确改图口语会自动转指令</b>：<code>编辑换成ol套装</code> → <code>#换装 ol套装</code>；<code>把背景换成海边</code> → <code>#换背景 海边</code>；<code>去掉背景里的路人</code> → <code>#消除 背景里的路人</code>；<code>帮我修一下手</code> → <code>#修手</code>。无图 / 闲聊 / 群里没 @ 不触发；想稳也可以直接发 # 指令</span></div>
+      <div class="row"><span class="k">图怎么给</span><span class="v">先把图发出来，再用对应指令 + 描述（或上面的明确改图口语）；QQ 图片地址会自动下载。带图命令没带图会直说，不会乱切分支</span></div>
       </div></div>
   </div>
 
-  <div class="card" style="--acc:var(--cyan)">
+  <div class="card full" style="--acc:var(--cyan)">
     <div class="h"><span class="idx">4</span><span class="t">画得更好 / 更快</span><span class="tag">少一轮追问</span></div>
+      <div class="two"><div>
       <div class="row"><span class="k">默认</span><span class="v">Krea2：默认底模 <b>Muse V4 fp8</b>，two-stage；尺寸没说就 <em>2K 竖图 1536×2048</em>，先出图不反问</span></div>
       <div class="row"><span class="k">快 / 精修 / 出片</span><span class="v"><code>#快画</code> 草稿；<code>#精修</code> 更细；<code>#出片 / #电影感</code> 成片档（MOSS 二采 + 可选 K2 二段）</span></div>
       <div class="row"><span class="k">动漫</span><span class="v">Krea2：<code>animeModel=dedicated</code> 时，动漫/二次元等自动切专用动漫底模；<code>#动漫</code> / <code>#快动漫</code> 是显式快慢档。MOSS：动漫走 MOSS 预设，默认 50 步</span></div>
@@ -150,6 +152,7 @@
       <div class="row"><span class="k">封面 / 卡牌排版</span><span class="v"><code>#轻小说封面 &lt;书名&gt; | &lt;作者&gt; | &lt;画面描述&gt;</code>、<code>#卡牌排版 &lt;角色名&gt; | &lt;描述&gt;</code>：Krea2 生成无字插画 + 本地固定版式渲染中文标题/作者/SSR/名字牌（1024×1536，实测中文清晰）</span></div>
       <div class="row"><span class="k">九宫格 / 超分</span><span class="v"><code>#九宫格 &lt;描述&gt;</code>：SD15 一次 9 格不同图 + ImageGridComposite3x3 合成 1536×1536 单张；<code>#超分</code> 带原图：4x-UltraSharp 放大 4 倍（512×768→2048×3072 已测）</span></div>
       <div class="row"><span class="k">无字净图 / 材质</span><span class="v"><code>#无字净图 [补充]</code> 带带字原图：去文字/水印、补全背景（实测 WATERMARK 清除）；<code>#材质 黑丝|金属|皮革|丝绸|战损|真实皮肤 &lt;描述&gt;</code>：材质专项模板（真实皮肤有同 seed with/without 对照）</span></div>
+      </div><div>
       <div class="row"><span class="k">参数矩阵 / 批量任务表</span><span class="v"><code>#参数矩阵 101,202 | 4,6 &lt;描述&gt;</code> 种子×步数二维真跑（2×2=4 张已验）；<code>#批量任务 &lt;描述1&gt; ; &lt;描述2&gt;</code> 提交任务表；每项落盘、自动归档到 <code>outDir/archive/&lt;任务id&gt;/</code>，重试 1 次；<code>#任务表 [id]</code> 查状态/路径/错误</span></div>
       <div class="row"><span class="k">暂停 / 断点续跑</span><span class="v">批量任务开头逐项检查：<code>draw.taskQueue.nightPause {from,to}</code> 夜间静默、<code>minFreeVramMb</code> 显存余量阈值；命中则标 paused 且不偷跑。解除后 <code>#续跑 [id]</code> 跳过已完成、只跑 pending/failed；重启中断的 running 自动回 pending（均已真机/单测验证）</span></div>
       <div class="row"><span class="k">多图参考 / 风格</span><span class="v"><code>#多图参考 &lt;融合要求&gt;</code> 带 2–4 张图（图1人物+图2服装/场景，Qwen GH image_01..）；<code>#风格迁移 &lt;目标风格&gt;</code> 带原图（水彩实机）；<code>#风格混合 &lt;描述&gt;</code> 固定同时挂 Flat_anime_Krea + 电影胶片 TJFilm 两条 Krea2 风格 LoRA（两条均已验证生效）</span></div>
@@ -157,15 +160,19 @@
       <div class="row"><span class="k">切引擎 / 底模</span><span class="v">设置 → 引擎与底模 → 出图引擎；或 <code>#引擎 moss</code> / <code>#引擎 k2</code> / <code>#引擎 qwen</code>；MOSS 子底模可在同处选 <code>Dirty / SFT / Base…</code></span></div>
       <div class="row"><span class="k">尺寸 / 二采</span><span class="v">描述里写 <code>2560x1440 / 16:9 / 电脑壁纸 / 1K / 草稿 / 特写 / 全身</code>；Krea2 two-stage 默认开；MOSS 默认单采 50 步直出 2K，只有二采/成片才放大二段</span></div>
       <div class="row"><span class="k">材质 / 姿势</span><span class="v"><b>仅简短一句话自然语言</b>：丝袜/皮革自动补「哑光尼龙、无塑料反光」；方位写「画面左右」并说清单人；只写姿势自动补「人物完整可见、头顶脚下留白、双腿等长」。长句/多句/详细提示词不自动补，原样保留且<b>不按 token 预算截断</b></span></div>
+      </div></div>
   </div>
 
-  <div class="card" style="--acc:var(--green)">
+  <div class="card full" style="--acc:var(--green)">
     <div class="h"><span class="idx">5</span><span class="t">LoRA</span><span class="tag">本体不动</span></div>
+      <div class="two"><div>
       <div class="row"><span class="k">4 槽上限</span><span class="v">最多 <b>4 条生效的非滑块 LoRA</b>；手动 &gt; 角色 &gt; Recipe/风格 &gt; 自动 &gt; 面板默认。超限按优先级让位并报告，<b>不压缩强度</b></span></div>
       <div class="row"><span class="k">#lora / 序号 0.7</span><span class="v"><code>#lora</code> 列本机清单（编号 + 引擎/角色 + 状态）；<code>#lora 序号 0.7</code> 按该条所属引擎叠一条（MOSS 条让下一张 <code>#画</code> 走 MOSS）</span></div>
-      <div class="row"><span class="k">新 LoRA</span><span class="v">文件放进 <code>models/loras</code> → <code>#lora 扫描</code> 本地登记待验收 → <code>#lora 试 序号</code> 真跑 A/B → <code>#lora 采用 序号</code> 才进自动；不合意 <code>#lora 拒绝 序号</code>；<code>#lora 清空</code> 撤手动层</span></div>
+      <div class="row"><span class="k">新 LoRA / 面板</span><span class="v">文件放进 <code>models/loras</code> → 面板「LoRA 验收」点<b>扫描新文件</b>（或 <code>#lora 扫描</code>）登记待验收 → 点<b>试跑</b> 本机 A/B 同 prompt/seed（或 <code>#lora 试 序号</code>）→ 点<b>采用</b> 才进自动；不合意点<b>拒绝</b>，已处理可<b>恢复待验收</b>；面板与 <code>#lora</code> 同一份数据</span></div>
+      </div><div>
       <div class="row"><span class="k">自动挂与 NSFW</span><span class="v">自动只在显式 <code>#画</code> 描述里触发：<b>Krea2 写实/风格条不默认</b>（写实/照片感/国风/电影感等按提示词自动选）；MOSS 风格不默认（油画厚涂 / 半写实CG / 电影感数字插画等语义自动替换风格槽）；NSFW 不做内容过滤/拒答，<code>moss_pussy_lora_v3.0</code> 可自动或手动</span></div>
       <div class="row"><span class="k">加速条禁忌</span><span class="v"><code>moss_base_4step / moss_sft_4step</code> 是加速条，不能普通 <code>#lora</code> 裸挂（要对应 profile）；<code>Moss-nai5</code> / <code>mossE794</code> 等 noAccel 风格条不叠加速</span></div>
+      </div></div>
   </div>
 
   <div class="card full" style="--acc:var(--violet)">
