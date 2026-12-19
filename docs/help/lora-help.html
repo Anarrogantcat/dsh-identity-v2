@@ -88,7 +88,7 @@
       <div class="two"><div><div class="row"><span class="k">#lora</span><span class="v">本机清单：编号 + 引擎/角色 + 状态（待验收/已采用）</span></div>
       <div class="row"><span class="k">面板列表</span><span class="v">主面板第三个标签「LoRA 验收」：全部/待验收/已采用/已拒绝计数 + 每条引擎/底模/角色/触发词/建议强度/A-B 秒数；<b>现在可直接在面板操作</b>：扫描新文件 / 试跑 / 采用 / 拒绝 / 恢复待验收，与 <code>#lora</code> 同一份数据</span></div>
       <div class="row"><span class="k">#lora 序 0.7</span><span class="v">按该条所属引擎叠一条：K2 条进 K2；MOSS 条让下一张 #画 走 MOSS（硬改图/海报除外）</span></div>
-      <div class="row"><span class="k">#lora 扫描</span><span class="v">读 models/loras 新文件的元数据/哈希，登记 pending；不调用 LLM，不需要余额</span></div></div><div><div class="row"><span class="k">#lora 试 N</span><span class="v">本地 A/B：固定 prompt/seed，无候选 vs +候选各一张；证据留本地；面板「试跑」同一套，只真跑不自动采用</span></div>
+      <div class="row"><span class="k">#lora 扫描</span><span class="v">读 models/loras 新文件的元数据/哈希，登记 pending；并清理硬盘已删除的旧条目；不调用 LLM，不需要余额</span></div></div><div><div class="row"><span class="k">#lora 试 N</span><span class="v">本地 A/B：固定 prompt/seed，无候选 vs +候选各一张；证据留本地；面板「试跑」同一套，只真跑不自动采用</span></div>
       <div class="row"><span class="k">#lora 采用/拒绝 N</span><span class="v">主人确认才 tested；未采用/待验收不进自动匹配；拒绝保留记录；面板点「采用 / 拒绝 / 恢复待验收」等价（指令仍仅主人可用）</span></div>
       <div class="row"><span class="k">#lora 清空</span><span class="v">撤回手动层，回到默认组</span></div>
       <div class="row"><span class="k">上限与优先级</span><span class="v">最多 4 条非滑块；手动 &gt; 角色 &gt; Recipe/风格 &gt; 自动 &gt; 面板默认；超限按优先级丢弃并报告，不压缩强度</span></div></div></div>

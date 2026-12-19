@@ -1709,7 +1709,7 @@ window.__ModuleLoader__.load({
         const r = await panelPost('lora.scan', {}, 300000)
         if (!r.ok) { setErr(r.error ?? r.code ?? '扫描失败'); return }
         const x = r.data ?? {}
-        setMsg(`扫描完：目录 ${x.dir ?? '—'}，共 ${x.total ?? 0} 条；新登记 ${x.added ?? 0}、变化 ${x.changed ?? 0}、未变 ${x.unchanged ?? 0}、读失败 ${x.errors ?? 0}、待验收 ${x.pending ?? 0}。`)
+        setMsg(`扫描完：目录 ${x.dir ?? '—'}，共 ${x.total ?? 0} 条；新登记 ${x.added ?? 0}、变化 ${x.changed ?? 0}、清理已删除 ${x.removed ?? 0}、未变 ${x.unchanged ?? 0}、读失败 ${x.errors ?? 0}、待验收 ${x.pending ?? 0}。`)
         await onRefresh?.()
       })
       const change = (it, kind) => run(`${kind}:${it.name}`, async () => {

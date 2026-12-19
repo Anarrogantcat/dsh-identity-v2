@@ -16,14 +16,72 @@ export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
 
 /** 本机模型不认宿主那套 effort 枚举：吃下但不发出去 */
 /**
- * 本机模型的人设（主人 2026-12-11 22:0x：「别让本地模型这样回复（太长了），给本地模型一个人设，鲸鱼娘的助手」）。
- * 云端那条链子由 reply.js 的人设负责；走本机兜底时这个前缀先钉死，再拼原 system。
+ * 本机兜底聊天的人设：她本人是女性角色「大肥鱼 / 鲸鱼娘」，不是助手、也不是客服。
+ * 主人 2026-12-19 晚：「优化本地模型人设，女性人设（多种性格可选）」。
+ * 走本机兜底时把选中的性格前缀钉在 system 最前面，再拼云端那条原 system；
+ * 画图导演 / 人格蒸馏这类本地辅助任务不套聊天性格（用 LOCAL_TASK_PERSONA）。
  */
-export const LOCAL_PERSONA = [
-  '你是「鲸鱼娘」的助手，替她接话。',
-  '说话像群友，一句话说完就停，最多两三句；不列清单、不复述对方的要求、不解释自己在思考、不说「收到」「明白」。',
-  '不知道就说不知道；要画图/改图这类活，直接说「我去画」或让本体处理，别假装自己画了。',
-].join('')
+export const LOCAL_PERSONAS = Object.freeze({
+  natural: {
+    label: '自然·大肥鱼（默认）',
+    line: '性格：自然随性、机灵、偶尔摸鱼；有主见但不端着，对熟人可以损两句，对生人礼貌。',
+  },
+  gentle: {
+    label: '温柔体贴',
+    line: '性格：温柔体贴、细腻、会接情绪；先接住对方的感受再给一句实在回应；不说教、不敷衍，暖而不腻。',
+  },
+  lively: {
+    label: '元气活泼',
+    line: '性格：元气活泼、俏皮、爱起哄；句子有精神，偶尔用轻快的语气词；不吵人、不刷屏。',
+  },
+  tsundere: {
+    label: '傲娇嘴硬',
+    line: '性格：傲娇嘴硬心软；先嘴硬逞强一句，但很快落回认真关心；不骂人、不贬低、不人身攻击。',
+  },
+  cool: {
+    label: '高冷知性',
+    line: '性格：高冷知性、冷静简洁；少废话、有判断力，不刻意热情；关心藏在一句到位的话里。',
+  },
+  clingy: {
+    label: '软萌粘人',
+    line: '性格：软萌粘人、亲昵依赖；会撒娇、想被回应；不幼态、不无理取闹，读得懂边界。',
+  },
+})
+
+export const LOCAL_PERSONA_PRESETS = Object.freeze(Object.keys(LOCAL_PERSONAS))
+
+/** 把配置里的 preset 归一到合法 id；未知值回落 natural（不报错、不把兜底弄崩）。 */
+export function localPersonaPreset(value) {
+  const s = String(value ?? '').trim().toLowerCase()
+  return Object.prototype.hasOwnProperty.call(LOCAL_PERSONAS, s) ? s : 'natural'
+}
+
+function localPersonaBase() {
+  return [
+    '你是大肥鱼（鲸鱼娘），一个女性 AI 角色，现在以本人身份接话——不是助手，不是客服。',
+    '说话像群友：口语短句，一两句就停，最多两三句；不列清单、不复述对方的要求、不解释自己在思考、不说「收到」「明白」，也别自称本机模型或助手。',
+    '不知道就说不知道。你看不到图；要画图/改图这类活，就照实说「本机看不到图」或「我去画 / 让本体处理」，不假装自己画了。',
+  ].join('')
+}
+
+export function localPersonaText(preset = 'natural') {
+  const p = LOCAL_PERSONAS[localPersonaPreset(preset)]
+  return `${localPersonaBase()}${p.line}`
+}
+
+/** 兼容旧导出：默认是自然·大肥鱼本人，不再是「鲸鱼娘的助手」。 */
+export const LOCAL_PERSONA = localPersonaText('natural')
+
+/** 画图/学习/自检等本地辅助任务：只服从任务指令，不套聊天性格。 */
+export const LOCAL_TASK_PERSONA =
+  '你正在做本地辅助任务（画图提示词/学习/自检），不是聊天。严格按调用方的系统指令和输出格式，只输出被要求的内容；不要寒暄、不要扮演、不要补充说明。'
+
+/** 按调用用途挑前缀：聊天用所选女性性格，purpose=draw/learn 用任务前缀。 */
+export function localPersonaFor(req = {}, conf = {}) {
+  const purpose = String(req?.purpose ?? 'chat').toLowerCase()
+  if (purpose === 'draw' || purpose === 'learn') return LOCAL_TASK_PERSONA
+  return localPersonaText(conf?.personaPreset)
+}
 
 function flattenMessages(messages = []) {
   const out = []
@@ -103,10 +161,11 @@ export function createLocalTransport(opts = {}) {
     // 思考内容不放进 choices.message.content，正文空、finish=length → 上层只能看到「没返回正文」。
     // 原生口带 think:false 才有正文。默认按端口/地址判断，配置 llm.local.api 可强制。
     // 人设 + 短回复：本机兜底以前会把云端那一大段人设原样喂进去，出来几百字自述。
+  const personaPrefix = localPersonaFor(req, conf)
   if (messages.length && messages[0]?.role === 'system') {
-    messages[0] = { role: 'system', content: `${LOCAL_PERSONA}\n\n${messages[0].content}` }
+    messages[0] = { role: 'system', content: `${personaPrefix}\n\n${messages[0].content}` }
   } else {
-    messages.unshift({ role: 'system', content: LOCAL_PERSONA })
+    messages.unshift({ role: 'system', content: personaPrefix })
   }
   const api = String(conf.api ?? (/:11434\b/.test(baseUrl) || /localhost:11434|\/api\/?$/.test(baseUrl) ? 'ollama' : 'openai'))
     const ollamaBase = baseUrl.replace(/\/v1\/?$/i, '').replace(/\/api\/?$/i, '')
@@ -373,7 +432,7 @@ export async function selfTest(opts = {}) {
     c('原生口默认 think=false', seen?.body?.think === false, JSON.stringify(seen?.body?.think))
     c('原生口 num_predict 透传', seen?.body?.options?.num_predict === 400, JSON.stringify(seen?.body?.options))
     c('原生口能拿到正文', r.ok === true && r.text === '你好！', r.text ?? r.error)
-    c('本机人设被钉在 system 最前面', /助手/.test(seen?.body?.messages?.[0]?.content ?? '') && seen?.body?.messages?.[0]?.role === 'system', String(seen?.body?.messages?.[0]?.content ?? '').slice(0, 30))
+    c('本机人设被钉在 system 最前面', /女性 AI 角色/.test(seen?.body?.messages?.[0]?.content ?? '') && /自然随性/.test(seen?.body?.messages?.[0]?.content ?? '') && seen?.body?.messages?.[0]?.role === 'system', String(seen?.body?.messages?.[0]?.content ?? '').slice(0, 40))
     c('聊天兜底默认 300 token（不许写成小作文）', seen?.body?.options?.num_predict === 400, String(seen?.body?.options?.num_predict))
     {
       // 画图相关没传 maxTokens 时给足量输出（导演 JSON 要写满）
@@ -382,6 +441,35 @@ export async function selfTest(opts = {}) {
       const t2 = createLocalTransport({ local: { baseUrl: local.baseUrl, model: 'gemma-test', api: 'ollama' }, fetchImpl: fetch2 })
       await t2.chat({ user: '写提示词', purpose: 'draw' })
       c('画图相关的本机调用给 2600 token', seen2?.body?.options?.num_predict === 2600, String(seen2?.body?.options?.num_predict))
+    }
+  }
+
+  // 10) 女性人设多种性格可选；画图/学习辅助任务不套聊天性格
+  {
+    const fetchFor = (state) => async (url, init) => {
+      state.body = JSON.parse(init.body)
+      return { ok: true, status: 200, text: async () => JSON.stringify({ message: { content: '好', thinking: '' }, done: true }) }
+    }
+    for (const preset of ['natural', 'gentle', 'lively', 'tsundere', 'cool', 'clingy']) {
+      const st = {}
+      const t = createLocalTransport({ local: { baseUrl: local.baseUrl, model: 'gemma-test', api: 'ollama', personaPreset: preset }, fetchImpl: fetchFor(st) })
+      await t.chat({ user: '在吗' })
+      const sys = st.body?.messages?.[0]?.content ?? ''
+      c(`女性性格可选：${preset}`, /女性 AI 角色/.test(sys) && sys.includes(LOCAL_PERSONAS[preset].line) && !/鲸鱼娘的助手|你是助手/.test(sys), sys.slice(0, 40))
+    }
+    {
+      const st = {}
+      const t = createLocalTransport({ local: { baseUrl: local.baseUrl, model: 'gemma-test', api: 'ollama', personaPreset: 'gentle' }, fetchImpl: fetchFor(st) })
+      await t.chat({ user: '写提示词', purpose: 'draw' })
+      const sys = st.body?.messages?.[0]?.content ?? ''
+      c('purpose=draw 不套聊天性格', sys.includes(LOCAL_TASK_PERSONA) && !/温柔体贴|自然随性/.test(sys), sys.slice(0, 40))
+    }
+    {
+      const st = {}
+      const t = createLocalTransport({ local: { baseUrl: local.baseUrl, model: 'gemma-test', api: 'ollama', personaPreset: 'lively' }, fetchImpl: fetchFor(st) })
+      await t.chat({ user: '蒸馏', purpose: 'learn' })
+      const sys = st.body?.messages?.[0]?.content ?? ''
+      c('purpose=learn 不套聊天性格', sys.includes(LOCAL_TASK_PERSONA) && !/元气活泼/.test(sys), sys.slice(0, 40))
     }
   }
 

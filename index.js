@@ -611,7 +611,7 @@ export function mountRoutes(ctx, opts = {}) {
                   return
                 }
                 void audit('lora.scan', { source: 'panel', total: r.total, added: r.added, changed: r.changed, errors: r.errors, eventClass: 'state-change' })
-                sendJson(res, 200, { ok: true, data: { dir: r.dir, total: r.total, added: r.added, changed: r.changed, unchanged: r.unchanged, errors: r.errors, pending: r.pending } })
+                sendJson(res, 200, { ok: true, data: { dir: r.dir, total: r.total, added: r.added, changed: r.changed, removed: r.removed ?? 0, unchanged: r.unchanged, errors: r.errors, pending: r.pending } })
               } finally { loraScanBusy = false }
               return
             }

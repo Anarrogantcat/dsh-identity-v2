@@ -177,7 +177,7 @@ export async function scanLoras(opts = {}) {
   const noteMap = new Map(notes.map((n) => [String(n.name), n]))
   const book = await readLocalLoraBook()
   const nextItems = { ...book.items }
-  const stats = { added: 0, changed: 0, unchanged: 0, errors: 0, pending: 0 }
+  const stats = { added: 0, changed: 0, removed: 0, unchanged: 0, errors: 0, pending: 0 }
 
   for (const name of names.sort((a, b) => a.localeCompare(b))) {
     const file = `${dir.replace(/[\\/]+$/, '')}/${name}`
@@ -250,6 +250,14 @@ export async function scanLoras(opts = {}) {
     else stats.unchanged++
     if (status === 'pending') stats.pending++
     log(`[lora] ${name}: ${engine || '?'}/${item.subBase || '-'}/${role} → ${status}`)
+  }
+  // 整目录扫描时，已从硬盘删掉的 LoRA 也要从本地登记表移除；否则面板/#lora 会永远挂着旧条目。
+  // 指定 names 的子集扫描（补测/面板局部刷新）不能顺手删别的未扫文件。
+  if (!Array.isArray(opts.names) || opts.names.length === 0) {
+    const present = new Set(names)
+    for (const stale of Object.keys(nextItems)) {
+      if (!present.has(stale)) { delete nextItems[stale]; stats.removed++ }
+    }
   }
   try {
     await updateJson(localLoraPath(), (raw) => {

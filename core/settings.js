@@ -947,6 +947,22 @@ export const SCHEMA = Object.freeze([
     int: true,
   },
   {
+    id: 'llm.local.personaPreset',
+    group: 'chat',
+    type: 'enum',
+    label: '本机模型人设（女性，可选性格）',
+    options: ['natural', 'gentle', 'lively', 'tsundere', 'cool', 'clingy'],
+    optionLabels: {
+      natural: '自然·大肥鱼（默认）',
+      gentle: '温柔体贴',
+      lively: '元气活泼',
+      tsundere: '傲娇嘴硬',
+      cool: '高冷知性',
+      clingy: '软萌粘人',
+    },
+    hint: '只在云端没接上、本机 Ollama 兜底聊天时用：她以女性角色大肥鱼本人接话（不是助手），选一种性格；画图导演/人格蒸馏/自检等本地辅助任务不套聊天性格。',
+  },
+  {
     id: 'voice.enabled',
     group: 'voice',
     type: 'bool',

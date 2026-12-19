@@ -940,7 +940,7 @@ async function runLora(args, req) {
     return {
       handled: true,
       ok: true,
-      say: `LoRA 扫描完：目录 ${r.dir} 共 ${r.total} 条；新登记 ${r.added}、文件变化 ${r.changed}、未变 ${r.unchanged}、读失败 ${r.errors}、待验收 ${r.pending}。待验收不会自动挂；可发 #lora 文本 查看，认可后发 #lora 采用 <序号>。`,
+      say: `LoRA 扫描完：目录 ${r.dir} 共 ${r.total} 条；新登记 ${r.added}、文件变化 ${r.changed}、清理已删除 ${r.removed ?? 0}、未变 ${r.unchanged}、读失败 ${r.errors}、待验收 ${r.pending}。待验收不会自动挂；可发 #lora 文本 查看，认可后发 #lora 采用 <序号>。`,
     }
   }
   const decision = text.match(/^(采用|采纳|adopt|通过|拒绝|reject|不要)\s+(\d+)(?:\s+.*)?$/i)

@@ -45,6 +45,9 @@ export const DEFAULTS = Object.freeze({
       apiKey: '',
       timeoutMs: 60_000,
       temperature: 0.8,
+      // 本机兜底聊天的人格（女性角色，多种可选）：natural/gentle/lively/tsundere/cool/clingy
+      // 画图/学习辅助任务不套这个性格（llm/local.js 的 purpose 分流）。
+      personaPreset: 'natural',
     },
     /**
      * 全局思考强度。宿主真实枚举只有四档：off / low / high / max

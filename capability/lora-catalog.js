@@ -95,9 +95,13 @@ export async function catalog(baseUrl) {
 
   const entries = []
   const seen = new Set()
+  // ComfyUI 已实装清单是“文件是否还存在”的硬事实：本地可读时，已删除的 notes 条目不能再冒充可用 LoRA。
+  // 离线时保留说明表兜底（面板/诊断仍能看历史说明，但 total=null 已表明读不到本机）。
+  const localSet = local.ok ? new Set(local.names) : null
   for (const n of notes) {
     if (!n?.name || n.name === '__nsfw__') continue
     const name = String(n.name)
+    if (localSet && !localSet.has(name)) continue
     seen.add(name)
     // 2026-12-19：旧 probe 是 12-09 按旧架构跑的（例如把 MOSS 条误当 Z-Image/K2）。
     // 新 notes 明确标了「待测 + 新日期」时，旧结论不得再覆盖它；NSS 的 同图/1s 旧误判即由此清除。
@@ -132,6 +136,7 @@ export async function catalog(baseUrl) {
   // 本地新登记（不在内置 notes 里的）也先进清单，标「本地新登记」；扫描后不需要重启 ComfyUI。
   for (const [name, ov] of Object.entries(localBook.items || {})) {
     if (seen.has(name) || !ov) continue
+    if (localSet && !localSet.has(name)) continue
     seen.add(name)
     entries.push({
       name,
