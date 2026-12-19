@@ -37,6 +37,10 @@
 - 单测：`test/awareness-natural-edit.test.mjs`（4）、`test/lora-panel-actions.test.mjs`（2，真实 mountRoutes 路由 + temp overlay）、`test/help-sync.test.mjs`（3，全卡文案/面板 action/PNG 尺寸），`test/remediation.test.mjs` 全 21 通过（人设预算无回归）。
 - 全量：`npm test` **192/192**；`npm run test:all` **53/53**（`npm-test.log`、`test-all.log`）。
 
-## 说明
+## 提交 / 部署 / 部署副本复验
 
-- 以上均基于 2026-12-19 22:xx 的本轮修改；尚未提交/部署（随后发布步骤回填）。
+- 实现提交：`0610cf2a551aea47953e554b471ebcc459c829f6` — `fix(draw): route image edits, sync self-awareness/help cards, make LoRA panel actionable`（28 files changed, 805 insertions, 90 deletions）。
+- `npm run deploy`：`synced 795 files -> 3 targets` / `ok`；三个部署副本逐字节核对各 **265/265** tracked 文件，missing=0 / mismatch=0；`draw-help.png` SHA-256 `082096a9...d8562` 三份一致。
+- 从部署目录独立 import `core/naturalEdit.js` / `capability/abilities.js` 验证：`selfTest()=true`；`{text:'编辑换成ol套装',scope:'dm:1',media:[...]}` → `{command:'换装',args:'ol套装',text:'#换装 ol套装'}`；能力话术含该示例。
+- 部署副本 `#抠图` 真机：`draw-1797690396572-1.png`（489,279B RGBA）。
+- 线上进程：2026-12-19 09:04 启动的 DSH 宿主在部署前已加载旧代码；**需重启/新会话后**加载本次修复（含面板 LoRA 操作按钮与帮助卡）。本轮未强制重启（会中断当前会话），用户重启后按原流程复验。

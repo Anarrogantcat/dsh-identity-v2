@@ -53,3 +53,10 @@
 - 重启后再次逐字节核对三个部署副本：各 **260/260** tracked 文件，missing=0 / mismatch=0，`draw-help.png` SHA 一致。
 - 再次从部署目录独立 import 运行 `#抠图`：09:04:52 成功落盘 `D:\AI\大肥鱼\私聊-6\draw-1797642292859-1.png`（489,279B，RGBA）。
 - 未对当前宿主窗口做侵入式 UI 截图/输入；重启后已加载的 host 代码来自同一部署副本。
+
+## 晚间后续修复（2026-12-19 22:25，提交 0610cf2）
+
+- 根因：command 模式摘掉 `draw_image`；带图自然语言「编辑换成ol套装」没有转接入口 → 掉进普通聊天；`abilities.js` 仍是旧自然语言画图文案且没有新能力；场景/主/LoRA/状态/风格帮助卡未同步；LoRA Intake 面板原来只读。
+- 修复：`core/naturalEdit.js` 窄范围带图改图口语自动转 `#换装/#换背景/#换天气/#消除/#修手/脸/#局部重绘/#扩图/#抠图/#改图` 等（无图/闲聊/群没 @/auto 不抢）；`abilitiesText(cfg)` 按模式输出并加可选 `abilitiesDetail`（预算富余才加，不挤掉三观/情绪/立场/主人/成长段）；全部帮助卡重写重渲；面板新增 `lora.scan / lora.adopt / lora.reject / lora.reset / lora.ab` 按钮与交互；`loraAb` prompt 改 1024×1024 让 MOSS 试跑可用。
+- 证据：`docs/redraw-fix-20261219.md`、`.tmp/fix/`；`npm test` **192/192**、`npm run test:all` **53/53**；真实自然改图 OL 12.96s 输出 `D:\AI\大肥鱼\私聊-0\draw-1797690071967-1.png`；真实面板 A/B `NSS_MOSS_v2` 两臂不同、总约 269s。
+- `npm run deploy`：`synced 795 files -> 3 targets / ok`，三副本各 265/265 逐字节一致。**需重启 DSH/新会话后线上使用修复；当前运行宿主若未重启仍是旧加载代码。**
